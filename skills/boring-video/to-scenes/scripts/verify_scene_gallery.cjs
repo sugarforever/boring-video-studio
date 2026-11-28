@@ -10,7 +10,7 @@ const {chromium}=require(process.argv[2]||'playwright');
   page.on('pageerror',e=>errors.push(e.message));
   await page.goto(pathToFileURL(path.resolve(__dirname,'../assets/scene-patterns/gallery.html')).href);
   await page.addStyleTag({content:'nav,aside,#info,details,#work>p{display:none}#layout{display:block}#work{padding:0}#viewport{width:1920px;height:1080px}#stage{transform:none!important}'});
-  const ids=await page.evaluate(()=>SCENE_CATALOG.map(r=>r.id));assert.equal(ids.length,25);
+  const ids=await page.evaluate(()=>SCENE_CATALOG.map(r=>r.id));assert.equal(ids.length,35);
   let count=0;
   for(const theme of ['blockframe','swiss-minimalism','raycast-dark','claude-warm'])for(const mode of ['light','dark'])for(const id of ids){
    const result=await page.evaluate(async({id,theme,mode})=>{
@@ -18,7 +18,7 @@ const {chromium}=require(process.argv[2]||'playwright');
     const state=time=>{scene.setTime(time);return host.innerHTML},direct=state(4);state(0);for(let time=0;time<=4;time+=.1)scene.setTime(time);const sequential=state(4);state(7.9);const backward=state(4);
     const bounds=host.getBoundingClientRect(),overflow=[],walker=document.createTreeWalker(host,NodeFilter.SHOW_TEXT);
     while(walker.nextNode()){const node=walker.currentNode;if(!node.textContent.trim())continue;const range=document.createRange();range.selectNodeContents(node);for(const r of range.getClientRects())if(r.left<bounds.left-1||r.right>bounds.right+1||r.top<bounds.top-1||r.bottom>bounds.top+920)overflow.push(node.textContent.slice(0,40));}
-    return {seek:direct===sequential&&direct===backward,overflow,headline:!!host.querySelector('[data-headline]'),unbound:host.textContent.includes('{{')};
+    return {seek:direct===sequential&&direct===backward,overflow,headline:SCENE_CATALOG.find(r=>r.id===id).heading==='object-led'?!host.querySelector('[data-headline]'):!!host.querySelector('[data-headline]'),unbound:host.textContent.includes('{{')};
    },{id,theme,mode});
    assert.deepEqual(result,{seek:true,overflow:[],headline:true,unbound:false},`${id}/${theme}/${mode}`);count++;
   }
