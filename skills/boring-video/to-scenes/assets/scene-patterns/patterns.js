@@ -86,6 +86,7 @@
   }
   function dataFor(id,p,t,revealed){
     const d={},n=p.data||{};
+    if(window.SceneSpatialPatterns?.ids.includes(id)){SceneSpatialPatterns.validate(id,n);return d;}
     const finite=x=>typeof x==='number'&&Number.isFinite(x);
     const positive=x=>{if(!finite(x)||x<=0)throw Error('Scale maximum must be positive');return x;};
     const range=(x,max)=>{if(!finite(x)||x<0||x>max)throw Error('Value outside declared scale');return x;};
@@ -124,6 +125,7 @@
     if(!report.ok){const error=new Error('Scene content requires adjustment before rendering');error.name='SceneValidationError';error.report=report;throw error;}
 
     const record=window.SCENE_CATALOG.find(v=>v.id===id);
+    if(record.renderer==='spatial')return SceneSpatialPatterns.render(host,id,props,options,record);
     const theme=options.theme||'blockframe',mode=options.mode||'light';
     const p={...record.example,...props,data:{...record.example.data,...props.data}};
     const t=SceneThemes.resolve(SceneThemes.keys[theme],mode);

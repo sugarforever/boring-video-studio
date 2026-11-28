@@ -21,7 +21,7 @@
     if(options.time!==undefined&&(typeof options.time!=='number'||!Number.isFinite(options.time)))add('options.time','finite-number',String(options.time),null,'时间必须是有限数值');
     if(!SceneThemes.keys[options.theme||'blockframe']||!['light','dark'].includes(options.mode||'light')){add('options','known-appearance',options,null,'选择已支持的风格与模式');return result();}
     if(!props||typeof props!=='object'||Array.isArray(props)){add('props','object',typeof props,null,'配置必须是对象');return result();}
-    for(const key of Object.keys(props))if(!['title','copy','data','source','media'].includes(key))add(key,'known-field',key,null,'使用 revision 3 的配置字段');
+    for(const key of Object.keys(props))if(!['title','copy','data','source','media'].includes(key))add(key,'known-field',key,null,'使用目录记录声明的配置字段');
     if(props.data!==undefined&&(!props.data||typeof props.data!=='object'||Array.isArray(props.data)))add('data','object',typeof props.data,null,'data 必须是对象');
     if(props.copy!==undefined&&(!props.copy||typeof props.copy!=='object'||Array.isArray(props.copy)))add('copy','object',typeof props.copy,null,'copy 必须是原文与替换文的映射');
     if(issues.length)return result();
@@ -29,7 +29,18 @@
     const text=(path,value,max)=>{
       if(typeof value!=='string'&&typeof value!=='number'){add(path,'text-or-number',typeof value,null,'该展示字段需要文字或数值');return;}
       const width=columns(value);if(width>max)add(path,'max-columns',width,max,'显示宽度超过该字段预算');
+      if(record.renderer==='spatial' && !(id==='object-field' && path.startsWith('data.items.')) && typeof value==='string'){
+        // Column counts alone undercount wide Latin glyphs. Measure without
+        // touching the host, retaining fallback fonts during initial loading.
+        const context=document.createElement('canvas').getContext('2d');
+        const family=SceneThemes.resolve(SceneThemes.keys[options.theme||'blockframe'],options.mode||'light').fb;
+        const em=Math.max(...[family,'sans-serif','serif'].map(font=>{context.font='900 100px '+font;return context.measureText(value).width/100;}));
+        if(em>max*.51)add(path,'glyph-width',em,max*.51,'字形宽度超过该字段预算');
+      }
     };
+    if(record.renderer==='spatial'){
+      for(const key of ['title','copy','media'])if(Object.hasOwn(props,key))add(key,'data-driven-spatial',key,null,'此布局通过 data 提供文字、图标与证据；标题按项目需要单独构图');
+    }
     if(props.title!==undefined){if(typeof props.title!=='string'||!props.title.trim())add('title','nonempty-text',props.title,null,'填写标题，或移除 title 沿用案例标题');else text('title',props.title,rules.titleColumns);}
     for(const [key,replacement]of Object.entries(p.copy||{})){
       if(typeof replacement!=='string'){add('copy.'+key,'text',typeof replacement,null,'替换文必须是字符串');continue;}
