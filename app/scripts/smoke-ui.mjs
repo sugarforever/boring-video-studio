@@ -77,8 +77,43 @@ try {
   await expect(page.locator(".installed-row")).toHaveCount(12);
   await expect(page.getByRole("button", { name: "Remove boring-video", exact: true })).toHaveCount(0);
   await page.screenshot({ path: "test-results/mvp-skills.png" });
+
+  // Narration recorder: import a Script, edit and reorder Cards, read Card by
+  // Card, then reopen the RecordingSession and find the changes persisted.
+  await page.goto(`${backend.origin}/record`);
+  await expect(page.getByRole("heading", { name: "Narration recorder", exact: true })).toBeVisible();
+  await page.getByLabel("Title", { exact: true }).fill("Smoke script");
+  await page.getByLabel("Script", { exact: true }).fill("First card.\n\nSecond card.\n\nThird card.");
+  await page.getByRole("button", { name: "Import script", exact: true }).click();
+  await expect(page.getByText("Card 1 of 3", { exact: true })).toBeVisible();
+  await expect(page.locator('[aria-label="Current card"]')).toContainText("First card.");
+  await expect(page.locator('[aria-label="Next card"]')).toContainText("Next up: Second card.");
+  await page.getByRole("button", { name: "Next card", exact: true }).click();
+  await expect(page.getByText("Card 2 of 3", { exact: true })).toBeVisible();
+  await expect(page.locator('[aria-label="Current card"]')).toContainText("Second card.");
+  await page.getByLabel("Edit current card", { exact: true }).fill("Second card, edited.");
+  await page.getByRole("button", { name: "Save card", exact: true }).click();
+  await expect(page.locator('[aria-label="Current card"]')).toContainText("Second card, edited.");
+  await page.getByRole("button", { name: "Move card up", exact: true }).click();
+  await expect(page.getByText("Card 1 of 3", { exact: true })).toBeVisible();
+  await expect(page.locator('[aria-label="Current card"]')).toContainText("Second card, edited.");
+  // Split the current Card at the caret; the first part keeps the reading position.
+  const edit = page.getByLabel("Edit current card", { exact: true });
+  await edit.evaluate((el, pos) => { el.focus(); el.setSelectionRange(pos, pos); }, "Second".length);
+  await page.getByRole("button", { name: "Split at cursor", exact: true }).click();
+  await expect(page.getByText("Card 1 of 4", { exact: true })).toBeVisible();
+  await expect(page.locator('[aria-label="Current card"]')).toContainText("Second");
+  await expect(page.locator('[aria-label="Next card"]')).toContainText("Next up: card, edited.");
+  await page.screenshot({ path: "test-results/mvp-narration.png" });
+
+  // Reopen: a fresh load restores the Cards and their reordered, split sequence.
+  await page.goto(`${backend.origin}/record`);
+  await page.getByRole("button", { name: /^Open Smoke script/ }).click();
+  await expect(page.getByText("Card 1 of 4", { exact: true })).toBeVisible();
+  await expect(page.locator('[aria-label="Current card"]')).toContainText("Second");
+
   expect(errors).toEqual([]);
-  console.log("MVP UI smoke passed: first-run setup, preset URL, account options, API-key save/model discovery, default selection, real pi chat, skills context, persisted history and 12 protected built-in skills.");
+  console.log("MVP UI smoke passed: first-run setup, preset URL, account options, API-key save/model discovery, default selection, real pi chat, skills context, persisted history, 12 protected built-in skills, and narration import/edit/reorder/reopen.");
 } finally {
   await browser?.close();
   await backend?.close();

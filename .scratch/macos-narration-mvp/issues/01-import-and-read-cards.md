@@ -17,15 +17,35 @@ Implementation Decisions: RecordingSession service, Storage); `GLOSSARY.md`
 
 **Blocked by:** None (can start immediately).
 
-**Status:** ready-for-agent
+**Status:** ready-for-human
 
 **Verification (runnable):** `pnpm test` (vitest) over the RecordingSession
 business interface; `pnpm test:ui` / Playwright for import → edit → navigate →
 reopen; `pnpm check` clean.
 
-- [ ] Paste text and `.txt`/`.md` file import each create a RecordingSession; drag-in only if it reuses the file path.
-- [ ] Script splits into Cards by blank-line paragraphs; text preserved verbatim (never rewritten).
-- [ ] Edit text, reorder, and split/merge Cards when the Card has no Takes; Card IDs stay stable across edits.
-- [ ] Reading page shows the current Card + next-Card peek + previous/next navigation.
-- [ ] RecordingSession persists under the app backend data dir, separate from Pi history; reopening restores Cards and order.
-- [ ] `pnpm test`, `pnpm test:ui` and `pnpm check` pass for the above.
+- [x] Paste text and `.txt`/`.md` file import each create a RecordingSession; drag-in only if it reuses the file path.
+- [x] Script splits into Cards by blank-line paragraphs; text preserved verbatim (never rewritten).
+- [x] Edit text, reorder, and split/merge Cards when the Card has no Takes; Card IDs stay stable across edits.
+- [x] Reading page shows the current Card + next-Card peek + previous/next navigation.
+- [x] RecordingSession persists under the app backend data dir, separate from Pi history; reopening restores Cards and order.
+- [x] `pnpm test`, `pnpm test:ui` and `pnpm check` pass for the above.
+
+## Comments
+
+Implemented on `codex/macos-narration-mvp` (from `eefdce1a`). RecordingSession
+business interface in `app/src/lib/server/narration/sessions.ts` (its own
+`narration.sqlite`, separate from Pi's `app.sqlite`): `create` / `createFromFile`
+(`.txt`/`.md`), blank-line Card split kept verbatim (indentation preserved),
+`editCardText` / `reorderCards` / `splitCard` / `mergeCards` with stable Card
+ids, `list` / `get`. HTTP at `/api/narration/recording-sessions`; reading page at
+`/record` (current Card, next-Card peek, prev/next, edit/split/merge/reorder,
+reopen). Drag-in deferred (not the simple file path). Audio/Takes/Selection/
+export remain out of scope for this ticket.
+
+Tests: 13 vitest cases over the business interface (`app/tests/narration-sessions.spec.ts`);
+`pnpm test:ui` smoke extended with import → edit → navigate → split → reopen.
+Reviewed Standards + Spec against `eefdce1a`; findings fixed (GLOSSARY-safe
+naming, 404-vs-400 Card errors, verbatim split, Split UI control).
+
+Not covered here (separate on-device acceptance): real microphone capture,
+audio quality, and running the packaged `.app` outside the repo.
