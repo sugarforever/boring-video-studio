@@ -49,6 +49,109 @@ const { chromium } = require(process.argv[2] || "playwright");
         if (direct !== host.innerHTML)
           throw Error("Backward seek changed " + record.id);
       }
+      // Accepted maximum-width labels must stay inside their own paper, not
+      // merely inside the scene. Include wide Latin glyphs and CJK content.
+      for (const theme of SceneThemes.ids)
+        for (const mode of ["light", "dark"])
+          for (const label of ["一二三四五六七八九十甲乙", "W".repeat(24)]) {
+            ScenePatterns.render(
+              host,
+              "object-field",
+              {
+                data: { items: Array(5).fill(label) },
+              },
+              { theme, mode, time: 8 },
+            );
+            await document.fonts.ready;
+            for (const paper of host.querySelector("svg > g").children) {
+              if (!paper.querySelector("path")) continue;
+              const outline = paper.querySelector("path").getBBox();
+              for (const node of paper.querySelectorAll("text")) {
+                const box = node.getBBox();
+                if (
+                  box.x < outline.x ||
+                  box.x + box.width > outline.x + outline.width ||
+                  box.y < outline.y ||
+                  box.y + box.height > outline.y + outline.height
+                )
+                  throw Error("Label escaped paper: " + theme + "/" + mode);
+              }
+              if (
+                [...paper.querySelectorAll("text")]
+                  .map((n) => n.textContent)
+                  .join("") !== label
+              )
+                throw Error("Wrapped paper label lost content");
+            }
+          }
+      let budgetCases = 0;
+      for (const theme of SceneThemes.ids)
+        for (const mode of ["light", "dark"])
+          for (const record of records) {
+            const data = structuredClone(record.example.data);
+            const fill = (value, parts, text) => {
+              const [key, ...rest] = parts;
+              if (key === "*")
+                value.forEach((_, i) => {
+                  if (rest.length) fill(value[i], rest, text);
+                  else value[i] = text;
+                });
+              else if (rest.length) fill(value[key], rest, text);
+              else value[key] = text;
+            };
+            for (const rule of record.validation.fields)
+              if (rule.maxColumns)
+                fill(
+                  data,
+                  rule.path.split(".").slice(1),
+                  "宽".repeat(Math.floor(rule.maxColumns / 2)),
+                );
+            ScenePatterns.render(
+              host,
+              record.id,
+              { data },
+              { theme, mode, time: 8 },
+            );
+            await document.fonts.ready;
+            const bounds = host.querySelector("svg").getBoundingClientRect();
+            for (const node of host.querySelectorAll("text")) {
+              const box = node.getBoundingClientRect();
+              if (
+                box.left < bounds.left ||
+                box.right > bounds.right ||
+                box.top < bounds.top ||
+                box.bottom > bounds.top + (bounds.height * 920) / 1080
+              )
+                throw Error("Budget escaped scene: " + record.id + "/" + theme);
+            }
+            const saved = host.innerHTML;
+            for (const rule of record.validation.fields)
+              if (rule.maxColumns)
+                fill(
+                  data,
+                  rule.path.split(".").slice(1),
+                  "W".repeat(rule.maxColumns),
+                );
+            const report = ScenePatterns.validate(
+              record.id,
+              { data },
+              { theme, mode },
+            );
+            if (
+              report.ok ||
+              !report.issues.some((issue) => issue.rule === "glyph-width")
+            )
+              throw Error("Wide glyph budget accepted: " + record.id);
+            let rejected = false;
+            try {
+              ScenePatterns.render(host, record.id, { data }, { theme, mode });
+            } catch (error) {
+              rejected = error.name === "SceneValidationError";
+            }
+            if (!rejected || host.innerHTML !== saved)
+              throw Error("Wide glyph rejection changed preview");
+            budgetCases++;
+          }
       const luma = (color) => {
         const rgb = color
           .slice(1)
@@ -159,6 +262,24 @@ const { chromium } = require(process.argv[2] || "playwright");
       );
       const escaped =
         host.textContent.includes(literal) && !host.querySelector("script");
+      const primary =
+        "data:image/svg+xml," +
+        encodeURIComponent(
+          '<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><rect width="8" height="8" fill="red"/></svg>',
+        );
+      ScenePatterns.render(host, "evidence-pair", {
+        data: { primary_src: primary, attribution: "Image source" },
+      });
+      if (
+        host.querySelector("image")?.getAttribute("href") !== primary ||
+        !host.textContent.includes("Image source")
+      )
+        throw Error("Optional image lost its source or attribution");
+      ScenePatterns.render(host, "evidence-pair", {
+        data: { primary_src: "" },
+      });
+      if (host.querySelector("image") || !host.querySelector("path"))
+        throw Error("Removing the optional image did not restore the document");
       const stageA = document.createElement("div"),
         stageB = document.createElement("div");
       const light = ScenePatterns.render(
@@ -184,6 +305,7 @@ const { chromium } = require(process.argv[2] || "playwright");
       const selectionChanges = first !== host.textContent;
       return {
         count: records.length,
+        budgetCases,
         states,
         invalid,
         denominator,
@@ -193,6 +315,7 @@ const { chromium } = require(process.argv[2] || "playwright");
       };
     });
     assert.equal(result.count, 10);
+    assert.equal(result.budgetCases, 80);
     for (const state of result.states)
       assert.deepEqual(state.outside, [], `${state.id} at ${state.time}s`);
     assert.ok(
@@ -257,7 +380,7 @@ const { chromium } = require(process.argv[2] || "playwright");
           }
     }
     console.log(
-      "10 spatial layouts: 70 inspected states, 14 rejected-input cases, seeking, data updates, literal text, independent themes, accent contrast, selection connectors and gallery editing passed",
+      "10 spatial layouts: 70 inspected states, 14 rejected-input cases, seeking, data updates, literal text, independent themes, accent contrast, selection connectors, 80 edited budget cases, paper label containment and gallery editing passed",
     );
   } finally {
     await browser.close();

@@ -55,7 +55,9 @@
       const h = w * 1.25;
       return (
         `<path d="M${x} ${y}h${w - 36}l36 36v${h - 36}h-${w}z" fill="${fill}" stroke="${ink}" stroke-width="4"/><path d="M${x + w - 36} ${y}v36h36" fill="none" stroke="${ink}" stroke-width="3"/>` +
-        text(x + 22, y + 70, label, 28, 700, labelColor) +
+        (Array.isArray(label) ? label : [label])
+          .map((s, i) => text(x + 22, y + 70 + i * 44, s, 28, 700, labelColor))
+          .join("") +
         lines
           .map((s, i) => text(x + 22, y + 130 + i * 50, s, 28, 500, labelColor))
           .join("")
@@ -81,7 +83,24 @@
         p.items.forEach((s, i) => {
           const [x, y, r] = positions[i];
           o += G(
-            doc(x, y, 240, s, i === 2 ? surface : theme.sf),
+            // Seven graphemes fit even wide Latin capitals at this type size.
+            // The 24-column contract needs at most four lines on a paper.
+            doc(
+              x,
+              y,
+              240,
+              Array.from(
+                new Intl.Segmenter("en", { granularity: "grapheme" }).segment(
+                  s,
+                ),
+                ({ segment }) => segment,
+              ).reduce((rows, glyph, j) => {
+                if (j % 7 === 0) rows.push("");
+                rows[rows.length - 1] += glyph;
+                return rows;
+              }, []),
+              i === 2 ? surface : theme.sf,
+            ),
             prog(t, i * 0.45, i * 0.45 + 0.6),
             `rotate(${r} ${x + 120} ${y + 150})`,
           );

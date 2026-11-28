@@ -39,6 +39,15 @@ Results:
 - Additional checks passed for selection-arrow alignment with the active row
   and at least 4.5:1 text contrast on the two accent-filled label surfaces in
   every supported style/mode.
+- Follow-up independent review found a paper label that passed the 24-column
+  budget but overflowed its object. Object-field labels now wrap into lines of
+  at most seven graphemes, preserving all content inside the paper. Containment
+  checks cover maximum-budget CJK and wide Latin labels in all eight appearances.
+- Column counts also undercount wide Latin glyphs on single-line surfaces.
+  Spatial preflight now measures glyph width with the theme and fallback fonts
+  before host mutation. Eighty edited budget cases passed: maximum-budget CJK
+  content renders within scene bounds and wide-letter overflow is rejected.
+  Optional image source/attribution and restoring the paper fallback passed.
 - Existing content preflight, CLI exit-code and light/dark checks passed.
 - Markdownlint passed for the modified skill and reference documents;
   `git diff --check` passed.
@@ -71,3 +80,6 @@ focus example draws illustrative text; it is not a terminal recording. Productio
 requires actual sources, narration timing, appropriate entity shapes and the
 existing project scene-review gate. Theme colors and fonts adapt through the
 existing tokens; SVG geometry remains the selected pattern's own geometry.
+Glyph measurement supplements the column heuristic; loaded fonts and actual
+production content still require visual review. The follow-up review found no
+separate standards or instruction-routing issue.

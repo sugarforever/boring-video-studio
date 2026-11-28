@@ -87,7 +87,10 @@ variant shows a receipt moving from the right participant to the left. The route
 variant compares direct delivery with one intermediate stop. The binary matrix
 has three options and four criteria. Follow the selected catalog record for
 supported inputs; change the renderer when the intended relationship exceeds its
-variant.
+variant. Paper labels in `object-field` wrap at seven graphemes per line. Other
+text surfaces also receive a glyph-width preflight check: wide letters can exceed
+available space even within the catalog's display-column budget. Shorten or
+redesign content that fails either check, then inspect with the final fonts.
 
 `evidence-pair.data.primary_src` optionally contains an image URL resolved from
 the hosting page; its attribution remains visible. `evidence-takeover` draws

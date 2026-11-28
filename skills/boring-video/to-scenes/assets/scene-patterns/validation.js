@@ -29,6 +29,14 @@
     const text=(path,value,max)=>{
       if(typeof value!=='string'&&typeof value!=='number'){add(path,'text-or-number',typeof value,null,'该展示字段需要文字或数值');return;}
       const width=columns(value);if(width>max)add(path,'max-columns',width,max,'显示宽度超过该字段预算');
+      if(record.renderer==='spatial' && !(id==='object-field' && path.startsWith('data.items.')) && typeof value==='string'){
+        // Column counts alone undercount wide Latin glyphs. Measure without
+        // touching the host, retaining fallback fonts during initial loading.
+        const context=document.createElement('canvas').getContext('2d');
+        const family=SceneThemes.resolve(SceneThemes.keys[options.theme||'blockframe'],options.mode||'light').fb;
+        const em=Math.max(...[family,'sans-serif','serif'].map(font=>{context.font='900 100px '+font;return context.measureText(value).width/100;}));
+        if(em>max*.51)add(path,'glyph-width',em,max*.51,'字形宽度超过该字段预算');
+      }
     };
     if(record.renderer==='spatial'){
       for(const key of ['title','copy','media'])if(Object.hasOwn(props,key))add(key,'data-driven-spatial',key,null,'此布局通过 data 提供文字、图标与证据；标题按项目需要单独构图');
