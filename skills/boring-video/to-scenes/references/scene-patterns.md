@@ -80,8 +80,11 @@ For terminal, code, JSON, XML, or editor layouts, read
 
 ## Maintain
 
-Edit `catalog.json`, `themes.js`, and `layouts/*.html`; run
-`python3 scripts/build_scene_catalog.py` from `to-scenes`. `--check` detects
+Edit selection rules, example inputs and display budgets in `catalog.json`,
+theme tokens in `themes.js`, and heading-led geometry in `layouts/*.html`.
+Spatial geometry and structural validation live in `spatial-patterns.js`.
+Update the relevant checks to cover changed behavior. Run
+`python3 scripts/build_scene_catalog.py` from `to-scenes`; `--check` detects
 stale generated catalog and layout bundles.
 
 Run `node scripts/verify_spatial_patterns.cjs` for spatial-state and input
