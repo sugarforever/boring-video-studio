@@ -26,6 +26,7 @@ independence); `pnpm desktop:smoke` against the packaged app relocated outside
 the checkout, with spaces in the path.
 
 - [ ] On restart: saved Takes recovered; in-progress recording marked interrupted; no auto-resume; continue = a new Take.
+- [ ] Reload / reopen within a live backend while a recording is in progress: the reading view rehydrates the in-progress recording state (Record→Stop control and the paused structural edits), distinct from the backend-restart interrupted case above — so the UI never shows idle while the backend still holds an active recording. (Deferred here from ticket 02.)
 - [ ] Helper exit / backend restart: task state reconciled via `job.status`; resubmit / double-submit / lost-reply never duplicates or overwrites output.
 - [ ] Recording-stop, media-job-cancel and agent Stop are distinct; none triggers another.
 - [ ] `pnpm desktop:smoke` passes with the packaged app relocated outside the repo (path containing spaces).

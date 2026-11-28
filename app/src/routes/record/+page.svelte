@@ -10,6 +10,19 @@
     createdAt: string;
     cardCount: number;
   };
+  type Take = {
+    id: string;
+    cardId: string;
+    durationMs?: number;
+    createdAt: string;
+  };
+  type Capabilities = {
+    available: boolean;
+    microphone: "granted" | "denied" | "undetermined" | "restricted" | "unknown";
+    canCapture: boolean;
+    format: { sampleRate: number; channels: number; bitDepth: number };
+    helperVersion?: string;
+  };
 
   const COLLECTION = "/api/narration/recording-sessions";
 
@@ -21,10 +34,19 @@
   let draft = $state("");
   let error = $state("");
   let editEl = $state<HTMLTextAreaElement | undefined>(undefined);
+  let capabilities = $state<Capabilities | undefined>(undefined);
+  let takesByCard = $state<Record<string, Take[]>>({});
+  // The id of the Card a recording started on, or undefined when idle. The Take
+  // stays bound to this Card even if the reading position is flipped.
+  let recordingCardId = $state<string | undefined>(undefined);
 
   const cards = $derived(snapshot?.cards ?? []);
   const currentCard = $derived(cards[current]);
   const nextCard = $derived(cards[current + 1]);
+  const recording = $derived(recordingCardId !== undefined);
+  const currentTakes = $derived(
+    currentCard ? (takesByCard[currentCard.id] ?? []) : [],
+  );
 
   async function refreshRecordingSessions() {
     recordingSessions = await api(COLLECTION);
@@ -59,14 +81,57 @@
     );
   }
 
+  async function refreshCapabilities() {
+    if (!snapshot) return;
+    capabilities = await api(`${COLLECTION}/${snapshot.id}/capabilities`);
+  }
+
+  async function refreshTakes() {
+    if (!snapshot) return;
+    takesByCard = await api(`${COLLECTION}/${snapshot.id}/takes`);
+  }
+
+  async function startRecording() {
+    if (!snapshot || !currentCard) return;
+    const cardId = currentCard.id;
+    await attempt(async () => {
+      await api(`${COLLECTION}/${snapshot!.id}`, { op: "record.start", cardId });
+      recordingCardId = cardId;
+    });
+  }
+
+  async function stopRecording() {
+    if (!snapshot) return;
+    await attempt(async () => {
+      await api(`${COLLECTION}/${snapshot!.id}`, { op: "record.stop" });
+      recordingCardId = undefined;
+      await refreshTakes();
+    });
+  }
+
+  // An explicit, user-initiated request for microphone access. Never called on
+  // its own; it prompts the OS once and refreshes the capability state. It does
+  // not start a recording.
+  async function allowMicrophone() {
+    if (!snapshot) return;
+    await attempt(async () => {
+      capabilities = await api(`${COLLECTION}/${snapshot!.id}`, {
+        op: "permission.request",
+      });
+    });
+  }
+
   async function importScript() {
     await attempt(async () => {
       const created: Snapshot = await api(COLLECTION, { title, script });
       script = "";
       title = "";
       current = 0;
+      recordingCardId = undefined;
       present(created);
       await refreshRecordingSessions();
+      await refreshCapabilities();
+      await refreshTakes();
     });
   }
 
@@ -88,7 +153,10 @@
   async function openRecordingSession(id: string) {
     await attempt(async () => {
       current = 0;
+      recordingCardId = undefined;
       present(await api(`${COLLECTION}/${id}`));
+      await refreshCapabilities();
+      await refreshTakes();
     });
   }
 
@@ -124,7 +192,10 @@
 <svelte:head><title>Narration recorder</title></svelte:head>
 
 <main class="mx-auto max-w-3xl space-y-8 p-6">
-  <h1 class="text-2xl font-semibold">Narration recorder</h1>
+  <div class="flex items-center justify-between">
+    <h1 class="text-2xl font-semibold">Narration recorder</h1>
+    <a class="text-sm underline" href="/">Back to conversations</a>
+  </div>
 
   <section aria-label="Import a script" class="space-y-3 rounded-lg border p-4">
     <h2 class="text-lg font-medium">Import a script</h2>
@@ -193,6 +264,71 @@
         </button>
       </div>
 
+      <div class="space-y-3 rounded border p-3" aria-label="Recording controls">
+        {#if capabilities && !capabilities.canCapture}
+          <p role="status" aria-label="Capture status" class="text-sm text-amber-700">
+            {#if !capabilities.available}
+              The audio capture helper is unavailable. You can still read and flip cards.
+            {:else if capabilities.microphone === "undetermined"}
+              Allow microphone access to record. You can still read and flip cards.
+            {:else}
+              Microphone access is {capabilities.microphone}. Allow Boring Video
+              Studio to use the microphone in System Settings → Privacy &amp;
+              Security → Microphone, then reopen this session. You can still read
+              and flip cards.
+            {/if}
+          </p>
+          {#if capabilities.available && capabilities.microphone === "undetermined"}
+            <button class="rounded border px-3 py-1" onclick={allowMicrophone}>
+              Allow microphone
+            </button>
+          {/if}
+        {/if}
+
+        <div class="flex items-center gap-2">
+          {#if recording}
+            <button
+              class="rounded bg-red-600 px-3 py-1 text-white"
+              onclick={stopRecording}
+            >
+              Stop recording
+            </button>
+            <span
+              role="status"
+              aria-label="Recording status"
+              class="text-sm text-red-700"
+            >
+              Recording card {cards.findIndex((c) => c.id === recordingCardId) + 1}…
+            </span>
+          {:else}
+            <button
+              class="rounded bg-black px-3 py-1 text-white disabled:opacity-40"
+              onclick={startRecording}
+              disabled={!capabilities?.canCapture}
+            >
+              Record card
+            </button>
+          {/if}
+        </div>
+
+        {#if currentTakes.length}
+          <ul aria-label="Takes" class="space-y-2">
+            {#each currentTakes as take, index (take.id)}
+              <li class="flex items-center gap-2">
+                <span class="text-sm">Take {index + 1}</span>
+                <audio
+                  controls
+                  aria-label={`Take ${index + 1} playback`}
+                  src={`${COLLECTION}/${snapshot.id}/takes/${take.id}/audio`}
+                ></audio>
+              </li>
+            {/each}
+          </ul>
+        {:else}
+          <p class="text-sm text-gray-500">No takes yet for this card.</p>
+        {/if}
+      </div>
+
       <div class="space-y-2">
         <label class="block text-sm font-medium" for="edit">Edit current card</label>
         <textarea
@@ -203,25 +339,41 @@
         ></textarea>
         <div class="flex flex-wrap gap-2">
           <button class="rounded border px-3 py-1" onclick={saveCard}>Save card</button>
-          <button class="rounded border px-3 py-1" onclick={splitAtCursor}>Split at cursor</button>
-          <button class="rounded border px-3 py-1" onclick={() => move(-1)} disabled={current === 0}>
+          <button
+            class="rounded border px-3 py-1 disabled:opacity-40"
+            onclick={splitAtCursor}
+            disabled={recording}
+          >
+            Split at cursor
+          </button>
+          <button
+            class="rounded border px-3 py-1 disabled:opacity-40"
+            onclick={() => move(-1)}
+            disabled={recording || current === 0}
+          >
             Move card up
           </button>
           <button
-            class="rounded border px-3 py-1"
+            class="rounded border px-3 py-1 disabled:opacity-40"
             onclick={() => move(1)}
-            disabled={current >= cards.length - 1}
+            disabled={recording || current >= cards.length - 1}
           >
             Move card down
           </button>
           <button
-            class="rounded border px-3 py-1"
+            class="rounded border px-3 py-1 disabled:opacity-40"
             onclick={mergeNext}
-            disabled={!nextCard}
+            disabled={recording || !nextCard}
           >
             Merge with next
           </button>
         </div>
+        {#if recording}
+          <p class="text-xs text-gray-500">
+            Structural edits are paused while recording. Flipping cards stays
+            available and never changes the take.
+          </p>
+        {/if}
       </div>
     </section>
   {/if}

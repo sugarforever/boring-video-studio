@@ -29,8 +29,13 @@ mac:
   icon: desktop/icon.icns
   category: public.app-category.productivity
   hardenedRuntime: true
+  extendInfo:
+    # The Swift capture helper (ADR-0001) records narration from the microphone;
+    # macOS shows this reason when access is requested from the app.
+    NSMicrophoneUsageDescription: Boring Video Studio records the narration you speak into your microphone.
   binaries:
     - Contents/Resources/runtime/bin/node
+    - Contents/Resources/backend/resources/narration/narration-helper
   target:
     - dmg
     - zip

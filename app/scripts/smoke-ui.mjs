@@ -26,6 +26,10 @@ let backend, browser;
 try {
   backend = await connectBackend({ directory, node: process.execPath, server: resolve("server.mjs"), env: {
     CHAT_BASE_URL: `http://127.0.0.1:${fixture.address().port}/v1`, CHAT_MODEL_ID: "local", CHAT_API_KEY: "",
+    // Stub the Swift capture transport with an in-process fake that writes a
+    // valid silent WAV. This drives the record → playback UI with no helper and
+    // no microphone; it is NOT a real-capture or audio-quality check.
+    NARRATION_CAPTURE_FAKE: "1",
   } });
   browser = await chromium.launch({ headless: true });
   const page = await browser.newPage({ viewport: { width: 1280, height: 850 }, extraHTTPHeaders: { authorization: `Bearer ${backend.token}` } });
@@ -112,8 +116,67 @@ try {
   await expect(page.getByText("Card 1 of 4", { exact: true })).toBeVisible();
   await expect(page.locator('[aria-label="Current card"]')).toContainText("Second");
 
+  // Record a Take on Card 1 with the stubbed transport. Start shows a Stop
+  // control and a recording status, and pauses structural edits (flip stays
+  // available). This is not a real-microphone or audio-quality check.
+  await expect(page.getByRole("button", { name: "Record card", exact: true })).toBeEnabled();
+  await page.getByRole("button", { name: "Record card", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Stop recording", exact: true })).toBeVisible();
+  await expect(page.locator('[aria-label="Recording status"]')).toContainText("Recording card 1");
+  await expect(page.getByRole("button", { name: "Split at cursor", exact: true })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Merge with next", exact: true })).toBeDisabled();
+  // Flipping cards mid-recording stays available and must not reassign the Take.
+  await page.getByRole("button", { name: "Next card", exact: true }).click();
+  await expect(page.getByText("Card 2 of 4", { exact: true })).toBeVisible();
+  await expect(page.locator('[aria-label="Recording status"]')).toContainText("Recording card 1");
+  await page.getByRole("button", { name: "Previous card", exact: true }).click();
+  await page.getByRole("button", { name: "Stop recording", exact: true }).click();
+
+  // The Take is bound to the Card recording started on (Card 1), not the Card
+  // flipped to during recording (Card 2).
+  await expect(page.getByLabel("Take 1 playback", { exact: true })).toHaveCount(1);
+  await page.getByRole("button", { name: "Next card", exact: true }).click();
+  await expect(page.getByText("No takes yet for this card.", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Previous card", exact: true }).click();
+
+  // Single-Take playback: load the real synthetic WAV and confirm the media
+  // response succeeds and decodes to a non-zero duration — not merely that the
+  // <audio> element rendered.
+  const audioUrl = await page.getByLabel("Take 1 playback", { exact: true }).getAttribute("src");
+  // The media endpoint is served behind the backend token; fetch it from the
+  // page (which carries the auth header) to prove the audio element can get the
+  // file, not just that its src is set.
+  const fetched = await page.evaluate(async (url) => {
+    const response = await fetch(url);
+    return {
+      status: response.status,
+      contentType: response.headers.get("content-type"),
+      bytes: (await response.arrayBuffer()).byteLength,
+    };
+  }, audioUrl);
+  expect(fetched.status).toBe(200);
+  expect(fetched.contentType).toContain("audio/wav");
+  expect(fetched.bytes).toBeGreaterThan(44);
+  const duration = await page.getByLabel("Take 1 playback", { exact: true }).evaluate(
+    (element) =>
+      new Promise((resolveDuration, rejectDuration) => {
+        const audio = /** @type {HTMLAudioElement} */ (element);
+        const settle = () =>
+          audio.duration > 0
+            ? resolveDuration(audio.duration)
+            : rejectDuration(new Error(`duration was ${audio.duration}`));
+        if (audio.readyState >= 1) return settle();
+        audio.addEventListener("loadedmetadata", settle, { once: true });
+        audio.addEventListener("error", () => rejectDuration(new Error("audio failed to load")), { once: true });
+        audio.load();
+        setTimeout(() => rejectDuration(new Error("audio metadata timed out")), 8000);
+      }),
+  );
+  expect(duration).toBeGreaterThan(0);
+  await page.screenshot({ path: "test-results/mvp-narration-record.png" });
+
   expect(errors).toEqual([]);
-  console.log("MVP UI smoke passed: first-run setup, preset URL, account options, API-key save/model discovery, default selection, real pi chat, skills context, persisted history, 12 protected built-in skills, and narration import/edit/reorder/reopen.");
+  console.log("MVP UI smoke passed: first-run setup, preset URL, account options, API-key save/model discovery, default selection, real pi chat, skills context, persisted history, 12 protected built-in skills, narration import/edit/reorder/reopen, and stubbed-transport record → Card-bound Take → single-Take playback (synthetic WAV; real-microphone capture and audio quality remain on-device pending).");
 } finally {
   await browser?.close();
   await backend?.close();

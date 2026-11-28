@@ -15,3 +15,6 @@ release/
 
 .DS_Store
 resources/skills/
+# Compiled narration capture helper (built from desktop/narration/*.swift by
+# scripts/build-helper.mjs for dev and packaging).
+resources/narration/

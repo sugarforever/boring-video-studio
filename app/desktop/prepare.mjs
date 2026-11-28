@@ -8,6 +8,10 @@ if (process.platform !== "darwin" || !["arm64", "x64"].includes(arch))
   throw new Error("Desktop packaging currently supports macOS arm64 and x64");
 if (!process.versions.node.startsWith("24."))
   throw new Error("Use Node 24 to prepare the desktop app");
+// Compile the narration capture helper for this architecture into
+// resources/narration before the resources directory is staged into the
+// backend below (ADR-0001).
+execFileSync("node", ["scripts/build-helper.mjs", arch], { stdio: "inherit" });
 const root = resolve(".desktop");
 const backend = join(root, "backend");
 const app = join(root, "app");
