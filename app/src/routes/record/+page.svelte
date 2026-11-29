@@ -13,8 +13,14 @@
   type Take = {
     id: string;
     cardId: string;
+    scriptSnapshot: string;
     durationMs?: number;
     createdAt: string;
+  };
+  type CardState = {
+    cardId: string;
+    selectedTakeId?: string;
+    snapshotDiffers: boolean;
   };
   type Capabilities = {
     available: boolean;
@@ -36,6 +42,10 @@
   let editEl = $state<HTMLTextAreaElement | undefined>(undefined);
   let capabilities = $state<Capabilities | undefined>(undefined);
   let takesByCard = $state<Record<string, Take[]>>({});
+  let cardStates = $state<CardState[]>([]);
+  // Bumped whenever the Selection set may have changed, to bust the preview
+  // audio cache so the preview always reflects the current Selections.
+  let assemblyRevision = $state(0);
   // The id of the Card a recording started on, or undefined when idle. The Take
   // stays bound to this Card even if the reading position is flipped.
   let recordingCardId = $state<string | undefined>(undefined);
@@ -46,6 +56,24 @@
   const recording = $derived(recordingCardId !== undefined);
   const currentTakes = $derived(
     currentCard ? (takesByCard[currentCard.id] ?? []) : [],
+  );
+  const stateByCard = $derived(
+    Object.fromEntries(cardStates.map((state) => [state.cardId, state])),
+  );
+  const currentState = $derived(
+    currentCard ? stateByCard[currentCard.id] : undefined,
+  );
+  // Export is gated: every Card must have a Selection. The Cards without one are
+  // named by their reading position so the narrator knows which to record.
+  const missingSelections = $derived(
+    cards
+      .map((card, index) => ({ card, index }))
+      .filter(({ card }) => !stateByCard[card.id]?.selectedTakeId)
+      .map(({ index }) => index + 1),
+  );
+  const canExport = $derived(cards.length > 0 && missingSelections.length === 0);
+  const assembledUrl = $derived(
+    snapshot ? `${COLLECTION}/${snapshot.id}/assembled` : "",
   );
 
   async function refreshRecordingSessions() {
@@ -88,7 +116,22 @@
 
   async function refreshTakes() {
     if (!snapshot) return;
-    takesByCard = await api(`${COLLECTION}/${snapshot.id}/takes`);
+    const payload: { takesByCard: Record<string, Take[]>; states: CardState[] } =
+      await api(`${COLLECTION}/${snapshot.id}/takes`);
+    takesByCard = payload.takesByCard;
+    cardStates = payload.states;
+    assemblyRevision += 1;
+  }
+
+  // Explicitly choose which Take is a Card's Selection. Recording a new Take
+  // never does this on its own once a Selection exists; this is the deliberate
+  // change.
+  async function chooseTake(cardId: string, takeId: string) {
+    if (!snapshot) return;
+    await attempt(async () => {
+      await api(`${COLLECTION}/${snapshot!.id}`, { op: "select", cardId, takeId });
+      await refreshTakes();
+    });
   }
 
   async function startRecording() {
@@ -311,21 +354,93 @@
           {/if}
         </div>
 
+        {#if currentState?.snapshotDiffers}
+          <p
+            role="status"
+            aria-label="Snapshot difference"
+            class="text-sm text-amber-700"
+          >
+            This card's text has changed since the selected take was recorded.
+            Keep it or record a new take.
+          </p>
+        {/if}
+
         {#if currentTakes.length}
           <ul aria-label="Takes" class="space-y-2">
             {#each currentTakes as take, index (take.id)}
-              <li class="flex items-center gap-2">
+              {@const selected = currentState?.selectedTakeId === take.id}
+              <li class="space-y-1">
+                <div class="flex items-center gap-2">
                 <span class="text-sm">Take {index + 1}</span>
                 <audio
                   controls
                   aria-label={`Take ${index + 1} playback`}
                   src={`${COLLECTION}/${snapshot.id}/takes/${take.id}/audio`}
                 ></audio>
+                {#if selected}
+                  <span
+                    aria-label={`Take ${index + 1} selected`}
+                    class="rounded bg-green-100 px-2 py-0.5 text-xs text-green-800"
+                  >
+                    Selected
+                  </span>
+                {:else}
+                  <button
+                    class="rounded border px-2 py-0.5 text-xs"
+                    aria-label={`Use take ${index + 1}`}
+                    onclick={() => chooseTake(currentCard!.id, take.id)}
+                  >
+                    Use this take
+                  </button>
+                {/if}
+                </div>
+                <p
+                  class="whitespace-pre-wrap text-xs text-gray-500"
+                  aria-label={`Take ${index + 1} script snapshot`}
+                >
+                  Read: {take.scriptSnapshot}
+                </p>
               </li>
             {/each}
           </ul>
         {:else}
           <p class="text-sm text-gray-500">No takes yet for this card.</p>
+        {/if}
+      </div>
+
+      <div class="space-y-3 rounded border p-3" aria-label="Assembled narration">
+        <h3 class="text-sm font-medium">Assembled narration</h3>
+        {#if canExport}
+          <audio
+            controls
+            aria-label="Assembled narration preview"
+            src={`${assembledUrl}?v=${assemblyRevision}`}
+          ></audio>
+          <a
+            class="inline-block rounded bg-black px-3 py-1 text-sm text-white"
+            aria-label="Export narration"
+            href={`${assembledUrl}?download=1&v=${assemblyRevision}`}
+            download
+          >
+            Export WAV
+          </a>
+          <p class="text-xs text-gray-500">
+            The preview and the exported WAV are the same audio.
+          </p>
+        {:else}
+          <p
+            role="status"
+            aria-label="Export blocked"
+            class="text-sm text-amber-700"
+          >
+            {#if cards.length === 0}
+              Import a script to assemble narration.
+            {:else}
+              Record a selection for
+              {missingSelections.map((n) => `Card ${n}`).join(", ")}
+              before exporting.
+            {/if}
+          </p>
         {/if}
       </div>
 

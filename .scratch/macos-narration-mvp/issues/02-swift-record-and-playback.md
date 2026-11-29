@@ -27,11 +27,17 @@ start/stop/flip independence, and no-structural-edit-while-recording; Playwright
 record → playback with the transport stubbed; `pnpm desktop:dev` launches with
 the helper staged; `pnpm desktop:prepare` stages it for packaging.
 
-- [ ] Start/stop recording via the Swift helper produces a Take saved to disk, bound to the start `cardId`.
-- [ ] Start, stop and Card-flip are independent; flip mid-recording does not reassign the Take.
-- [ ] Structural edits are refused during an in-progress recording; manual Card-flip still works.
-- [ ] Single-Take playback works.
-- [ ] Mic denied/unavailable → clear blocked state; reading and flipping still work.
-- [ ] Capability probe + JSON Lines bridge + lifecycle run in dev (`desktop:dev`) and are staged for packaging (`desktop:prepare`).
-- [ ] Protocol-integration, business-interface and UI tests pass; `pnpm check` clean.
+- [x] Start/stop recording via the Swift helper produces a Take saved to disk, bound to the start `cardId`.
+- [x] Start, stop and Card-flip are independent; flip mid-recording does not reassign the Take.
+- [x] Structural edits are refused during an in-progress recording; manual Card-flip still works.
+- [x] Single-Take playback works.
+- [x] Mic denied/unavailable → clear blocked state; reading and flipping still work.
+- [x] Capability probe + JSON Lines bridge + lifecycle: the compiled helper is staged at `resources/narration/narration-helper` and exercised by the real-helper protocol suite (handshake, probe, status, blocked start, errors, lifecycle); `desktop:dev`/`desktop:prepare` staging scripts are present. (Packaged `.app` relocated outside the repo remains ticket-04 / on-device pending.)
+- [x] Protocol-integration, business-interface and UI tests pass; `pnpm check` clean.
 - [ ] (On device, manual — pending, NOT yet verified) Real microphone records an audible Take on a supported Mac.
+
+**Verification (2026-11-29, Node v24.7.0):** `pnpm check` 0 errors / 0 warnings;
+full `pnpm test` suite 157 passed, exit 0 (27 files, incl. `narration-sessions`,
+`narration-capture`, and the real compiled-Swift `narration-helper-protocol`
+suite). Still pending and NOT verified: real-microphone capture, OS (TCC)
+authorization prompt flow on a device, and recorded-audio quality.

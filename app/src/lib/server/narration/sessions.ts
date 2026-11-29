@@ -1,12 +1,13 @@
 import { DatabaseSync } from "node:sqlite";
-import { randomUUID } from "node:crypto";
-import { mkdirSync, chmodSync } from "node:fs";
+import { randomUUID, createHash } from "node:crypto";
+import { mkdirSync, chmodSync, existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { resolve, join, extname, basename } from "node:path";
 import {
   CaptureError,
   NARRATION_AUDIO_FORMAT,
   type AudioFormat,
+  type AssembledArtifact,
   type Capabilities,
   type CaptureTransport,
 } from "./capture";
@@ -19,6 +20,7 @@ export {
   CaptureError,
   NARRATION_AUDIO_FORMAT,
   type AudioFormat,
+  type AssembledArtifact,
   type Capabilities,
   type CaptureTransport,
 };
@@ -52,6 +54,14 @@ export interface Take {
   scriptSnapshot: string;
   durationMs?: number;
   createdAt: string;
+}
+
+// The reading view's per-Card Selection state: the chosen Take, if any, and
+// whether the Card's current text has drifted from that Take's script snapshot.
+export interface CardState {
+  cardId: string;
+  selectedTakeId?: string;
+  snapshotDiffers: boolean;
 }
 
 export interface RecordingStatus {
@@ -181,10 +191,35 @@ export function openRecordingSessions(
     duration_ms INTEGER,
     created_at TEXT NOT NULL
   )`);
+  // The single Take chosen as a Card's final audio — exactly one per Card once
+  // chosen. Adding this table leaves every earlier RecordingSession, Card and
+  // Take untouched (non-destructive migration).
+  db.exec(`CREATE TABLE IF NOT EXISTS selections (
+    recording_session_id TEXT NOT NULL,
+    card_id TEXT NOT NULL,
+    take_id TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (recording_session_id, card_id)
+  )`);
+  // The Assembled Audio registered for a RecordingSession, keyed by the content
+  // of its Selection set (`job_id`): the same Selections always resolve to the
+  // same registered file, so a preview and a later export return identical
+  // audio, and re-assembling is idempotent.
+  db.exec(`CREATE TABLE IF NOT EXISTS assembled (
+    recording_session_id TEXT NOT NULL,
+    job_id TEXT NOT NULL,
+    path TEXT NOT NULL,
+    duration_ms INTEGER,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (recording_session_id, job_id)
+  )`);
 
   // Where the helper writes raw Take audio, under the backend data directory and
   // never overwritten by a later Take.
   const takesDirectory = join(directory, "narration-takes");
+  // Where assembled output lives — a separate tree from the source Takes, so
+  // assembly never writes over a Selection's source audio.
+  const assembledDirectory = join(directory, "narration-assembled");
 
   // The sole in-progress recording for this store instance — one capture owner.
   let active:
@@ -242,10 +277,39 @@ export function openRecordingSessions(
       );
   }
 
+  function cardTakeCount(recordingSessionId: string, cardId: string): number {
+    return (
+      db
+        .prepare(
+          "SELECT COUNT(*) AS n FROM takes WHERE recording_session_id=? AND card_id=?",
+        )
+        .get(recordingSessionId, cardId) as { n: number }
+    ).n;
+  }
+
+  // Splitting or merging a Card that already has Takes would leave those Takes
+  // with unclear ownership, so this iteration refuses the structural edit and
+  // tells the narrator to preserve (duplicate) the original Card first (spec
+  // User Story 41).
+  function refuseIfCardHasTakes(recordingSessionId: string, cardId: string) {
+    if (cardTakeCount(recordingSessionId, cardId) > 0)
+      throw new NarrationError(
+        "INVALID",
+        "This Card already has Takes — preserve (duplicate) the original Card before splitting or merging it",
+      );
+  }
+
   function requireTransport(): CaptureTransport {
     if (!transport)
       throw new NarrationError("BLOCKED", "Audio capture helper is unavailable");
     return transport;
+  }
+
+  function requireAssembly(): NonNullable<CaptureTransport["assemble"]> {
+    const capture = transport;
+    if (!capture?.assemble)
+      throw new NarrationError("BLOCKED", "Audio assembly helper is unavailable");
+    return capture.assemble.bind(capture);
   }
 
   function takeRow(row: TakeRow): Take {
@@ -333,6 +397,7 @@ export function openRecordingSessions(
       offset: number,
     ): RecordingSessionSnapshot {
       refuseWhileRecording(recordingSessionId);
+      refuseIfCardHasTakes(recordingSessionId, cardId);
       const card = requireCard(recordingSessionId, cardId);
       // Split is a user-chosen cut; trim the whitespace that sits at the cut so
       // neither new Card begins or ends on the boundary gap.
@@ -361,6 +426,10 @@ export function openRecordingSessions(
         | undefined;
       if (!next)
         throw new NarrationError("INVALID", "No Card after this one to merge");
+      // Either Card's Takes would be orphaned by the merge, so refuse if the
+      // target or the Card being folded into it has any.
+      refuseIfCardHasTakes(recordingSessionId, cardId);
+      refuseIfCardHasTakes(recordingSessionId, next.id);
       // Join with a single space so the two Cards read as one breath.
       db.prepare("UPDATE cards SET text=? WHERE id=?").run(
         `${card.text} ${next.text}`,
@@ -516,6 +585,13 @@ export function openRecordingSessions(
         artifact.durationMs ?? null,
         createdAt,
       );
+      // The first successful Take of a Card becomes its Selection by default, so
+      // a Card with one good Take needs no extra step. A later Take never
+      // auto-replaces an existing Selection — this only fills an empty one.
+      db.prepare(
+        `INSERT OR IGNORE INTO selections(recording_session_id, card_id, take_id, created_at)
+         VALUES(?,?,?,?)`,
+      ).run(recordingSessionId, pending.cardId, pending.takeId, createdAt);
       active = undefined;
       return {
         id: pending.takeId,
@@ -524,6 +600,82 @@ export function openRecordingSessions(
         scriptSnapshot: pending.scriptSnapshot,
         durationMs: artifact.durationMs,
         createdAt,
+      };
+    },
+
+    // Assemble the Selections in Card order into one Assembled Audio and
+    // register it. Gated: every Card must have a Selection, else the export is
+    // refused and the missing Cards are named. Preview and export both call this,
+    // so they return the identical registered file: the job is keyed by the
+    // Selection set (idempotent), the output is written to a temp path and
+    // atomically renamed, and the source Takes are only ever read.
+    async assembleAudio(recordingSessionId: string): Promise<AssembledArtifact> {
+      const snap = snapshot(recordingSessionId);
+      if (!snap) throw new NarrationError("NOT_FOUND", "RecordingSession not found");
+      const missing: string[] = [];
+      const selected: Take[] = [];
+      snap.cards.forEach((card, index) => {
+        const take = this.selectedTake(recordingSessionId, card.id);
+        if (!take) missing.push(`Card ${index + 1}`);
+        else selected.push(take);
+      });
+      if (missing.length)
+        throw new NarrationError(
+          "INVALID",
+          `Choose a Selection for ${missing.join(", ")} before exporting`,
+        );
+      const assemble = requireAssembly();
+      // The job is keyed by the exact ordered Selection set, so the same
+      // Selections always resolve to the same output: a preview and a later
+      // export return the identical file, and re-assembling is idempotent.
+      const jobId = createHash("sha256")
+        .update(selected.map((take) => take.id).join("\n"))
+        .digest("hex")
+        .slice(0, 32);
+      const output = join(assembledDirectory, recordingSessionId, `${jobId}.wav`);
+      // A registered artifact for this exact job can be reused as-is — no rework,
+      // no overwrite — as long as its file is still on disk. If the output was
+      // removed, re-assemble from the retained source Takes rather than hand back
+      // a path that no longer resolves.
+      const existing = db
+        .prepare(
+          "SELECT path, duration_ms FROM assembled WHERE recording_session_id=? AND job_id=?",
+        )
+        .get(recordingSessionId, jobId) as
+        | { path: string; duration_ms: number | null }
+        | undefined;
+      if (existing && existsSync(existing.path))
+        return {
+          jobId,
+          path: existing.path,
+          durationMs: existing.duration_ms ?? undefined,
+        };
+      mkdirSync(join(assembledDirectory, recordingSessionId), {
+        recursive: true,
+        mode: 0o700,
+      });
+      const artifact = await assemble({
+        jobId,
+        inputs: selected.map((take) => take.path),
+        output,
+        format: NARRATION_AUDIO_FORMAT,
+      });
+      // Register the output atomically: a single row names the file the helper
+      // wrote and renamed into place.
+      db.prepare(
+        `INSERT OR REPLACE INTO assembled(recording_session_id, job_id, path, duration_ms, created_at)
+         VALUES(?,?,?,?,?)`,
+      ).run(
+        recordingSessionId,
+        jobId,
+        artifact.path,
+        artifact.durationMs ?? null,
+        new Date().toISOString(),
+      );
+      return {
+        jobId,
+        path: artifact.path,
+        durationMs: artifact.durationMs,
       };
     },
 
@@ -546,6 +698,67 @@ export function openRecordingSessions(
         )
         .all(recordingSessionId, cardId) as unknown as TakeRow[];
       return rows.map(takeRow);
+    },
+
+    // Per-Card Selection state for the reading view: which Take is selected (if
+    // any) and whether the Card's current text has drifted from that Take's
+    // script snapshot. Cards are returned in reading order.
+    cardStates(recordingSessionId: string): CardState[] {
+      const cards = db
+        .prepare(
+          "SELECT id, text FROM cards WHERE recording_session_id=? ORDER BY position, id",
+        )
+        .all(recordingSessionId) as { id: string; text: string }[];
+      return cards.map((card) => {
+        const selected = this.selectedTake(recordingSessionId, card.id);
+        return {
+          cardId: card.id,
+          selectedTakeId: selected?.id,
+          // A difference is only meaningful once a Selection exists; an empty
+          // Card never "differs".
+          snapshotDiffers: selected
+            ? selected.scriptSnapshot !== card.text
+            : false,
+        };
+      });
+    },
+
+    // Explicitly choose which Take is this Card's Selection. The Take must be
+    // one recorded on this Card in this RecordingSession; selection stays under
+    // the narrator's control and is never changed implicitly by a new Take.
+    selectTake(
+      recordingSessionId: string,
+      cardId: string,
+      takeId: string,
+    ): Take {
+      const row = db
+        .prepare(
+          `SELECT id, card_id, path, script_snapshot, duration_ms, created_at
+             FROM takes WHERE id=? AND recording_session_id=? AND card_id=?`,
+        )
+        .get(takeId, recordingSessionId, cardId) as TakeRow | undefined;
+      if (!row)
+        throw new NarrationError("NOT_FOUND", "Take not found on this Card");
+      db.prepare(
+        `INSERT INTO selections(recording_session_id, card_id, take_id, created_at)
+         VALUES(?,?,?,?)
+         ON CONFLICT(recording_session_id, card_id)
+         DO UPDATE SET take_id=excluded.take_id, created_at=excluded.created_at`,
+      ).run(recordingSessionId, cardId, takeId, new Date().toISOString());
+      return takeRow(row);
+    },
+
+    // The Take currently chosen as this Card's Selection, or undefined when the
+    // Card has none yet. Scoped to the RecordingSession.
+    selectedTake(recordingSessionId: string, cardId: string): Take | undefined {
+      const row = db
+        .prepare(
+          `SELECT t.id, t.card_id, t.path, t.script_snapshot, t.duration_ms, t.created_at
+             FROM selections s JOIN takes t ON t.id = s.take_id
+            WHERE s.recording_session_id=? AND s.card_id=?`,
+        )
+        .get(recordingSessionId, cardId) as TakeRow | undefined;
+      return row ? takeRow(row) : undefined;
     },
 
     // The on-disk audio for a single Take, for playback. Scoped to the

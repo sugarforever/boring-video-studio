@@ -4,6 +4,7 @@ import { resolve } from "node:path";
 import { createInterface, type Interface } from "node:readline";
 import {
   CaptureError,
+  type AssembledArtifact,
   type Capabilities,
   type CaptureTransport,
 } from "./capture";
@@ -201,6 +202,20 @@ export function swiftCaptureTransport(
       return {
         state: result.state === "recording" ? "recording" : "idle",
         takeId: typeof result.takeId === "string" ? result.takeId : undefined,
+      };
+    },
+    async assemble(params): Promise<AssembledArtifact> {
+      // The helper runs assembly as a media job over the same JSON Lines bridge.
+      // A short WAV concat completes synchronously, so job.submit resolves with
+      // the registered artifact; the job is idempotent by jobId on the helper.
+      const result = await request("job.submit", { ...params });
+      if (typeof result.path !== "string")
+        throw new CaptureError("failed", "Helper did not register an Assembled Audio");
+      return {
+        jobId: typeof result.jobId === "string" ? result.jobId : params.jobId,
+        path: result.path,
+        durationMs:
+          typeof result.durationMs === "number" ? result.durationMs : undefined,
       };
     },
     async close() {

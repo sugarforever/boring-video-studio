@@ -2,6 +2,7 @@ import { json } from "@sveltejs/kit";
 import { api, body } from "$lib/server/api";
 import { ApiError } from "$lib/server/errors";
 import { NarrationError, recordingSessions } from "$lib/server/narration/sessions";
+import { narrationStatus } from "$lib/server/narration/http";
 
 export const GET = ({ params }: { params: { id: string } }) =>
   api(async () => {
@@ -57,6 +58,11 @@ export const POST = ({
         case "record.stop": {
           return json(await service.stopRecording(params.id));
         }
+        case "select": {
+          if (typeof input.cardId !== "string" || typeof input.takeId !== "string")
+            throw new ApiError(400, "NARRATION_INVALID", "cardId and takeId are required");
+          return json(service.selectTake(params.id, input.cardId, input.takeId));
+        }
         case "permission.request": {
           // Only reached from the user's explicit "Allow microphone" action.
           return json(await service.requestMicrophoneAccess());
@@ -70,20 +76,3 @@ export const POST = ({
       throw error;
     }
   });
-
-// A missing Card is a 404; a well-formed but refused edit (bad permutation,
-// empty split, nothing after to merge) is a 400; a blocked microphone and a
-// recording-state conflict each get their own code so the UI can show a clear
-// state.
-function narrationStatus(error: NarrationError): ApiError {
-  switch (error.code) {
-    case "NOT_FOUND":
-      return new ApiError(404, "NARRATION_NOT_FOUND", error.message);
-    case "BLOCKED":
-      return new ApiError(409, "NARRATION_BLOCKED", error.message);
-    case "CONFLICT":
-      return new ApiError(409, "NARRATION_CONFLICT", error.message);
-    default:
-      return new ApiError(400, "NARRATION_INVALID", error.message);
-  }
-}

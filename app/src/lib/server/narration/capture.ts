@@ -45,7 +45,28 @@ export interface CaptureTransport {
   }): Promise<void>;
   stop(params: { takeId: string }): Promise<{ path: string; durationMs?: number }>;
   status(): Promise<{ state: "idle" | "recording"; takeId?: string }>;
+  // Assemble the Selections (ordered WAV paths) into one Assembled Audio file as
+  // a media job owned by the same capture helper (ADR-0001). The job is keyed by
+  // `jobId`: submitting the same `jobId` again returns the already-registered
+  // output without redoing the work or overwriting it, and the output is written
+  // to a temp path and atomically registered on success so a reader never sees a
+  // partial file. Optional so a capture-only transport (and existing test fakes)
+  // need not implement it; a real transport always does.
+  assemble?(params: {
+    jobId: string;
+    inputs: string[];
+    output: string;
+    format: AudioFormat;
+  }): Promise<AssembledArtifact>;
   close(): Promise<void> | void;
+}
+
+// The Assembled Audio a media job registered: the path it was atomically written
+// to and its total duration.
+export interface AssembledArtifact {
+  jobId: string;
+  path: string;
+  durationMs?: number;
 }
 
 // A capture-side failure the transport surfaces: `blocked` when the microphone

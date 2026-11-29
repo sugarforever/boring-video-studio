@@ -1,5 +1,7 @@
-import { writeFile } from "node:fs/promises";
+import { readFile, rename, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
 import { NARRATION_AUDIO_FORMAT, type CaptureTransport } from "./capture";
+import { concatWav } from "./wav";
 
 // A minimal, valid, silent WAV (mono, 48 kHz, 16-bit PCM) so a stubbed Take is a
 // real file the UI can load and play.
@@ -59,6 +61,24 @@ export function fakeCaptureTransport(): CaptureTransport {
     },
     async status() {
       return { state: recording ? "recording" : "idle" };
+    },
+    // Assemble Selections into one WAV in process. Mirrors the real media job's
+    // contract so the UI smoke exercises the same preview/export path: idempotent
+    // by jobId, written to a temp path then atomically renamed, inputs untouched.
+    async assemble({ jobId, inputs, output, format }) {
+      if (existsSync(output)) return { jobId, path: output };
+      const buffers = await Promise.all(inputs.map((path) => readFile(path)));
+      const assembled = concatWav(buffers, format);
+      const temp = `${output}.part`;
+      await writeFile(temp, assembled);
+      await rename(temp, output);
+      const bytesPerSample = (format.channels * format.bitDepth) / 8;
+      const frames = (assembled.length - 44) / bytesPerSample;
+      return {
+        jobId,
+        path: output,
+        durationMs: Math.round((frames / format.sampleRate) * 1000),
+      };
     },
     close() {},
   };

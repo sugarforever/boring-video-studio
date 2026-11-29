@@ -175,8 +175,81 @@ try {
   expect(duration).toBeGreaterThan(0);
   await page.screenshot({ path: "test-results/mvp-narration-record.png" });
 
+  // Retake → select → preview → export, with the transport stubbed. The first
+  // Take is the default Selection; a retake never auto-replaces it; the narrator
+  // picks explicitly. (Synthetic WAV; not a real-capture or audio-quality check.)
+  await expect(page.getByLabel("Take 1 selected", { exact: true })).toHaveCount(1);
+  await page.getByRole("button", { name: "Record card", exact: true }).click();
+  await page.getByRole("button", { name: "Stop recording", exact: true }).click();
+  await expect(page.getByLabel("Take 2 playback", { exact: true })).toHaveCount(1);
+  // The retake did NOT change the Selection: Take 1 is still selected.
+  await expect(page.getByLabel("Take 1 selected", { exact: true })).toHaveCount(1);
+  // Explicitly choose Take 2; the Selection follows.
+  await page.getByRole("button", { name: "Use take 2", exact: true }).click();
+  await expect(page.getByLabel("Take 2 selected", { exact: true })).toHaveCount(1);
+
+  // Export is gated: the other three Cards have no Selection yet, and the blocked
+  // message names them by reading position.
+  await expect(page.getByLabel("Export blocked", { exact: true })).toContainText(
+    "Card 2",
+  );
+  await expect(page.getByRole("link", { name: "Export narration", exact: true })).toHaveCount(0);
+
+  // Record a Selection for the remaining Cards so the narration can assemble.
+  for (let card = 2; card <= 4; card += 1) {
+    await page.getByRole("button", { name: "Next card", exact: true }).click();
+    await expect(page.getByText(`Card ${card} of 4`, { exact: true })).toBeVisible();
+    await page.getByRole("button", { name: "Record card", exact: true }).click();
+    await page.getByRole("button", { name: "Stop recording", exact: true }).click();
+  }
+
+  // With every Card selected, the Assembled Audio previews and exports.
+  const preview = page.getByLabel("Assembled narration preview", { exact: true });
+  await expect(preview).toHaveCount(1);
+  const exportLink = page.getByRole("link", { name: "Export narration", exact: true });
+  await expect(exportLink).toBeVisible();
+
+  const previewDuration = await preview.evaluate(
+    (element) =>
+      new Promise((resolveDuration, rejectDuration) => {
+        const audio = /** @type {HTMLAudioElement} */ (element);
+        const settle = () =>
+          audio.duration > 0
+            ? resolveDuration(audio.duration)
+            : rejectDuration(new Error(`duration was ${audio.duration}`));
+        if (audio.readyState >= 1) return settle();
+        audio.addEventListener("loadedmetadata", settle, { once: true });
+        audio.addEventListener("error", () => rejectDuration(new Error("preview failed to load")), { once: true });
+        audio.load();
+        setTimeout(() => rejectDuration(new Error("preview metadata timed out")), 8000);
+      }),
+  );
+  expect(previewDuration).toBeGreaterThan(0);
+
+  // The exported WAV is the exact same audio as the preview — fetched from the
+  // page (which carries the backend token), compared byte for byte.
+  const previewSrc = await preview.getAttribute("src");
+  const exportHref = await exportLink.getAttribute("href");
+  const sameBytes = await page.evaluate(async ([previewUrl, exportUrl]) => {
+    const [a, b] = await Promise.all([
+      fetch(previewUrl).then((r) => r.arrayBuffer()),
+      fetch(exportUrl).then(async (r) => ({
+        type: r.headers.get("content-type"),
+        buf: await r.arrayBuffer(),
+      })),
+    ]);
+    const x = new Uint8Array(a);
+    const y = new Uint8Array(b.buf);
+    const equal = x.length === y.length && x.every((v, i) => v === y[i]);
+    return { equal, bytes: x.length, exportType: b.type };
+  }, [previewSrc, exportHref]);
+  expect(sameBytes.exportType).toContain("audio/wav");
+  expect(sameBytes.bytes).toBeGreaterThan(44);
+  expect(sameBytes.equal).toBe(true);
+  await page.screenshot({ path: "test-results/mvp-narration-export.png" });
+
   expect(errors).toEqual([]);
-  console.log("MVP UI smoke passed: first-run setup, preset URL, account options, API-key save/model discovery, default selection, real pi chat, skills context, persisted history, 12 protected built-in skills, narration import/edit/reorder/reopen, and stubbed-transport record → Card-bound Take → single-Take playback (synthetic WAV; real-microphone capture and audio quality remain on-device pending).");
+  console.log("MVP UI smoke passed: first-run setup, preset URL, account options, API-key save/model discovery, default selection, real pi chat, skills context, persisted history, 12 protected built-in skills, narration import/edit/reorder/reopen, stubbed-transport record → Card-bound Take → single-Take playback, and retake → default Selection → explicit re-select → gated export (missing Cards named) → Assembled Audio preview whose exported WAV is byte-identical to the preview (synthetic WAV; real-microphone capture and audio quality remain on-device pending).");
 } finally {
   await browser?.close();
   await backend?.close();
