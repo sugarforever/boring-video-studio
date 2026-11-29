@@ -218,10 +218,15 @@ test("splitting a Card that has Takes is refused with a prompt to preserve it fi
   const [card] = session.cards;
   await record(service, session.id, card.id);
   // A split on a Card with Takes would leave Take ownership unclear, so it is
-  // refused and the narrator is told to preserve (duplicate) the Card first.
-  expect(() =>
-    service.splitCard(session.id, card.id, "Hello".length),
-  ).toThrow(/preserve/i);
+  // refused and the narrator is told to preserve (duplicate) the Card first. The
+  // refusal carries its own HAS_TAKES code so the UI shows the preserve prompt
+  // (a safe fixed message) rather than a generic invalid-request text.
+  expect(() => service.splitCard(session.id, card.id, "Hello".length)).toThrow(
+    /preserve/i,
+  );
+  expect(() => service.splitCard(session.id, card.id, "Hello".length)).toThrow(
+    expect.objectContaining({ name: "NarrationError", code: "HAS_TAKES" }),
+  );
   // The Card is untouched and its Take is intact.
   expect(service.get(session.id)!.cards).toHaveLength(1);
   expect(service.listTakes(session.id, card.id)).toHaveLength(1);

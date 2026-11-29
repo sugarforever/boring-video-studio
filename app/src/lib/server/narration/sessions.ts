@@ -76,7 +76,7 @@ export interface RecordingStatus {
 // conflicting recording state, without the domain layer depending on HTTP.
 export class NarrationError extends Error {
   constructor(
-    public code: "NOT_FOUND" | "INVALID" | "BLOCKED" | "CONFLICT",
+    public code: "NOT_FOUND" | "INVALID" | "BLOCKED" | "CONFLICT" | "HAS_TAKES",
     message: string,
   ) {
     super(message);
@@ -294,7 +294,7 @@ export function openRecordingSessions(
   function refuseIfCardHasTakes(recordingSessionId: string, cardId: string) {
     if (cardTakeCount(recordingSessionId, cardId) > 0)
       throw new NarrationError(
-        "INVALID",
+        "HAS_TAKES",
         "This Card already has Takes — preserve (duplicate) the original Card before splitting or merging it",
       );
   }

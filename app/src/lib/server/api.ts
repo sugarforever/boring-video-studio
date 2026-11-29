@@ -39,6 +39,10 @@ const publicErrors: Record<string, [number, string]> = {
   NOT_FOUND: [404, "Conversation not found"],
   NARRATION_NOT_FOUND: [404, "RecordingSession, Card or Take not found"],
   NARRATION_INVALID: [400, "Invalid narration request"],
+  NARRATION_HAS_TAKES: [
+    409,
+    "This card already has takes. Preserve (duplicate) the original card first, then split or merge it, so no take loses its card.",
+  ],
   NARRATION_BLOCKED: [
     409,
     "Recording is blocked: allow microphone access, or the audio capture helper is unavailable",

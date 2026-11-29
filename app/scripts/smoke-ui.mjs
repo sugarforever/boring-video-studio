@@ -248,6 +248,28 @@ try {
   expect(sameBytes.equal).toBe(true);
   await page.screenshot({ path: "test-results/mvp-narration-export.png" });
 
+  // Editing a Card that has a Selection surfaces the snapshot-difference warning
+  // immediately on Save — without reopening the session. Navigate back to Card 1
+  // (it has Takes and a Selection from the retake flow above).
+  await page.getByRole("button", { name: "Previous card", exact: true }).click();
+  await page.getByRole("button", { name: "Previous card", exact: true }).click();
+  await page.getByRole("button", { name: "Previous card", exact: true }).click();
+  await expect(page.getByText("Card 1 of 4", { exact: true })).toBeVisible();
+  await expect(page.getByLabel("Snapshot difference", { exact: true })).toHaveCount(0);
+  await page.getByLabel("Edit current card", { exact: true }).fill("Second — reworded after recording.");
+  await page.getByRole("button", { name: "Save card", exact: true }).click();
+  await expect(page.locator('[aria-label="Current card"]')).toContainText("reworded after recording");
+  // The warning must be visible now, not only after an Open/reopen.
+  await expect(page.getByLabel("Snapshot difference", { exact: true })).toBeVisible();
+
+  // Merging a Card that already has Takes is refused with the preserve-original
+  // prompt the spec requires — a clear, safe business message, not a generic
+  // "invalid request".
+  await page.getByRole("button", { name: "Merge with next", exact: true }).click();
+  await expect(page.getByRole("alert")).toContainText(/preserve/i);
+  await expect(page.getByRole("alert")).not.toContainText(/invalid narration request/i);
+  await page.screenshot({ path: "test-results/mvp-narration-has-takes.png" });
+
   expect(errors).toEqual([]);
   console.log("MVP UI smoke passed: first-run setup, preset URL, account options, API-key save/model discovery, default selection, real pi chat, skills context, persisted history, 12 protected built-in skills, narration import/edit/reorder/reopen, stubbed-transport record → Card-bound Take → single-Take playback, and retake → default Selection → explicit re-select → gated export (missing Cards named) → Assembled Audio preview whose exported WAV is byte-identical to the preview (synthetic WAV; real-microphone capture and audio quality remain on-device pending).");
 } finally {

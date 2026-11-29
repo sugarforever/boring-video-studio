@@ -213,7 +213,13 @@
     draft = currentCard?.text ?? "";
   }
 
-  const saveCard = () => applyToCurrentCard({ op: "edit", text: draft });
+  // Saving an edit updates the Card text and must immediately refresh the
+  // per-Card Selection state so the snapshot-difference warning appears right
+  // away — never only after reopening the session.
+  const saveCard = async () => {
+    await applyToCurrentCard({ op: "edit", text: draft });
+    await refreshTakes();
+  };
 
   function move(delta: number) {
     const order = cards.map((card) => card.id);

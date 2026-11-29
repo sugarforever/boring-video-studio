@@ -15,6 +15,11 @@ export function narrationStatus(error: NarrationError): ApiError {
       return new ApiError(409, "NARRATION_BLOCKED", error.message);
     case "CONFLICT":
       return new ApiError(409, "NARRATION_CONFLICT", error.message);
+    // A split/merge refused because the Card already has Takes gets its own code
+    // so the UI can show the preserve-original prompt (a safe fixed message)
+    // instead of a generic invalid-request text.
+    case "HAS_TAKES":
+      return new ApiError(409, "NARRATION_HAS_TAKES", error.message);
     default:
       return new ApiError(400, "NARRATION_INVALID", error.message);
   }
