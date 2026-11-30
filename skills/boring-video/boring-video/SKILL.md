@@ -59,7 +59,7 @@ For content-driven work, start at the first missing or explicitly revised artifa
 2. `/to-article` → approved `content/ARTICLE.md`
 3. `/to-spec-beats` → `BEATS.md`
 4. `/to-narration` → `NARRATION.md`
-5. `/to-scenes` → `SCENES.md`, finished scene HTML and delivery audio in the shared HyperFrames project, and passed joint narration/visual review through its HTML review entry point
+5. `/to-scenes` → separate `scenes/<scene-id>/SCENE.md` artifacts under [the scene review contract](references/scene-review.md), a `SCENES.md` index, and finished scenes with passed joint narration/visual review in the shared HyperFrames project
 6. `/to-storyboard` → HyperFrames-native `STORYBOARD.md` assembly plan for the finished scenes
 7. `/to-video` → production continuation and Studio review in that project
 

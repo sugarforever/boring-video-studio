@@ -5,7 +5,7 @@ description: Use when approved HyperFrames scenes need an assembly plan for scen
 
 # To storyboard
 
-Turn `SCENES.md` and `NARRATION.md` into the canonical HyperFrames `STORYBOARD.md` assembly plan.
+Turn `SCENES.md` and `NARRATION.md` into the canonical HyperFrames `STORYBOARD.md` assembly plan. Resolve indexed scene artifacts and validate their digests under [the scene review contract](../boring-video/references/scene-review.md).
 
 ## Process
 
@@ -13,7 +13,7 @@ Turn `SCENES.md` and `NARRATION.md` into the canonical HyperFrames `STORYBOARD.m
 2. Map approved scenes to canonical frames under the shared contract's assembly boundary. In each frame's narrative body, reference the scene HTML and review decision, then inherit its local shot moments: stable ID, offset, state change, camera/attention path, narration anchor or `silent`, and handoff. Translate local offsets when the canonical format requires frame/global time.
 3. Plan scene order, placement, cuts, transition durations/overlaps, and required handles. For screen sequences, carry [their viewing-contract](../to-scenes/references/screen-evidence.md) dependencies and readable holds into the plan. Preserve demonstrations' truth modes and code labels; inherit terminal replay evidence from `/record-terminal`. Internal changes return to `/to-scenes`.
 4. Add `boring_source_scenes_digest`, `boring_source_narration_digest`, `boring_hyperframes_project`, `boring_hyperframes_revision`, and `boring_artifact_digest` once in global YAML frontmatter, where the canonical parser preserves them under `globals.extra`. Frame extras such as `boring_scene_id` stay on frames. Use canonical fields for meanings they already represent.
-5. Keep new assembly frames at `status: outline`; existing scene HTML alone does not certify a canonical frame `src`. Leave scene compositions unchanged. Audit narration coverage, inherited timing, transition handles, continuity, evidence labels, and total duration before handing the plan to `/to-video` for integration.
+5. Map existing compositions and remaining assembly work under the scene review contract’s HTML handoff. Leave scene compositions unchanged. Audit narration coverage, inherited timing, transition handles, continuity, evidence labels, and total duration before handing the plan to `/to-video` for integration.
 
 Compute `boring_artifact_digest` as SHA-256 of the complete storyboard after removing only that digest line. Present the current file under [Markdown review](../boring-video/references/markdown-review.md).
 

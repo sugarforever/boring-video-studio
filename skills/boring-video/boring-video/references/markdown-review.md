@@ -1,6 +1,6 @@
 # Markdown artifact review
 
-Every planning stage owns one authoritative Markdown file at its canonical path. Update that file in place; do not create version-suffixed copies such as `BEATS-v2.md`, `NARRATION-final.md`, or competing copies of the planning document. Scene HTML and its review entry point are executable project artifacts governed by [the scene review contract](hyperframes-review-project.md). The canonical path is the current version, Git records history, and the artifact digest records machine-readable lineage.
+Planning artifacts use stable canonical paths. Scenes use a `SCENES.md` index and one `scenes/<scene-id>/SCENE.md` per scene under [the scene artifact contract](scene-review.md). Update each file in place; do not create version-suffixed copies such as `BEATS-v2.md`, `NARRATION-final.md`, or competing copies of the planning document. Scene HTML and its review entry point are executable project artifacts governed by [the scene review contract](hyperframes-review-project.md). The canonical path is the current version, Git records history, and the artifact digest records machine-readable lineage.
 
 ## Present for review
 
