@@ -12,7 +12,7 @@ Keep a review manifest with project path, revision, selected HyperFrames route, 
 - HTML review entry point, narration/audio mappings, review intervals, findings, reviewer identities, and decisions;
 - referenced supplemental renders and terminal/code/data evidence manifests.
 
-`SCENES.md` owns scene intent and links each scene to its composition and manifest record. A source or design change invalidates affected review decisions and evidence; refresh their lineage and repeat the affected review.
+`SCENES.md` indexes the scene artifacts that own scene intent. Follow [the scene artifact contract](scene-review.md) for packaging, lineage, presentation, approval scope, and collaboration gates.
 
 ## Font contract
 
@@ -38,17 +38,17 @@ Use the existing HyperFrames preview capabilities where sufficient; add the miss
 
 ## Scene review gate
 
-Present the working HTML entry point alongside `SCENES.md`. Play every scene at delivery size and normal speed, reviewing content suitability/accuracy, visual explanation, metaphor, density, legibility, cue alignment, and readable holds. Play scenes consecutively to judge repetition, continuity, and rhythm before planning final joins. This sequence review covers the scenes; final transition playback belongs to assembly.
+Present scene artifacts under the scene artifact contract. Play every scene at delivery size and normal speed, reviewing content suitability/accuracy, visual explanation, metaphor, density, legibility, cue alignment, and readable holds. Play scenes consecutively to judge repetition, continuity, and rhythm before planning final joins. This sequence review covers the scenes; final transition playback belongs to assembly.
 
-Record actual reviewed intervals, source revision, audio/timing basis, content/visual findings, limitations, reviewer, and `pending`, `changes_requested`, or `passed` decisions. A pass requires finished scene internals, delivery assets/audio or declared silence, verified local timing, and resolved content/visual findings. Under user-review collaboration, require explicit user acceptance; under agent-executed collaboration, perform and record that review yourself as agreed in `BRIEF.md`.
+Record actual reviewed intervals, source revision, audio/timing basis, content/visual findings, limitations, reviewer, and `pending`, `changes_requested`, `stale`, or `passed` decisions. A pass requires finished scene internals, delivery assets/audio or declared silence, verified local timing, and resolved content/visual findings. Apply the scene artifact contract’s collaboration gate. Keep these technical/content review decisions separate from explicit author approval.
 
-The gate passes when every scene and the consecutive sequence have current passed decisions. A visual-only checkpoint leaves the joint review pending. Findings return to the owning content artifact or composition; refresh digests, affected audio/cues, and review decisions before advancing.
+The gate passes when every scene and the consecutive sequence have current passed decisions. A visual-only checkpoint leaves the joint review pending. Findings return to the owning content artifact or composition; refresh digests, affected audio/cues, and review decisions before advancing. Evaluate whether a decision remains current from its scene-specific review inputs under the scene artifact contract, rather than from a changed global revision alone.
 
 ## Storyboard plan
 
 `STORYBOARD.md` records scene order/placement, approved durations and source references, inherited local shot moments/cues, cuts, transition durations/overlaps, handles, and continuity expectations. Internal design and timing come from the reviewed scenes; required changes return to `/to-scenes`.
 
-Keep new assembly frames at `status: outline` until canonical HyperFrames checks justify a later status. Existing scene HTML does not by itself certify an implemented canonical frame `src`. Storyboard planning leaves scene compositions unchanged.
+Follow the scene artifact contract’s HTML handoff when mapping existing compositions to canonical frames. Storyboard planning leaves scene compositions unchanged.
 
 ## Production continuation
 

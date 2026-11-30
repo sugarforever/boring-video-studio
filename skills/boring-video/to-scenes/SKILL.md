@@ -7,8 +7,9 @@ description:
 
 # To scenes
 
-Turn `BEATS.md` and `NARRATION.md` into finished scene HTML and its `SCENES.md`
-contract. A scene is an event in a world: its visuals reveal, demonstrate,
+Turn `BEATS.md` and `NARRATION.md` into finished scene HTML, separate
+`scenes/<scene-id>/SCENE.md` artifacts under [the scene review contract](../boring-video/references/scene-review.md),
+and a film-level `SCENES.md` index. A scene is an event in a world: its visuals reveal, demonstrate,
 compare, or hold when the spoken idea needs them.
 
 ## Process
@@ -39,14 +40,13 @@ compare, or hold when the spoken idea needs them.
 5. Read
    [the shared project contract](../boring-video/references/hyperframes-review-project.md)
    and [scene format](references/scene-format.md), load `/hyperframes`, and
-   create or select the project. Draft `SCENES.md` with source lineage and scene
+   create or select the project. Draft the scene artifacts and index with source lineage and scene
    decisions; declare demonstrations' content, truth mode, and code labels
    before implementation.
 6. Finish scenes and their HTML review entry point under the shared contract's
    delivery and voice rules. For terminal-hosted demonstrations, use
-   `/record-terminal`. Update `SCENES.md` with actual local timing, composition
-   paths, project revision, and review references.
-7. Present the working HTML entry point, run the scene audit, and perform the
+   `/record-terminal`. Update the owning scene artifacts and index under the scene review contract.
+7. Present each scene artifact under the scene review contract, run the scene audit, and perform the
    shared contract's per-scene and consecutive-sequence review. Apply findings
    to their owning narration or scene source; refresh lineage and repeat
    affected reviews until decisions pass in the agreed collaboration mode.

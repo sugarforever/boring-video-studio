@@ -14,6 +14,26 @@ hyperframes_revision: Revision containing the current scene HTML and review deci
 html_review: Path or URL to the working scene review entry point
 ---
 
+## Scene index
+
+| Scene | Beats | Review artifact | Artifact digest | Review status |
+| --- | --- | --- | --- | --- |
+| s01 | B01 | [Scene 01](scenes/s01/SCENE.md) | sha256:<scene digest> | pending |
+
+Record scene order, continuity, and intentional cuts here.
+```
+
+Keep the fields below in each linked `SCENE.md`; follow [the scene review contract](../../boring-video/references/scene-review.md) for packaging, digests, and approval scope.
+
+```markdown
+---
+scene_id: s01
+source_beats_digest: sha256:<BEATS artifact_digest>
+source_narration_digest: sha256:<NARRATION artifact_digest>
+artifact_digest: sha256:<scene digest>
+hyperframes_revision: <shared project revision>
+---
+
 ## Scene 01 — Title
 - beats: B01
 - purpose: The cognitive job inherited from BEATS.md
@@ -58,9 +78,11 @@ Two or three sentences describing what the viewer experiences.
 Link each scene to the HTML review entry point and its persisted review record. For supplemental proofs, use Markdown image syntax or supported media links with render ID, state, and current project revision.
 ```
 
-Compute `artifact_digest` as SHA-256 of the complete scenes file after removing only the `artifact_digest:` line.
+Compute the index `artifact_digest` using the scene review contract’s digest rule.
 
 ## Scene audit
+
+- Every indexed scene satisfies the scene review contract.
 
 - Each scene contains an event with a visible state change or a declared result/topology inspection whose readable hold serves the viewer question.
 - The hero, world, and event express the beat rather than decorate it.
