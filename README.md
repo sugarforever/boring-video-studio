@@ -1,6 +1,6 @@
 # Boring Video Studio
 
-Agent skills for turning a topic, article, or script into a reviewed video with [HyperFrames](https://www.hyperframes.dev).
+Agent skills for turning a topic, article, script, or existing footage into a reviewed video.
 
 ## 1. Copy and paste to your agent
 
@@ -27,6 +27,15 @@ Develop and review the content, finish and review the scenes, then assemble the 
 Ask me to approve the content and scene reviews before proceeding. Export the final MP4.
 ```
 
+**Create an explainer from footage**:
+
+```text
+Use video-cut to turn this interview and demo footage into a two-minute explainer.
+Keep key original audio, add narration and graphics, and give me a playable cut to review.
+```
+
+Install this entry point independently with `npx skills add sugarforever/boring-video-studio --skill video-cut`.
+
 **Continue or revise**:
 
 ```text
@@ -37,7 +46,9 @@ Check the existing approvals and source versions, then resume at the affected st
 
 ## 2. User guide
 
-Start with **boring-video**. It coordinates research, writing, narration, scenes, and final assembly. You supply the topic or material, audience, duration, and preferences; the agent asks for missing choices and presents work for review. In Codex, invoke it as `$boring-video`; other agents can use the skill name in natural language.
+Start with [**video-cut**](skills/boring-video/video-cut/SKILL.md) when existing footage supplies the explanation. It takes source clips and original audio through narration, graphics, review, and export with your choice of editor or renderer.
+
+Start with **boring-video** for topics, articles, and scripts. It coordinates research, writing, narration, scenes, and final assembly. You supply the topic or material, audience, duration, and preferences; the agent asks for missing choices and presents work for review. In Codex, invoke it as `$boring-video`; other agents can use the skill name in natural language.
 
 ```text
 topic → article → beats → narration → finished scenes → assembly plan → video
@@ -52,6 +63,7 @@ An article you approve as the content master can start at beats. Existing projec
 | Skill | Purpose |
 | --- | --- |
 | [boring-video](skills/boring-video/boring-video/SKILL.md) | Coordinate the workflow and choose where to start or resume. |
+| [video-cut](skills/boring-video/video-cut/SKILL.md) | Turn key shots and original audio into a narrated explainer with graphics. |
 | [setup-boring-video-skills](skills/boring-video/setup-boring-video-skills/SKILL.md) | Verify the installed suite and HyperFrames environment. |
 | [develop-topic](skills/boring-video/develop-topic/SKILL.md) | Research evidence and agree on the thesis and scope. |
 | [to-article](skills/boring-video/to-article/SKILL.md) | Write the complete article that establishes the content. |
@@ -66,6 +78,6 @@ An article you approve as the content master can start at beats. Existing projec
 | [learn-writing-taste](skills/boring-video/learn-writing-taste/SKILL.md) *(optional)* | Save writing preferences from your corrections after you approve them. |
 | [verysmallwoods-video](skills/verysmallwoods-video/SKILL.md) *(optional)* | Run the VerySmallWoods workflow for video, covers, platform copy, blog, and social posts. |
 
-Use an individual skill when its inputs are ready. Follow its linked instructions for dependencies and detailed commands. HyperFrames is required for production and is installed separately; paid voice services require their own credentials.
+Use an individual skill when its inputs are ready. Follow its linked instructions for dependencies and detailed commands. The Boring Video production chain uses HyperFrames, which is installed separately; paid voice services require their own credentials.
 
 For webcam framing, reading layouts and synchronized exports, see the [camera workflow](skills/boring-video/record-narration/references/camera.md).
