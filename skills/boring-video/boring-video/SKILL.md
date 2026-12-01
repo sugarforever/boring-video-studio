@@ -9,6 +9,8 @@ Orchestrate content development and a progressively refined HyperFrames project 
 
 ## Intake
 
+For a narrated explainer built around existing footage and original audio, continue through `$video-cut` if installed.
+
 Resolve existing decisions from the request and project files. First classify the input:
 
 - **Content-driven:** research, evaluation, analysis, opinion, tutorial, news, profile, or another narrated work whose value depends on a complete argument and may also become a blog article.
