@@ -39,7 +39,7 @@ Choose an editor or renderer that meets the project's delivery needs. If the cut
 
 Place visuals against actual recorded duration. Cut repetition and idle material before increasing speed. Give meaningful pauses, examples, and important visuals time to register. Align highlights with the relevant spoken line. For close-ups, identify the target region and use its center as the zoom anchor; check that it stays readable through the move and hold. Use graphics to clarify what viewers should notice and keep them clear of subjects and captions.
 
-Check captions against the actual cut audio and map them to the edit timeline. Confirm caption language, placement, burn-in or sidecar format, and the rules for narration versus original audio. Review the transition between voices for intelligibility and level.
+Check captions against the actual cut audio, then use the [source-to-cut time mapping](SYNC-REPAIRS.md#source-to-cut-time-mapping) to place them on the edit timeline. Confirm caption language, placement, burn-in or sidecar format, and the rules for narration versus original audio. Review the transition between voices for intelligibility and level.
 
 **Done when** a playable review is available and the actual cut has been checked at original-audio joins, visual highlights, caption changes, and the ending. Give review notes in cut time.
 
