@@ -46,7 +46,7 @@ Check the existing approvals and source versions, then resume at the affected st
 
 ## 2. User guide
 
-Start with [**video-cut**](skills/boring-video/video-cut/SKILL.md) when existing footage supplies the explanation. It takes source clips and original audio through narration, graphics, review, and export with your choice of editor or renderer.
+Start with [**video-cut**](skills/boring-video/video-cut/SKILL.md) when existing footage supplies the explanation. Choose the editor or renderer per project.
 
 Start with **boring-video** for topics, articles, and scripts. It coordinates research, writing, narration, scenes, and final assembly. You supply the topic or material, audience, duration, and preferences; the agent asks for missing choices and presents work for review. In Codex, invoke it as `$boring-video`; other agents can use the skill name in natural language.
 

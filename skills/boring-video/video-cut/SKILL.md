@@ -5,54 +5,40 @@ description: Select key shots and original audio from existing video footage, th
 
 # Video Cut
 
-Own the edit from source footage to a playable review or final export. Shape an explanation around what the footage shows and what its speakers say. Keep the current brief, source evidence, narration, and edit timeline in agreement.
+## 1. Set scope
 
-## Intake and routing
+Route to `$boring-video` when a topic or article supplies the argument and footage illustrates it. For revisions, identify the current playable cut and its timeline, then resume at the affected stage.
 
-Identify the approved cut or first missing deliverable. Use the user's request and project guidance to resolve audience, viewing goal, must-keep material, length, aspect ratio, narration, captions, and review stage. Record decisions and their scope in `BRIEF.md`. A current request overrides project defaults.
+**Done when** `BRIEF.md` records the audience, viewing goal, must-keep material, delivery specs, and any requested approvals.
 
-- **Source-led explainer:** Start with this skill when existing footage and original audio supply the substance. Work from the first incomplete stage below.
-- **Topic- or article-led video:** Route to `$boring-video` when the topic, research, or article supplies the argument and footage illustrates it.
-- **Revision:** Locate the current playable cut and its timeline. Decide whether the change belongs to the narration, recorded audio, captions, visuals, or delivery files. Update the affected stage and verify its downstream effects.
+## 2. Log sources and selects
 
-**Done when** the input, requested deliverables, and next review checkpoint are clear.
+Preserve the best available source files and original captions. Log each source URL or path, file duration, resolution, frame rate, and caption provenance. Label fallback captions and distinguish source resolution from player settings and export resolution.
 
-## 1. Review the sources
+For each select, log the source, in/out time, what it shows or says, and why it earns a place. Check the surrounding speech for context that changes its meaning.
 
-Preserve the best available source media and original caption tracks. Record source identity, path or URL, duration, resolution, frame rate, and caption provenance. Distinguish the quality of the acquired file, the player setting, and the export. If the requested caption track is unavailable, state what you obtained and label any fallback.
+**Done when** every select can be retrieved from the log and material gaps are recorded.
 
-Find the main claims, examples, and context. For each original-audio candidate, record its source, in and out points, what is said, and why viewers should hear it. Check the surrounding speech for qualifications and complete meaning. Keep exact source cues and editorial notes in production records.
+## 3. Plan the cut
 
-**Done when** every proposed extract is traceable, the source context supports the edit, and material gaps are documented.
+Order beats by what the viewer needs to understand. Use narration for context and compression. Keep original audio where hearing the speaker matters. Attribute claims and preserve their scope.
 
-## 2. Plan the cut and narration
+Write narration by beat and reference the corresponding selects, visuals, and highlights. Give any requested recap time to read.
 
-Arrange the material in an order that helps the audience understand it. Use narration to explain or compress information and original audio where hearing the speaker adds value. Attribute claims to their source and preserve their scope. Introduce a speaker or a quote with enough context to understand it. Connect segments through their ideas.
+**Done when** every required point has a beat and each original-audio segment has an auditionable range. Present the script and cut list if the user requested approval here.
 
-Write recordable narration by segment. Mark original audio, source in and out points, intended visuals, and highlights separately. Map every required point to narration or original audio. When a recap, checklist, or sign-off is requested, give it its own beat and allow time to read it.
+## 4. Build and verify playback
 
-**Done when** the narration can be recorded, each extract can be auditioned from its marks, and every required point has a place. Present the script and cut list here if the user requested review before production.
+Use the project's editor or renderer. Load `$hyperframes` for HyperFrames production. Load `$minimax-tts` for MiniMax narration when available.
 
-## 3. Build and review the cut
+Cut repetition before speeding up speech. Time visuals to the recorded narration and highlights to the spoken cue. For a close-up, anchor the zoom on the target and check that it stays readable. Keep graphics and captions clear of the subject.
 
-Choose an editor or renderer that meets the project's delivery needs. If the cut uses HyperFrames, load its production guidance for composition, preview, and export. Load `$minimax-tts` if MiniMax is the selected voice provider and the skill is available.
+Verify captions against the actual audio, then apply [source-to-cut time mapping](SYNC-REPAIRS.md#source-to-cut-time-mapping). Apply the agreed language, placement, and burn-in or sidecar format to each track. For [missing speech, caption mismatch, premature cuts, or timing changes](SYNC-REPAIRS.md), repair the affected segment and recheck downstream playback.
 
-Place visuals against actual recorded duration. Cut repetition and idle material before increasing speed. Give meaningful pauses, examples, and important visuals time to register. Align highlights with the relevant spoken line. For close-ups, identify the target region and use its center as the zoom anchor; check that it stays readable through the move and hold. Use graphics to clarify what viewers should notice and keep them clear of subjects and captions.
-
-Check captions against the actual cut audio, then use the [source-to-cut time mapping](SYNC-REPAIRS.md#source-to-cut-time-mapping) to place them on the edit timeline. Confirm caption language, placement, burn-in or sidecar format, and the rules for narration versus original audio. Review the transition between voices for intelligibility and level.
-
-**Done when** a playable review is available and the actual cut has been checked at original-audio joins, visual highlights, caption changes, and the ending. Give review notes in cut time.
-
-## 4. Revise
-
-Apply feedback to the current approved material and timeline. For missing narration, mismatched captions, or altered timing, follow [sync repairs](SYNC-REPAIRS.md). Recheck the affected playback and any downstream points that moved.
-
-**Done when** each requested change is visible or audible in the new review and dependent timings agree. Stop at the review checkpoint if the user asked to approve the cut before export.
+**Done when** a playable cut shows the requested changes and passes checks at dialogue joins, highlights, caption changes, and the ending. Mark review notes in cut time and pause for any requested approval.
 
 ## 5. Export
 
-Export the reviewed cut at the agreed specification. Verify dimensions, frame rate, track presence, duration, and full decode on the exported file. Inspect critical joins, captions, requested revisions, and the ending in that export. If missing narration was repaired, listen to or transcribe the relevant exported audio.
+Export the reviewed cut and its requested covers, captions, and platform copy. Check covers at the target ratios and thumbnail sizes. Upload or publish only as authorized.
 
-Supply requested covers, captions, titles, and descriptions for the same cut. Check covers at the intended ratios and thumbnail sizes. Upload for review or publish only within the user's authorization for that specific action.
-
-**Done when** every requested deliverable exists, works, and matches the same cut. Report paths, actual specifications, and any limits that affect use.
+**Done when** the export matches the agreed dimensions, frame rate, tracks, and duration, decodes end to end, and shows the requested changes at the affected timestamps. Verify repaired speech in the exported audio. Report deliverable paths, actual specs, and material limitations.
