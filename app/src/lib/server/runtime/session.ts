@@ -1,0 +1,449 @@
+import { createHash } from "node:crypto";
+import { mkdir } from "node:fs/promises";
+import { dirname, basename, join } from "node:path";
+import { CodingTools } from "@earendil-works/pi-durable/tools";
+import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
+import { existsSync, readFileSync, writeFileSync, renameSync } from "node:fs";
+import { createMcpTools, type RuntimeTool } from "../mcp/tools";
+import { openMcpBarrier } from "../mcp/barrier";
+import type { McpConfig } from "../mcp/client";
+import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
+import {
+  runtimeProvider,
+  runtimeCredentialStore,
+  runtimeAuthContext,
+} from "./provider";
+import { createModels } from "@earendil-works/pi-ai/models";
+import {
+  Harness,
+  createRegistry,
+  hook,
+  GenerationTask,
+  ConversationBusy,
+  InboxDoc,
+  LiveDoc,
+  defineDoc,
+  type InboxState,
+  type LiveState,
+  type SubmissionRecord,
+} from "@earendil-works/pi-durable";
+import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
+import { projectState } from "./projection";
+import { ASSISTANT_INSTRUCTIONS } from "./prompt";
+import { ApiError } from "../errors";
+import type { ConversationSnapshot, ProviderSelection } from "../../contracts";
+// Fingerprints survive native withdrawal, when a queued input has no transcript entry.
+const InputReceipts = defineDoc({
+  kind: "app.input-receipts", version: 1, scope: "conversation", history: "latest", fork: "initial",
+  initial: () => ({ hashes: {} as Record<string, string> }),
+  checkpointWhen: () => true,
+});
+const fingerprint = (value: string) => createHash("sha256").update(value).digest("hex");
+export type ChatEndpointConfig = {
+  baseUrl: string;
+  apiKey: string;
+  modelId: string;
+  models?: string[];
+  useAmbientCredentials?: boolean;
+  service?: string;
+  authMode?: import("../providers").AuthMode;
+  protocol?: import("../providers").CustomProtocol;
+  credentialEnv?: Record<string, string>;
+  credentialId?: string;
+  model?: import("@earendil-works/pi-ai").Model<
+    import("@earendil-works/pi-ai").Api
+  >;
+};
+export interface AgentSession {
+  configurationChanged(): void;
+  snapshot(): Promise<ConversationSnapshot>;
+  submit(requestId: string, content: string): Promise<{ id: string }>;
+  steer(submissionId: string): Promise<void>;
+  stop(): Promise<void>;
+  acknowledgeInterruption(): Promise<void>;
+  watch(listener: (snapshot: ConversationSnapshot) => void): () => void;
+  close(): Promise<void>;
+}
+export async function openAgentSession(
+  id: string,
+  file: string,
+  endpoint: ChatEndpointConfig,
+  loadEndpoint?: () => ChatEndpointConfig,
+  toolOptions: {
+    selection?: () => ProviderSelection;
+    mcpServerIds?: string[];
+    mcpConfigs?: McpConfig[];
+    tools?: RuntimeTool[];
+    loadMcpConfigs?: () => McpConfig[];
+    loadSkillContext?: () => string;
+  } = {},
+): Promise<AgentSession> {
+  const workspace = join(
+    dirname(file),
+    "workspaces",
+    basename(file, ".sqlite"),
+  );
+  await mkdir(workspace, { recursive: true });
+  const barrier = openMcpBarrier(`${file}.mcp.sqlite`);
+  const manifestFile = `${file}.mcp-tools.json`;
+  function saveManifest() {
+    writeFileSync(`${manifestFile}.tmp`, JSON.stringify(mcp.descriptors), {
+      mode: 0o600,
+    });
+    renameSync(`${manifestFile}.tmp`, manifestFile);
+  }
+  let mcp: Awaited<ReturnType<typeof createMcpTools>>;
+  try {
+    mcp = await createMcpTools(
+      toolOptions.mcpServerIds ?? [],
+      toolOptions.mcpConfigs ?? [],
+      barrier,
+      existsSync(manifestFile)
+        ? JSON.parse(readFileSync(manifestFile, "utf8"))
+        : undefined,
+    );
+    saveManifest();
+  } catch (error) {
+    barrier.close();
+    throw error;
+  }
+  // Keep the active run's skill discovery context stable across crash recovery.
+  const skillContextFile = `${file}.skills.json`;
+  let skillContext =
+    toolOptions.loadSkillContext && existsSync(skillContextFile)
+      ? (JSON.parse(readFileSync(skillContextFile, "utf8")) as string)
+      : "";
+  const registry = createRegistry();
+  registry.install(CodingTools);
+  registry.install({
+    name: "assistant-policy",
+    sections: [{ key: "assistant", tag: false, render: () => ASSISTANT_INSTRUCTIONS }],
+  });
+  let abortUncertainRun: () => Promise<void> = async () => {};
+  const hooks = [
+    hook(GenerationTask, {
+      async beforeRequest(request, _api, hookContext) {
+        if (barrier.uncertainty()) {
+          // Conversation.abort waits for idle; never await our own task here.
+          void abortUncertainRun().catch(() => {});
+          const signal = hookContext.abortSignal;
+          if (signal && !signal.aborted)
+            await new Promise<void>((resolve) =>
+              signal.addEventListener("abort", () => resolve(), { once: true }),
+            );
+          throw new ApiError(
+            409,
+            "MCP_UNCERTAIN",
+            "Acknowledge the uncertain MCP action before continuing",
+          );
+        }
+        if (!skillContext) return undefined;
+        // Providers that support positional system messages need the baseline first.
+        const offset = request.messages[0]?.role === "system" ? 1 : 0;
+        return {
+          messages: [
+            ...request.messages.slice(0, offset),
+            { role: "user" as const, content: skillContext, timestamp: 0 },
+            ...request.messages.slice(offset),
+          ],
+        };
+      },
+    }),
+  ];
+  registry.install({
+    name: "application",
+    hooks,
+    tools: [...mcp.tools, ...(toolOptions.tools ?? [])],
+  });
+  const models = createModels({
+    credentials: runtimeCredentialStore(() => endpoint),
+    authContext: runtimeAuthContext(() => endpoint),
+  });
+  function configure(value: ChatEndpointConfig) {
+    endpoint = value;
+    models.setProvider(runtimeProvider(value));
+  }
+  configure(endpoint);
+  const storage = await openNodeSqliteStorage(file);
+  let harness;
+  try {
+    harness = await Harness.open(
+      storage,
+      {
+        models,
+        registry,
+        env: () => new NodeExecutionEnv({ cwd: workspace }),
+      },
+      context,
+    );
+  } catch (error) {
+    await storage.close(context);
+    await mcp.close();
+    barrier.close();
+    throw error;
+  }
+  try {
+    const root = await harness.root(context, {
+      agent: { model: { provider: "chat", modelId: endpoint.modelId } },
+    });
+    abortUncertainRun = () => root.abort(context);
+    const committed = await root.watch(context);
+    let revision = 0;
+    let latest: SubmissionRecord | undefined = (
+      await storage.scanSubmissions(
+        { conversationId: root.id, order: "descending" },
+        1,
+        undefined,
+        context,
+      )
+    ).items[0];
+    const cancelling = new Set<number>();
+    const initialRun = (
+      committed.value.docs["pi.live"] as LiveState | undefined
+    )?.run;
+    if (
+      initialRun &&
+      (await harness.getTask(initialRun.taskId, context))?.abortRequested
+    )
+      cancelling.add(initialRun.taskId);
+    const listeners = new Set<(snapshot: ConversationSnapshot) => void>();
+    let closed = false;
+    function snapshot(): ConversationSnapshot {
+      const view = committed.value;
+      const live = view.docs["pi.live"] as LiveState | undefined;
+      const result = projectState({
+        id,
+        revision: String(revision),
+        entries: view.entries,
+        live,
+        latest,
+        abortRequested: live?.run && cancelling.has(live.run.taskId),
+      });
+      result.queue = ((view.docs["pi.inbox"] as InboxState | undefined)?.items ?? [])
+        .flatMap(item => item.mode === "write" ? [] : [{
+          id: String(item.id),
+          content: typeof item.content === "string" ? item.content : item.content.map(part => "text" in part ? part.text : "").join(""),
+          mode: item.mode,
+        }]);
+      const uncertainty = barrier.uncertainty();
+      if (uncertainty) {
+        result.mcpUncertainty = uncertainty;
+        result.status = "interrupted";
+      }
+      if (toolOptions.selection) result.selection = toolOptions.selection();
+      return result;
+    }
+    function publish() {
+      if (closed) return;
+      revision++;
+      for (const listener of listeners) {
+        try {
+          listener(structuredClone(snapshot()));
+        } catch {
+          /* Isolate disconnected browsers. */
+        }
+      }
+    }
+    // Outcomes and abort marks are durable tables, not fields on pi.live.
+    // The observer only reads the publication; it never re-enters Session APIs.
+    const commitObservation = harness.observeCommits({
+      advance(publication) {
+        let changed = false;
+        for (const change of publication.changes) {
+          if (
+            change.type === "submission" &&
+            change.value.conversationId === root.id &&
+            (!latest || change.value.id >= latest.id)
+          ) {
+            latest = change.value;
+            changed = true;
+          }
+          if (change.type === "task") {
+            if (
+              change.value.abortRequested &&
+              change.value.state.status !== "terminal"
+            )
+              cancelling.add(change.value.id);
+            else cancelling.delete(change.value.id);
+            changed = true;
+          }
+        }
+        if (changed) queueMicrotask(publish);
+      },
+      end() {},
+    });
+    committed.start(async () => {
+      barrier.committed(
+        committed.value.entries.flatMap((e) =>
+          (e.model ?? []).flatMap((m) =>
+            m.role === "toolResult" ? [m.toolCallId] : [],
+          ),
+        ),
+      );
+      publish();
+    });
+    harness.resume();
+    let admissionLine: Promise<unknown> = Promise.resolve();
+    return {
+      configurationChanged: publish,
+      async snapshot() {
+        return structuredClone(snapshot());
+      },
+      submit(requestId, content) {
+        const admitted = admissionLine.then(async () => {
+          // Read receipts and native input content on pi’s transaction line so a
+          // boundary cannot place or withdraw the item between these reads.
+          const previous = await root.commit(async tx => {
+            const previous = await tx.submissionByRequest(root.id, requestId);
+            if (!previous) return undefined;
+            const receipts = await tx.doc(InputReceipts, root.id);
+            const saved = receipts.hashes[fingerprint(requestId)];
+            const entry = previous.entry === undefined ? undefined : await tx.entry(previous.entry);
+            const inbox = await tx.doc(InboxDoc, root.id);
+            const queued = inbox.items.find(item => item.id === previous.id);
+            const original = entry?.model?.[0]?.content ?? (queued && queued.mode !== "write" ? queued.content : undefined);
+            if (previous.type !== "input" || (saved ? saved !== fingerprint(content) : original !== content))
+              throw new ApiError(409, "REQUEST_CONFLICT", "Request ID was already used with different content");
+            return { id: String(previous.id) };
+          }, context);
+          if (previous) return previous;
+          if (barrier.uncertainty())
+            throw new ApiError(
+              409,
+              "MCP_UNCERTAIN",
+              "Acknowledge the uncertain MCP action first",
+            );
+          if (
+            toolOptions.loadMcpConfigs &&
+            !["running", "cancelling"].includes(snapshot().status)
+          ) {
+            const next = await createMcpTools(
+              toolOptions.mcpServerIds ?? [],
+              toolOptions.loadMcpConfigs(),
+              barrier,
+            );
+            await mcp.close();
+            mcp = next;
+            saveManifest();
+            registry.install({
+              name: "application",
+              hooks,
+              tools: [...mcp.tools, ...(toolOptions.tools ?? [])],
+            });
+          }
+          if (
+            loadEndpoint &&
+            !["running", "cancelling"].includes(snapshot().status)
+          ) {
+            configure(loadEndpoint());
+            await root.configure(
+              { model: { provider: "chat", modelId: endpoint.modelId } },
+              context,
+            );
+          }
+          if (
+            endpoint.service &&
+            endpoint.service !== "custom" &&
+            !["running", "cancelling"].includes(snapshot().status)
+          ) {
+            try {
+              if (
+                !(await models.getAuth("chat", {
+                  signal: AbortSignal.timeout(30000),
+                }))
+              )
+                throw Error("Not configured");
+            } catch {
+              throw new ApiError(
+                401,
+                "AUTH_REQUIRED",
+                "Connect this provider in Settings before sending",
+              );
+            }
+          }
+          if (
+            toolOptions.loadSkillContext &&
+            !["running", "cancelling"].includes(snapshot().status)
+          ) {
+            skillContext = toolOptions.loadSkillContext();
+            writeFileSync(
+              `${skillContextFile}.tmp`,
+              JSON.stringify(skillContext),
+              { mode: 0o600 },
+            );
+            renameSync(`${skillContextFile}.tmp`, skillContextFile);
+          }
+          try {
+            return await root.commit(async tx => {
+              const receipts = await tx.doc(InputReceipts, root.id);
+              const submissionId = await root.submit(tx,
+                { type: "input", requestId, content, whenBusy: "followUp" });
+              receipts.hashes[fingerprint(requestId)] = fingerprint(content);
+              return { id: String(submissionId) };
+            }, context);
+          } catch (error) {
+            if (error instanceof ConversationBusy)
+              throw new ApiError(409, "BUSY", "Conversation is busy");
+            throw error;
+          }
+        });
+        admissionLine = admitted.catch(() => {});
+        return admitted;
+      },
+      async acknowledgeInterruption() {
+        if ((committed.value.docs["pi.live"] as LiveState | undefined)?.run)
+          throw new ApiError(
+            409,
+            "BUSY",
+            "Wait for the interrupted run to settle",
+          );
+        barrier.acknowledge();
+        publish();
+      },
+      async steer(submissionId) {
+        if (barrier.uncertainty())
+          throw new ApiError(409, "MCP_UNCERTAIN", "Acknowledge the uncertain MCP action first");
+        // Serialize against pi boundary placement: promote the existing item without
+        // withdrawing/re-admitting it or changing its deduplication identity.
+        await root.commit(async tx => {
+          const live = await tx.doc(LiveDoc, root.id);
+          const inbox = await tx.doc(InboxDoc, root.id);
+          const item = inbox.items.find(item => String(item.id) === submissionId);
+          if (!item || item.mode === "write")
+            throw new ApiError(409, "NOT_QUEUED", "This message has already left the queue");
+          if (!live.run) throw new ApiError(409, "NOT_RUNNING", "Send another message to resume the paused queue");
+          item.mode = "steer";
+        }, context);
+      },
+      async stop() {
+        await root.abort(context);
+      },
+      watch(listener) {
+        listeners.add(listener);
+        try {
+          listener(snapshot());
+        } catch (error) {
+          listeners.delete(listener);
+          throw error;
+        }
+        return () => {
+          listeners.delete(listener);
+        };
+      },
+      async close() {
+        closed = true;
+        commitObservation.detach();
+        listeners.clear();
+        await committed.stop();
+        await harness.close(context);
+        await mcp.close();
+        barrier.close();
+      },
+    };
+  } catch (error) {
+    await harness.close(context);
+    await mcp.close();
+    barrier.close();
+    throw error;
+  }
+}

@@ -1,0 +1,47 @@
+appId: studio.boringvideo.desktop
+productName: Boring Video Studio
+directories:
+  app: .desktop/app
+  output: release
+asar: true
+files:
+  - "*.cjs"
+  - "*.mjs"
+  - package.json
+  - "!node_modules{,/**/*}"
+extraResources:
+  - from: .desktop/backend
+    to: backend
+    filter:
+      - "**/*"
+      - "!node_modules/.cache/**"
+  # electron-builder excludes a top-level node_modules directory from generic
+  # resource mappings. Map it explicitly so plain Node can resolve dependencies.
+  - from: .desktop/backend/node_modules
+    to: backend/node_modules
+    filter:
+      - "**/*"
+  - from: .desktop/runtime
+    to: runtime
+npmRebuild: false
+mac:
+  identity: null
+  icon: desktop/icon.icns
+  category: public.app-category.productivity
+  hardenedRuntime: true
+  extendInfo:
+    # The Swift capture helper (ADR-0001) records narration from the microphone;
+    # macOS shows this reason when access is requested from the app.
+    NSMicrophoneUsageDescription: Boring Video Studio records the narration you speak into your microphone.
+  binaries:
+    - Contents/Resources/runtime/bin/node
+    - Contents/Resources/backend/resources/narration/narration-helper
+  target:
+    - dmg
+    - zip
+artifactName: Boring Video Studio-${version}-${arch}.${ext}
+publish:
+  provider: github
+  owner: sugarforever
+  repo: boring-video-studio
+  releaseType: draft
