@@ -35,3 +35,37 @@ disabled for local MVP builds; notarization and automatic updates are not
 configured. Live provider logins, paid model requests and end-to-end video
 production were not exercised. HyperFrames and optional media/voice runtimes
 remain separate dependencies, as described in README.md.
+
+# 剪辑仔 mode · 2026-12-02
+
+Validated locally on macOS arm64 with Node 24.22.1.
+
+- `pnpm check`: 0 errors, 0 warnings.
+- `pnpm test`: 31 files, 196 tests passed. New: `cut-preview` (start
+  resolution, timecodes, entry outline, preview document and sandbox policy),
+  `cut-project` (contract checks, record paths, scene digests, traversal and
+  symlink escapes), `cut-sessions` (intake, source validation, reviews bound to
+  scene versions, persistence, HTTP routes, ranged file and source serving). The
+  bundled-skill count assertion moved from 12 to 13 for `video-cut`.
+- `python3 -m unittest discover -s tests` in `skills/boring-video/video-cut`:
+  6 tests passed (`cut_project.py init/sync/check` on the shared fixture).
+- `pnpm build`: passed.
+- `pnpm test:ui`: passed, now with 13 built-in skills and a 剪辑仔 step (mode
+  switcher from the narration recorder to the cut intake).
+- Manual check in Chromium (Playwright) against `vite dev` with the
+  `tests/fixtures/cut-project` record, a generated source clip and an ffmpeg
+  review export. Theme preview: scene 1 title, scene 2 chart with its
+  `data-variable-values` headline and the root progress line all matched their
+  timelines at scrubbed times; playback advanced in real time. Scenes: the
+  scrubber was limited to the scene slot (4–10 s) and the extract played from
+  the source file. Video: the MP4 loaded, reported 1920×1080 · 10 s, and sought
+  by range. Layouts checked at 1440 and 900 px, including the assistant
+  drawer. A new cut created a real pi conversation with the `$video-cut`
+  intake. The configured placeholder Ollama model was not running, and the
+  panel reported the failed run.
+- Found and fixed during the check: scene scripts that declare the same
+  top-level names (`const tl`) now each run in a block scope.
+
+Not exercised: a full `video-cut` run with a live model, ChatGPT/Codex sign-in,
+and the packaged Electron app. The in-app Claude browser pane refuses sandboxed
+subframes (`ERR_BLOCKED_BY_CLIENT`); Chromium and Electron load them.

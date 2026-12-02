@@ -78,9 +78,16 @@ try {
   await expect(page.getByText("Video workspace ready", { exact: true })).toBeVisible();
   await page.screenshot({ path: "test-results/mvp-chat.png" });
   await page.goto(`${backend.origin}/settings/skills`);
-  await expect(page.locator(".installed-row")).toHaveCount(12);
+  await expect(page.locator(".installed-row")).toHaveCount(13);
   await expect(page.getByRole("button", { name: "Remove boring-video", exact: true })).toHaveCount(0);
   await page.screenshot({ path: "test-results/mvp-skills.png" });
+
+  // 剪辑仔 mode: reachable from the mode switcher, starts at the intake.
+  await page.goto(`${backend.origin}/record`);
+  await page.getByRole("link", { name: "剪辑仔", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Cut your footage into an explainer.", exact: true })).toBeVisible();
+  await expect(page.getByRole("link", { name: "剪辑仔", exact: true })).toHaveAttribute("aria-current", "page");
+  await page.screenshot({ path: "test-results/mvp-cut.png" });
 
   // Narration recorder: import a Script, edit and reorder Cards, read Card by
   // Card, then reopen the RecordingSession and find the changes persisted.
@@ -271,7 +278,7 @@ try {
   await page.screenshot({ path: "test-results/mvp-narration-has-takes.png" });
 
   expect(errors).toEqual([]);
-  console.log("MVP UI smoke passed: first-run setup, preset URL, account options, API-key save/model discovery, default selection, real pi chat, skills context, persisted history, 12 protected built-in skills, narration import/edit/reorder/reopen, stubbed-transport record → Card-bound Take → single-Take playback, and retake → default Selection → explicit re-select → gated export (missing Cards named) → Assembled Audio preview whose exported WAV is byte-identical to the preview (synthetic WAV; real-microphone capture and audio quality remain on-device pending).");
+  console.log("MVP UI smoke passed: first-run setup, preset URL, account options, API-key save/model discovery, default selection, real pi chat, skills context, persisted history, 13 protected built-in skills, 剪辑仔 mode switch and intake, narration import/edit/reorder/reopen, stubbed-transport record → Card-bound Take → single-Take playback, and retake → default Selection → explicit re-select → gated export (missing Cards named) → Assembled Audio preview whose exported WAV is byte-identical to the preview (synthetic WAV; real-microphone capture and audio quality remain on-device pending).");
 } finally {
   await browser?.close();
   await backend?.close();

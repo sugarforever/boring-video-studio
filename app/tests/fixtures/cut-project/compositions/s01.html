@@ -1,0 +1,35 @@
+<template>
+  <style>
+    #root {
+      position: absolute;
+      inset: 0;
+      display: grid;
+      place-content: center;
+      gap: 28px;
+      background: radial-gradient(circle at 30% 20%, #23232b, #101014 70%);
+      color: var(--ink);
+      text-align: center;
+    }
+    #s01-eyebrow {
+      font-size: 28px;
+      letter-spacing: 0.3em;
+      color: var(--accent);
+    }
+    #s01-title {
+      font-size: 140px;
+      font-weight: 700;
+      letter-spacing: -0.04em;
+    }
+  </style>
+  <div id="root" data-composition-id="s01" data-width="1920" data-height="1080">
+    <p id="s01-eyebrow" class="clip" data-start="0.2" data-duration="3.8">SCENE 01</p>
+    <h1 id="s01-title" class="clip" data-start="0.4" data-duration="3.6">The problem</h1>
+  </div>
+  <script>
+    const tl = gsap.timeline({ paused: true });
+    tl.fromTo("#s01-eyebrow", { opacity: 0, y: 20 }, { opacity: 1, y: 0, duration: 0.4, ease: "power3.out" }, 0.2);
+    tl.fromTo("#s01-title", { opacity: 0, y: 60 }, { opacity: 1, y: 0, duration: 0.6, ease: "power4.out" }, 0.4);
+    tl.to("#s01-title", { scale: 1.06, duration: 3, ease: "none" }, 1);
+    window.__timelines["s01"] = tl;
+  </script>
+</template>

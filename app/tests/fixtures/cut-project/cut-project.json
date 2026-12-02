@@ -1,0 +1,65 @@
+{
+  "schema": "boring-video/cut-project@1",
+  "title": "How the scheduler works",
+  "stage": "review",
+  "updatedAt": "2026-12-02T10:00:00Z",
+  "format": { "width": 1920, "height": 1080, "fps": 30 },
+  "theme": {
+    "summary": "Why the old scheduler stalls, and how three queues fix it.",
+    "audience": "Engineers who run batch jobs",
+    "angle": "Show the stall first, then the fix in the speaker's own words.",
+    "look": "Dark title cards that open onto a warm paper chart.",
+    "palette": [
+      { "name": "ground", "hex": "#101014" },
+      { "name": "ink", "hex": "#f5f0e0" },
+      { "name": "accent", "hex": "#f2c94c" }
+    ],
+    "typography": [
+      { "role": "display", "family": "Outfit", "weight": 700, "sample": "The problem" },
+      { "role": "body", "family": "Inter", "weight": 400, "sample": "Three queues, one scheduler" }
+    ],
+    "continuity": "A yellow progress line runs along the bottom of every scene."
+  },
+  "sources": [
+    {
+      "id": "talk",
+      "label": "Keynote recording",
+      "location": "https://example.com/keynote",
+      "durationSeconds": 3120.4,
+      "captions": "Speaker-provided captions, en"
+    }
+  ],
+  "composition": { "entry": "index.html", "durationSeconds": 10 },
+  "scenes": [
+    {
+      "id": "s01",
+      "title": "The problem",
+      "purpose": "Why the old scheduler stalls",
+      "startSeconds": 0,
+      "durationSeconds": 4,
+      "narration": "Every batch job waited behind the slowest one.",
+      "visuals": "Title card, slow push-in",
+      "status": "built"
+    },
+    {
+      "id": "s02",
+      "title": "Three queues",
+      "purpose": "Show the fix",
+      "startSeconds": 4,
+      "durationSeconds": 6,
+      "narration": "The new scheduler splits work into three queues.",
+      "extracts": [
+        {
+          "sourceId": "talk",
+          "inSeconds": 812.2,
+          "outSeconds": 819.9,
+          "says": "We stopped letting one job hold the line.",
+          "why": "The speaker states the design goal in their own words."
+        }
+      ],
+      "visuals": "Bars grow one queue at a time; the middle queue is highlighted.",
+      "status": "built"
+    }
+  ],
+  "exports": []
+}
