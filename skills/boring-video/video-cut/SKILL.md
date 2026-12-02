@@ -25,13 +25,17 @@ Order beats by what the viewer needs to understand. Use narration for context an
 
 Write narration by beat and reference the corresponding selects, visuals, and highlights. Give any requested recap time to read.
 
+When understanding a beat depends on a visible detail, identify what the viewer needs to read, locate, compare, or see move. Record the spoken cue, the detail, and the source shot or time range that shows it most clearly.
+
 **Done when** every required point has a beat and each original-audio segment has an auditionable range. Present the script and cut list if the user requested approval here.
 
 ## 4. Build and verify playback
 
 Use the project's editor or renderer. Load `$hyperframes` for HyperFrames production. Load `$minimax-tts` for MiniMax narration when available.
 
-Cut repetition before speeding up speech. Time visuals to the recorded narration and highlights to the spoken cue. For a close-up, anchor the zoom on the target and check that it stays readable. Keep graphics and captions clear of the subject.
+Cut repetition before speeding up speech. Time visuals to the recorded narration and highlights to the spoken cue.
+
+For a close-up, center the zoom on the detail and enlarge it until legible. Point directly to a location, or keep the relevant points visible together for a spatial comparison. Keep graphics and captions clear of the subject. In the first playable review, check at the intended viewing size that the viewer can read, locate, compare, or follow the selected detail before the shot changes.
 
 Verify captions against the actual audio, then apply [source-to-cut time mapping](SYNC-REPAIRS.md#source-to-cut-time-mapping). Apply the agreed language, placement, and burn-in or sidecar format to each track. For [missing speech, caption mismatch, premature cuts, or timing changes](SYNC-REPAIRS.md), repair the affected segment and recheck downstream playback.
 
