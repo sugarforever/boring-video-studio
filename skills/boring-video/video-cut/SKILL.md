@@ -27,7 +27,7 @@ Write narration by beat and reference the corresponding selects, visuals, and hi
 
 When understanding a beat depends on a visible detail, identify what the viewer needs to read, locate, compare, or see move. Record the spoken cue, the detail, and the source shot or time range that shows it most clearly.
 
-**Done when** every required point has a beat and each original-audio segment has an auditionable range. Present the script and cut list if the user requested approval here.
+**Done when** every required point has a beat and each original-audio segment has an auditionable range. For every beat that depends on a visible detail, the cut plan identifies the detail, its spoken cue, and the source shot or time range. Present the script and cut list if the user requested approval here.
 
 ## 4. Build and verify playback
 
