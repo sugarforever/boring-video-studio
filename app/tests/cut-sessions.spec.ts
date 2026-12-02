@@ -4,6 +4,7 @@ import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { openCutSessions, projectFolder, type CutRuntime } from "../src/lib/server/cut/sessions";
+import { renderViews } from "../src/lib/server/cut/views";
 import { GET as listRoute, POST as createRoute } from "../src/routes/api/cut/sessions/+server";
 import { GET as detailRoute, POST as actRoute } from "../src/routes/api/cut/sessions/[id]/+server";
 import { GET as fileRoute } from "../src/routes/api/cut/sessions/[id]/files/[...path]/+server";
@@ -54,6 +55,7 @@ async function build(conversationId: string, change?: (data: any) => void) {
   data.scenes[1].extracts[0].sourceId = "src1";
   change?.(data);
   await writeFile(join(root, "cut-project.json"), JSON.stringify(data));
+  for (const [name, text] of Object.entries(renderViews(data))) await writeFile(join(root, name), text);
   return root;
 }
 
@@ -102,6 +104,7 @@ test("a review is recorded against the scene version and handed to the agent", a
   const { service, messages } = await setup();
   const created = await service.create({ brief: "Explain the scheduler" });
   const root = await build(created.conversationId);
+  expect((await service.detail(created.id)).issues).toEqual([]);
 
   await expect(service.act(created.id, { op: "review", sceneId: "s02", decision: "revise", notes: " " })).rejects.toThrow("Say what should change");
   await expect(service.act(created.id, { op: "review", sceneId: "s09", decision: "approve" })).rejects.toMatchObject({ code: "CUT_NOT_READY" });

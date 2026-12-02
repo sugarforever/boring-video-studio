@@ -1,14 +1,18 @@
 #!/usr/bin/env python3
-"""Create, sync and check a cut's ``cut-project.json`` (see references/cut-project.md).
+"""Create, sync, render and check a cut's ``cut-project.json`` (see references/cut-project.md).
 
-Standard library only. ``check`` applies the same rules as Boring Video Studio's
-剪辑仔 mode, so a project that passes here previews cleanly in the app.
+Standard library only. ``cut-project.json`` is the single source of the cut's
+structured facts; ``NARRATION.md`` and ``CUTLIST.md`` are views rendered from it.
+``check`` applies the same rules as Boring Video Studio's 剪辑仔 mode, so a
+project that passes here previews cleanly in the app.
 """
 from __future__ import annotations
 
 import argparse
 import json
+import math
 import re
+import struct
 import sys
 from datetime import datetime, timezone
 from html.parser import HTMLParser
@@ -21,6 +25,9 @@ STATUSES = ("planned", "built", "revising", "approved")
 EXPORT_KINDS = ("review", "final")
 HEX = re.compile(r"^#[0-9a-fA-F]{6}$")
 ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
+VIEWS = ("NARRATION.md", "CUTLIST.md")
+VIEW_HEADER = "<!-- Generated from cut-project.json by `cut_project.py render`. Edit cut-project.json, not this file. -->"
+MAX_COMPOSITION_FILES = 64
 
 
 def now() -> str:
@@ -108,6 +115,130 @@ def read_entry(project: Path, entry: str):
     return root, hosts
 
 
+class _Sources(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__()
+        self.sources: list[str] = []
+
+    def handle_starttag(self, tag, attrs):
+        src = dict(attrs).get("data-composition-src")
+        if src:
+            self.sources.append(src)
+
+
+def composition_text(project: Path, entry: str) -> str:
+    """The entry and every scene file it mounts, as one lowercase text.
+
+    Scene sources resolve against the entry's folder, as the app resolves them.
+    """
+    base = Path(entry).parent
+    queue, seen, texts = [entry], set(), []
+    while queue and len(seen) < MAX_COMPOSITION_FILES:
+        relative = queue.pop(0)
+        if relative in seen or not inside(project, relative) or not (project / relative).is_file():
+            continue
+        seen.add(relative)
+        text = (project / relative).read_text(encoding="utf-8", errors="replace")
+        texts.append(text)
+        parser = _Sources()
+        parser.feed(text)
+        queue += [(base / src).as_posix() for src in parser.sources]
+    return "\n".join(texts).lower()
+
+
+def wav_seconds(path: Path):
+    """Duration of a RIFF/WAVE file from its fmt byte rate and data size, or None."""
+    try:
+        data = path.read_bytes()
+    except OSError:
+        return None
+    if len(data) < 12 or data[0:4] != b"RIFF" or data[8:12] != b"WAVE":
+        return None
+    offset, byte_rate, size = 12, None, None
+    while offset + 8 <= len(data):
+        chunk, length = data[offset:offset + 4], struct.unpack_from("<I", data, offset + 4)[0]
+        if chunk == b"fmt " and length >= 12:
+            byte_rate = struct.unpack_from("<I", data, offset + 16)[0]
+        elif chunk == b"data":
+            size = min(length, len(data) - offset - 8)
+            break
+        offset += 8 + length + (length & 1)
+    if not byte_rate or size is None:
+        return None
+    return size / byte_rate
+
+
+# Views. The format is part of the contract (references/cut-project.md) and the
+# app renders it identically, so keep both implementations in step.
+def _tenths(seconds) -> int:
+    return math.floor(seconds * 10 + 0.5)
+
+
+def clock(seconds) -> str:
+    t = _tenths(seconds)
+    h, m, rest = t // 36000, (t % 36000) // 600, t % 600
+    sec = f"{rest // 10:02d}.{rest % 10}"
+    return f"{h}:{m:02d}:{sec}" if h else f"{m}:{sec}"
+
+
+def span(seconds) -> str:
+    t = _tenths(seconds)
+    return f"{t // 10}.{t % 10} s"
+
+
+def render_views(data: dict) -> dict[str, str]:
+    title = data.get("title") or ""
+    scenes = [scene for scene in data.get("scenes") or [] if isinstance(scene, dict)]
+    labels = {s.get("id"): s.get("label") for s in data.get("sources") or [] if isinstance(s, dict)}
+    narration = [VIEW_HEADER, "", f"# Narration: {title}"]
+    cutlist = [VIEW_HEADER, "", f"# Cut list: {title}"]
+    if not scenes:
+        narration += ["", "_No scenes planned yet._"]
+        cutlist += ["", "_No scenes planned yet._"]
+    for scene in scenes:
+        heading = f"## {scene.get('id')} · {scene.get('title')}"
+        narration += ["", heading, "", scene.get("narration") or "_No narration._"]
+        lines = []
+        if scene.get("purpose"):
+            lines.append(f"- Purpose: {scene['purpose']}")
+        start, duration = scene.get("startSeconds"), scene.get("durationSeconds")
+        if isinstance(start, (int, float)) and isinstance(duration, (int, float)):
+            lines.append(f"- Cut time: {clock(start)}–{clock(start + duration)} ({span(duration)})")
+        if scene.get("visuals"):
+            lines.append(f"- Visuals: {scene['visuals']}")
+        voiceover = scene.get("voiceover")
+        if isinstance(voiceover, dict) and voiceover.get("path"):
+            measured = voiceover.get("durationSeconds")
+            lines.append(f"- Voiceover: {voiceover['path']}" + (f" ({span(measured)})" if isinstance(measured, (int, float)) else ""))
+        extracts = [e for e in scene.get("extracts") or [] if isinstance(e, dict)]
+        if extracts:
+            lines.append("- Original audio:")
+            for extract in extracts:
+                sid = extract.get("sourceId")
+                label = f"{labels[sid]} [{sid}]" if labels.get(sid) else f"[{sid}]"
+                line = f"  - {label} {clock(extract.get('inSeconds') or 0)}–{clock(extract.get('outSeconds') or 0)}"
+                if extract.get("says"):
+                    line += f' "{extract["says"]}"'
+                if extract.get("why"):
+                    line += f" — {extract['why']}"
+                lines.append(line)
+        cutlist += ["", heading, ""] + (lines or ["_Nothing planned yet._"])
+    return {"NARRATION.md": "\n".join(narration) + "\n", "CUTLIST.md": "\n".join(cutlist) + "\n"}
+
+
+def render(project: Path) -> list[str]:
+    """Write the views; return the names that changed."""
+    changed = []
+    for name, text in render_views(load(project)).items():
+        target = project / name
+        if not target.is_file() or target.read_text(encoding="utf-8") != text:
+            temporary = target.with_suffix(".md.tmp")
+            temporary.write_text(text, encoding="utf-8")
+            temporary.replace(target)
+            changed.append(name)
+    return changed
+
+
 def inside(project: Path, relative: str) -> bool:
     if not isinstance(relative, str) or not relative or relative.startswith("/") or "\\" in relative:
         return False
@@ -147,6 +278,7 @@ def init(project: Path, title: str, width: int, height: int, fps: float) -> dict
         "exports": [],
     }
     save(project, data)
+    render(project)
     return data
 
 
@@ -188,6 +320,7 @@ def sync(project: Path) -> list[str]:
             changes.append(f"added scene {host['id']} from {entry}")
     scenes.sort(key=lambda s: (s.get("startSeconds") is None, s.get("startSeconds") or 0))
     save(project, data)
+    changes += [f"rendered {name}" for name in render(project)]
     return changes
 
 
@@ -252,6 +385,16 @@ def check(project: Path) -> tuple[list[str], list[str]]:
                 declared = composition.get("durationSeconds")
                 if total is not None and isinstance(declared, (int, float)) and abs(declared - total) > frame:
                     errors.append(f"composition.durationSeconds {declared:g} disagrees with {entry} data-duration {total:g}; run sync")
+                # The theme names what the composition uses.
+                used = composition_text(project, entry)
+                for colour in theme.get("palette") or []:
+                    hex_value = str((colour or {}).get("hex", "")).lower() if isinstance(colour, dict) else ""
+                    if HEX.match(hex_value) and hex_value not in used:
+                        warnings.append(f"palette {colour.get('name') or 'colour'} {hex_value} is not used in the composition")
+                for face in theme.get("typography") or []:
+                    family = str((face or {}).get("family", "")) if isinstance(face, dict) else ""
+                    if family and family.lower() not in used:
+                        warnings.append(f"typeface {family} is not used in the composition")
 
     scene_ids = set()
     previous_end = None
@@ -293,9 +436,34 @@ def check(project: Path) -> tuple[list[str], list[str]]:
                 errors.append(f"scene {sid} proof {proof!r} must be a path inside the project")
             elif not (project / proof).is_file():
                 warnings.append(f"scene {sid} proof {proof} does not exist")
+        voiceover = scene.get("voiceover")
+        if voiceover is not None:
+            path = voiceover.get("path") if isinstance(voiceover, dict) else None
+            declared = voiceover.get("durationSeconds") if isinstance(voiceover, dict) else None
+            if not inside(project, path or ""):
+                errors.append(f"scene {sid} voiceover path must be inside the project")
+            elif not (project / path).is_file():
+                errors.append(f"scene {sid} voiceover {path} does not exist")
+            elif not isinstance(declared, (int, float)) or declared <= 0:
+                errors.append(f"scene {sid} voiceover needs its measured durationSeconds")
+            else:
+                measured = wav_seconds(project / path) if path.lower().endswith(".wav") else None
+                if measured is not None and abs(measured - declared) > 0.05:
+                    errors.append(f"scene {sid} voiceover declares {declared:g}s but {path} is {measured:.2f}s")
+                if isinstance(duration, (int, float)) and declared > duration + frame:
+                    warnings.append(f"scene {sid} voiceover ({declared:g}s) runs past the scene ({duration:g}s)")
     for sid in hosts:
         if sid not in scene_ids:
             warnings.append(f"{(composition or {}).get('entry')} hosts scene {sid}, which the manifest does not list; run sync")
+
+    # NARRATION.md and CUTLIST.md are views of this record, never a second copy.
+    for name, text in render_views(data).items():
+        target = project / name
+        if not target.is_file():
+            if data.get("scenes"):
+                errors.append(f"{name} is missing; run cut_project.py render")
+        elif target.read_text(encoding="utf-8", errors="replace") != text:
+            errors.append(f"{name} differs from {MANIFEST}; edit {MANIFEST} and run cut_project.py render")
 
     for export in data.get("exports") or []:
         path = export.get("path") if isinstance(export, dict) else None
@@ -316,13 +484,18 @@ def main(argv=None) -> int:
     start.add_argument("--width", type=int, default=1920)
     start.add_argument("--height", type=int, default=1080)
     start.add_argument("--fps", type=float, default=30)
-    commands.add_parser("sync", help="copy timing from the entry HTML").add_argument("project", type=Path)
+    commands.add_parser("sync", help="copy timing from the entry HTML, then render").add_argument("project", type=Path)
+    commands.add_parser("render", help="write NARRATION.md and CUTLIST.md from the record").add_argument("project", type=Path)
     commands.add_parser("check", help="validate against the contract").add_argument("project", type=Path)
     args = parser.parse_args(argv)
     if args.command == "init":
         fps = int(args.fps) if float(args.fps).is_integer() else args.fps
         init(args.project, args.title, args.width, args.height, fps)
         print(f"{args.project / MANIFEST} ready")
+        return 0
+    if args.command == "render":
+        changed = render(args.project)
+        print("\n".join(f"rendered {name}" for name in changed) if changed else "views are current")
         return 0
     if args.command == "sync":
         changes = sync(args.project)

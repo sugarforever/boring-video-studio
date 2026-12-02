@@ -69,3 +69,21 @@ Validated locally on macOS arm64 with Node 24.22.1.
 Not exercised: a full `video-cut` run with a live model, ChatGPT/Codex sign-in,
 and the packaged Electron app. The in-app Claude browser pane refuses sandboxed
 subframes (`ERR_BLOCKED_BY_CLIENT`); Chromium and Electron load them.
+
+## One home for every fact · 2026-12-02
+
+`NARRATION.md` and `CUTLIST.md` became views rendered from `cut-project.json`
+(`cut_project.py render`, run by `sync` too), scenes gained a measured
+`voiceover`, and the theme must name colours and typefaces the composition
+uses.
+
+- `pnpm test`: 31 files, 200 tests passed. The app's renderer matches the
+  fixture views written by the Python renderer byte for byte. Hand-edited and
+  missing views, WAV duration mismatches, a voiceover longer than its scene,
+  and unused palette colours or typefaces are each reported.
+- video-cut skill tests: 11 passed, against the same fixture views.
+- `pnpm check`, `pnpm build`: passed.
+- Manual check: the seeded project without views showed two record errors.
+  Adding an ffmpeg-recorded voiceover to the record and running `render` and
+  `check` returned it to "Record conforms", and the scene view played the
+  3.6 s voiceover.

@@ -19,7 +19,14 @@ Identify the approved cut or first missing deliverable. Use the user's request a
 
 ## Project record
 
-Keep each cut in its own project folder: `BRIEF.md`, the editorial records, the HyperFrames project (`index.html`, `compositions/`, `assets/`) and `renders/`. Its `cut-project.json` is the machine-readable record of the theme, sources, scenes and exports; follow [the cut-project contract](references/cut-project.md). Create it at intake with `scripts/cut_project.py init`, update it at the end of every stage below, run `scripts/cut_project.py sync` after any timing change, and run `scripts/cut_project.py check` before reporting a stage done. Boring Video Studio's 剪辑仔 mode previews the cut from this file, so a stage is not done while `check` reports errors.
+Keep each cut in its own project folder: `BRIEF.md`, the HyperFrames project (`index.html`, `compositions/`, `assets/`), recorded audio and `renders/`. Every fact has one home; follow [the cut-project contract](references/cut-project.md):
+
+- **`cut-project.json`** holds the cut's structured facts: theme, sources, scenes with their narration, extracts, visuals and voiceover, review status and exports.
+- **The HyperFrames project** holds timing. `scripts/cut_project.py sync` copies it into the record; never type scene timing by hand.
+- **`NARRATION.md` and `CUTLIST.md`** are views of the record that `scripts/cut_project.py render` writes. Read them, show them, record from them. Never edit them: change `cut-project.json` and render again.
+- **`BRIEF.md`** holds only what the record cannot: the request, decisions and their reasons, research and source context. It does not repeat the narration, the cut list or the theme's fields.
+
+Create the record at intake with `scripts/cut_project.py init`, update it at the end of every stage below, run `render` after changing it (`sync` renders too), and run `scripts/cut_project.py check` before reporting a stage done. Boring Video Studio's 剪辑仔 mode previews the cut from this record, so a stage is not done while `check` reports errors.
 
 ## 1. Review the sources
 
@@ -37,7 +44,7 @@ Arrange the material in an order that helps the audience understand it. Use narr
 
 Write recordable narration by segment. Mark original audio, source in and out points, intended visuals, and highlights separately. Map every required point to narration or original audio. When a recap, checklist, or sign-off is requested, give it its own beat and allow time to read it.
 
-List the planned segments as `scenes` with status `planned`, each with its narration, `extracts` and intended visuals. Once the look is chosen, fill the theme's look, palette, typography and continuity.
+Write the plan straight into the record: each segment is a `scene` with status `planned`, its `narration`, its `extracts` and its intended `visuals`. Run `render`; `NARRATION.md` is the recording script and `CUTLIST.md` the cut list for review. Once the look is chosen, fill the theme's look, palette, typography and continuity with the exact colours and families the composition will use.
 
 **Done when** the narration can be recorded, each extract can be auditioned from its marks, and every required point has a place. Present the script and cut list here if the user requested review before production.
 
@@ -49,7 +56,7 @@ Place visuals against actual recorded duration. Cut repetition and idle material
 
 Check captions against the actual cut audio and map them to the edit timeline. Confirm caption language, placement, burn-in or sidecar format, and the rules for narration versus original audio. Review the transition between voices for intelligibility and level.
 
-Give every scene its own sub-composition whose `data-composition-id` equals its scene id, then run `sync` so scene timing matches the hosts. Add proof stills when a scene's look must be judged as a still. The playable review is the HyperFrames project itself; the app plays it from `cut-project.json`.
+Give every scene its own sub-composition whose `data-composition-id` equals its scene id, then run `sync` so scene timing matches the hosts. Record each scene's recorded narration as its `voiceover` with the duration measured from the file. Add proof stills when a scene's look must be judged as a still. The playable review is the HyperFrames project itself; the app plays it from `cut-project.json`.
 
 **Done when** a playable review is available and the actual cut has been checked at original-audio joins, visual highlights, caption changes, and the ending. Give review notes in cut time.
 

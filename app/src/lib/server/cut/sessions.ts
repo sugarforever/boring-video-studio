@@ -60,6 +60,7 @@ function intakeMessage(input: { title: string; brief: string; aspectRatio: Aspec
     `$video-cut 剪辑仔 project: "${input.title}"`,
     "",
     `The project folder is ./cut (already created, with a starter ${CUT_PROJECT_FILE}). Keep every file for this cut in it, and keep ./cut/${CUT_PROJECT_FILE} current at each stage as the video-cut skill's cut-project contract describes. Boring Video Studio shows the theme, scenes and exports from that file.`,
+    `Write narration, extracts and visuals into ${CUT_PROJECT_FILE} and render NARRATION.md and CUTLIST.md from it with cut_project.py; never edit those two files by hand.`,
     "",
     "Brief:",
     input.brief.trim(),

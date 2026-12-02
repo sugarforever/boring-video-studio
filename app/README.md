@@ -65,13 +65,17 @@ The mode switcher at the top of the sidebar moves between three workspaces:
   account sign-in, API-key providers and custom endpoints all work.
 
 剪辑仔 reads the project through `cut/cut-project.json`, the contract in
-[`video-cut/references/cut-project.md`](../skills/boring-video/video-cut/references/cut-project.md),
-and shows three previews:
+[`video-cut/references/cut-project.md`](../skills/boring-video/video-cut/references/cut-project.md).
+Every fact has one home: structured facts in the record, timing in the
+HyperFrames entry, reasons in `BRIEF.md`. `NARRATION.md` and `CUTLIST.md` are
+rendered from the record, and the app renders the same bytes to catch a hand
+edit. The skill's `cut_project.py check` and the app apply the same rules, and
+the header lists every difference. 剪辑仔 shows three previews:
 
 - **Theme 主题** – the whole HyperFrames composition in the app's own player,
   with the palette, type specimens, style frames and sources.
 - **Scenes 场景** – each scene in its slot of the same composition, with its
-  narration, original-audio extracts (auditioned from the source file) and
+  narration and recorded voiceover, original-audio extracts (auditioned from the source file) and
   approve / request-changes. A decision is recorded against the scene's
   content and sends a message to the agent. If the scene changes later, the
   approval is marked as applying to an earlier version.

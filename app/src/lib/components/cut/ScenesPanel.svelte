@@ -145,8 +145,17 @@
         {/if}
 
         <section class="copy">
-          {#if scene.narration}
-            <div><p class="eyebrow">NARRATION</p><p class="narration">{scene.narration}</p></div>
+          {#if scene.narration || scene.voiceover}
+            <div>
+              <p class="eyebrow">NARRATION</p>
+              {#if scene.narration}<p class="narration">{scene.narration}</p>{/if}
+              {#if scene.voiceover}
+                <div class="voiceover">
+                  <audio controls preload="metadata" src={fileUrl(scene.voiceover.path)}></audio>
+                  <span class="muted">Recorded voiceover{scene.voiceover.durationSeconds ? ` · ${seconds(scene.voiceover.durationSeconds)}` : ""}</span>
+                </div>
+              {/if}
+            </div>
           {/if}
           {#if scene.extracts?.length}
             <div>
@@ -341,6 +350,18 @@
   .copy p {
     margin: 4px 0 0;
     line-height: 1.6;
+  }
+  .voiceover {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+    margin-top: 8px;
+    font-size: 12px;
+  }
+  .voiceover audio {
+    height: 32px;
+    max-width: 100%;
   }
   .narration {
     font-size: 15px;

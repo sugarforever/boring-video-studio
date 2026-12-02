@@ -89,6 +89,8 @@ export const cutProjectSchema = z.object({
         visuals: z.string().optional(),
         status: z.enum(SCENE_STATUSES),
         proofs: z.array(projectPath).optional(),
+        /** The recorded narration for this scene, with its measured length. */
+        voiceover: z.object({ path: projectPath, durationSeconds: z.number().finite().optional() }).optional(),
         notes: z.string().optional(),
       }),
     )

@@ -9,10 +9,11 @@ import {
 } from "$lib/cut/manifest";
 import { collectCompositions, outlineEntry, type EntryOutline } from "./html";
 import { resolveInside } from "./files";
+import { renderViews, wavSeconds } from "./views";
 
 // Reads a cut's project folder: validates cut-project.json against the
-// contract, checks it against the HyperFrames entry and the files it names, and
-// fingerprints what the preview plays. The rules match the skill's
+// contract, checks it against the HyperFrames entry, the files it names and the
+// Markdown views rendered from it, and fingerprints what the preview plays. The rules match the skill's
 // scripts/cut_project.py `check`, so the agent and the app agree.
 
 export type ProjectReading = {
@@ -89,6 +90,14 @@ export async function readProject(root: string): Promise<ProjectReading> {
           warn(`${entry} is ${outline.width}×${outline.height} but format is ${project.format.width}×${project.format.height}`);
         for (const host of outline.hosts)
           if (host.unresolved) warn(`scene ${host.id} data-start "${host.unresolved}" names no earlier element; it plays from 0`, host.id);
+        // The theme names what the composition uses.
+        const used = [html, ...Object.values(files)].join("\n").toLowerCase();
+        for (const colour of project.theme.palette ?? []) {
+          const hex = colour.hex.toLowerCase();
+          if (!used.includes(hex)) warn(`palette ${colour.name || "colour"} ${hex} is not used in the composition`);
+        }
+        for (const face of project.theme.typography ?? [])
+          if (!used.includes(face.family.toLowerCase())) warn(`typeface ${face.family} is not used in the composition`);
       }
     }
   }
@@ -132,6 +141,22 @@ export async function readProject(root: string): Promise<ProjectReading> {
     }
     for (const proof of scene.proofs ?? [])
       if (!(await exists(root, proof))) warn(`scene ${scene.id} proof ${proof} does not exist`, scene.id);
+    const voiceover = scene.voiceover;
+    let voiceoverInfo: Awaited<ReturnType<typeof stat>> | undefined;
+    if (voiceover) {
+      const declared = voiceover.durationSeconds;
+      const file = await resolveInside(root, voiceover.path).catch(() => undefined);
+      voiceoverInfo = file ? await stat(file).catch(() => undefined) : undefined;
+      if (!file) error(`scene ${scene.id} voiceover ${voiceover.path} does not exist`, scene.id);
+      else if (declared === undefined || declared <= 0) error(`scene ${scene.id} voiceover needs its measured durationSeconds`, scene.id);
+      else {
+        const measured = voiceover.path.toLowerCase().endsWith(".wav") ? wavSeconds(await readFile(file)) : undefined;
+        if (measured !== undefined && Math.abs(measured - declared) > 0.05)
+          error(`scene ${scene.id} voiceover declares ${declared}s but ${voiceover.path} is ${measured.toFixed(2)}s`, scene.id);
+        if (duration !== undefined && declared > duration + frame)
+          warn(`scene ${scene.id} voiceover (${declared}s) runs past the scene (${duration}s)`, scene.id);
+      }
+    }
 
     // What the user approves: the scene's editorial content and its scene file.
     const { status: _status, notes: _notes, ...content } = scene;
@@ -141,10 +166,19 @@ export async function readProject(root: string): Promise<ProjectReading> {
       const info = await stat(join(root, proof)).catch(() => undefined);
       hash.update(`${proof}:${info?.size ?? 0}:${info?.mtimeMs ?? 0}`);
     }
+    if (voiceover) hash.update(`voiceover:${voiceoverInfo?.size ?? 0}:${voiceoverInfo?.mtimeMs ?? 0}`);
     sceneDigests[scene.id] = hash.digest("hex");
   }
   for (const host of outline?.hosts ?? [])
     if (!sceneIds.has(host.id)) warn(`${project.composition?.entry} hosts scene ${host.id}, which the manifest does not list; run cut_project.py sync`, host.id);
+
+  // NARRATION.md and CUTLIST.md are views of this record, never a second copy.
+  for (const [name, expected] of Object.entries(renderViews(raw as Record<string, unknown>))) {
+    const actual = await readFile(join(root, name), "utf8").catch(() => undefined);
+    if (actual === undefined) {
+      if (project.scenes.length) error(`${name} is missing; run cut_project.py render`);
+    } else if (actual !== expected) error(`${name} differs from ${CUT_PROJECT_FILE}; edit ${CUT_PROJECT_FILE} and run cut_project.py render`);
+  }
 
   for (const item of project.exports) {
     const info = (await exists(root, item.path)) ? await stat(join(root, item.path)).catch(() => undefined) : undefined;
