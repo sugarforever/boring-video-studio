@@ -8,6 +8,8 @@ For content-driven work, the main `boring-video` skill establishes and approves 
 content/TOPIC.md → content/ARTICLE.md → BEATS.md → NARRATION.md → SCENES.md → STORYBOARD.md
 ```
 
+[**Video Cut**](skills/boring-video/video-cut/SKILL.md) is a peer entry point for source-led explainers. Invoke `$video-cut` to select key shots and original audio from existing footage, reorganize them with narration and graphics, and take the edit through playable review and export. Use the renderer that fits the project.
+
 Research notes and experiment reports live beside the content contracts under `content/`. Product promos, UI demonstrations, music-led pieces, locked scripts, and other direct-production inputs can bypass the article chain and enter HyperFrames through its own intake.
 
 It then hands the approved plan to [HyperFrames](https://www.hyperframes.dev), which owns video production, review, timing, animation, verification, and rendering. Optional [ListenHub](https://listenhub.ai) and [MiniMax](https://platform.minimax.io) TTS support can provide narration audio and subtitles through the `listenhub-tts` and `minimax-tts` skills, respectively.
@@ -31,6 +33,12 @@ npx skills add sugarforever/boring-video-studio --global \
 ```
 
 The repository groups these coordinated skills under `skills/boring-video/`, but installation exposes their existing names as a flat skill set. `verysmallwoods-video` stays at `skills/verysmallwoods-video/` and can be installed independently.
+
+To install Video Cut from a local checkout, run this from the repository root:
+
+```bash
+npx skills add . --skill video-cut
+```
 
 After installation, invoke `$setup-boring-video-skills` once to verify the complete set and run the HyperFrames environment check.
 
