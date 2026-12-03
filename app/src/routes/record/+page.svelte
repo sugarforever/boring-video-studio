@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { api } from "$lib/client";
+  import ModeSwitcher from "$lib/components/shell/ModeSwitcher.svelte";
 
   type Card = { id: string; text: string };
   type Snapshot = { id: string; title: string; createdAt: string; cards: Card[] };
@@ -243,7 +244,7 @@
 <main class="mx-auto max-w-3xl space-y-8 p-6">
   <div class="flex items-center justify-between">
     <h1 class="text-2xl font-semibold">Narration recorder</h1>
-    <a class="text-sm underline" href="/">Back to conversations</a>
+    <div class="w-80"><ModeSwitcher /></div>
   </div>
 
   <section aria-label="Import a script" class="space-y-3 rounded-lg border p-4">

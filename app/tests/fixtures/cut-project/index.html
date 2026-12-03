@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=1920, height=1080" />
+    <script src="https://cdn.jsdelivr.net/npm/gsap@3.15.0/dist/gsap.min.js"></script>
+    <style>
+      :root {
+        --ground: #101014;
+        --ink: #f5f0e0;
+        --accent: #f2c94c;
+      }
+      * {
+        margin: 0;
+        padding: 0;
+        box-sizing: border-box;
+      }
+      html,
+      body {
+        width: 1920px;
+        height: 1080px;
+        overflow: hidden;
+        background: var(--ground);
+        font-family: Outfit, Inter, sans-serif;
+      }
+      #root {
+        position: relative;
+        width: 100%;
+        height: 100%;
+      }
+      #cut-progress {
+        position: absolute;
+        left: 0;
+        bottom: 0;
+        height: 10px;
+        width: 100%;
+        background: var(--accent);
+        transform-origin: 0 50%;
+        z-index: 10;
+      }
+    </style>
+  </head>
+  <body>
+    <div
+      id="root"
+      data-composition-id="main"
+      data-start="0"
+      data-duration="10"
+      data-width="1920"
+      data-height="1080"
+    >
+      <div
+        id="s01"
+        data-composition-id="s01"
+        data-composition-src="compositions/s01.html"
+        data-start="0"
+        data-duration="4"
+        data-track-index="1"
+        data-track-kind="graphics"
+        data-width="1920"
+        data-height="1080"
+      ></div>
+      <div
+        id="s02"
+        data-composition-id="s02"
+        data-composition-src="compositions/s02.html"
+        data-start="s01"
+        data-duration="6"
+        data-track-index="1"
+        data-track-kind="graphics"
+        data-variable-values='{"headline":"Three queues, one scheduler"}'
+        data-width="1920"
+        data-height="1080"
+      ></div>
+      <div id="cut-progress" class="clip" data-start="0" data-duration="10" data-track-index="2"></div>
+    </div>
+    <script>
+      const tl = gsap.timeline({ paused: true });
+      tl.fromTo("#cut-progress", { scaleX: 0 }, { scaleX: 1, duration: 10, ease: "none" }, 0);
+      window.__timelines["main"] = tl;
+    </script>
+  </body>
+</html>

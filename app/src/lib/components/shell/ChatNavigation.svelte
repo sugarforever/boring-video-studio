@@ -3,6 +3,7 @@
   import { Dialog } from "bits-ui";
   import { Menu, SquarePen, Settings, X } from "@lucide/svelte";
   import Button from "$lib/components/ui/button/button.svelte";
+  import ModeSwitcher from "./ModeSwitcher.svelte";
   let {
     conversations,
     current,
@@ -37,6 +38,7 @@
       }}><SquarePen size={18} /></Button
     >
   </div>
+  <div class="sidebar-modes"><ModeSwitcher /></div>
   <nav aria-label="Conversations" class="conversation-list">
     {#each conversations as conversation, i (conversation.id)}
       <a

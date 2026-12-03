@@ -49,7 +49,7 @@ test("multipart discovery supports browser-relative paths, selection, duplicate 
   const [skill] = await saved.json();
   const list = await (await GET()).json();
   expect(list.installed.filter((x: any) => !x.bundled).map((x: any) => x.name)).toEqual(["one"]);
-  expect(list.installed.filter((x: any) => x.bundled)).toHaveLength(12);
+  expect(list.installed.filter((x: any) => x.bundled)).toHaveLength(14);
   expect(list.catalog.length).toBeGreaterThanOrEqual(8);
   expect((await remove({ params: { id: skill.id } })).status).toBe(204);
   expect((await remove({ params: { id: skill.id } })).status).toBe(404);

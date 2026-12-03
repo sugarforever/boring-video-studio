@@ -1,0 +1,54 @@
+<template>
+  <style>
+    #root {
+      position: absolute;
+      inset: 0;
+      background: var(--ink);
+      color: var(--ground);
+      padding: 140px 180px;
+    }
+    #s02-headline {
+      font-size: 84px;
+      font-weight: 700;
+      letter-spacing: -0.03em;
+    }
+    #s02-chart {
+      position: absolute;
+      left: 180px;
+      right: 180px;
+      bottom: 160px;
+      height: 520px;
+      display: flex;
+      align-items: flex-end;
+      gap: 80px;
+    }
+    .s02-bar {
+      flex: 1;
+      background: var(--ground);
+      transform-origin: 50% 100%;
+    }
+    #s02-bar-b {
+      background: var(--accent);
+    }
+  </style>
+  <div
+    id="root"
+    data-composition-id="s02"
+    data-width="1920"
+    data-height="1080"
+    data-composition-variables='[{"id":"headline","type":"string","label":"Headline","default":"Queues"}]'
+  >
+    <h2 id="s02-headline" class="clip" data-start="0" data-duration="6" data-var-text="headline">Queues</h2>
+    <div id="s02-chart" class="clip" data-start="0.6" data-duration="5.4">
+      <div id="s02-bar-a" class="s02-bar" style="height: 45%"></div>
+      <div id="s02-bar-b" class="s02-bar" style="height: 100%"></div>
+      <div id="s02-bar-c" class="s02-bar" style="height: 70%"></div>
+    </div>
+  </div>
+  <script>
+    const tl = gsap.timeline({ paused: true });
+    tl.fromTo("#s02-headline", { opacity: 0, x: -40 }, { opacity: 1, x: 0, duration: 0.5, ease: "power3.out" }, 0);
+    tl.fromTo(".s02-bar", { scaleY: 0 }, { scaleY: 1, duration: 0.8, ease: "power2.out", stagger: 0.25 }, 0.6);
+    window.__timelines["s02"] = tl;
+  </script>
+</template>

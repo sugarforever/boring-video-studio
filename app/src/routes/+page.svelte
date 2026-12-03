@@ -364,9 +364,6 @@
             onselect={selectModel}
           />{/key}
       {/if}
-      <a class="narration-entry" href="/record" title="Narration recorder">
-        Narration recorder
-      </a>
       <Button
         variant="ghost"
         size="icon"

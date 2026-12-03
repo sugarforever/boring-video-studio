@@ -3,7 +3,7 @@
 A local chat agent for making videos. The first version reuses ChatOllama's
 SvelteKit application, Electron shell and pi durable runtime. It includes
 streaming conversations, native file/shell tools, Stop, durable history, model
-configuration, supported provider-account login, and all 12 Boring Video skills.
+configuration, supported provider-account login, and all 13 Boring Video skills.
 
 ## Run
 
@@ -50,8 +50,45 @@ dependencies must be available to the local agent. Start with
 `$setup-boring-video-skills` to check the environment. Optional MiniMax TTS and
 self-recorded narration have their own runtime requirements. The first release
 does not bundle HyperFrames, Python, FFmpeg, browser automation, or a media
-generation subscription. Its UI is chat, provider settings and skills settings;
-there is no custom timeline or video editor in this version.
+generation subscription.
+
+## Modes
+
+The mode switcher at the top of the sidebar moves between three workspaces:
+
+- **Chat** – conversations with any skill.
+- **Narration** – the macOS narration recorder.
+- **剪辑仔** (`/cut`) – a video-cut workspace. A new cut takes a brief, a format
+  and source footage (absolute file paths or links), then starts a pi
+  conversation that runs the `video-cut` skill in that conversation's `cut/`
+  folder. The conversation uses the model chosen in its panel, so ChatGPT/Codex
+  account sign-in, API-key providers and custom endpoints all work.
+
+剪辑仔 reads the project through `cut/cut-project.json`, the contract in
+[`video-cut/references/cut-project.md`](../skills/boring-video/video-cut/references/cut-project.md).
+Every fact has one home: structured facts in the record, timing in the
+HyperFrames entry, reasons in `BRIEF.md`. `NARRATION.md` and `CUTLIST.md` are
+rendered from the record, and the app renders the same bytes to catch a hand
+edit. The skill's `cut_project.py check` and the app apply the same rules, and
+the header lists every difference. 剪辑仔 shows three previews:
+
+- **Theme 主题** – the whole HyperFrames composition in the app's own player,
+  with the palette, type specimens, style frames and sources.
+- **Scenes 场景** – each scene in its slot of the same composition, with its
+  narration and recorded voiceover, original-audio extracts (auditioned from the source file) and
+  approve / request-changes. A decision is recorded against the scene's
+  content and sends a message to the agent. If the scene changes later, the
+  approval is marked as applying to an earlier version.
+- **Video 成片** – exported MP4s with their versions.
+
+The player follows HyperFrames' render contract. It loads the entry and the
+scene files it mounts in a sandboxed iframe with a local GSAP copy, and seeks
+every registered timeline to the playhead each frame. That gives play/pause,
+frame steps, scrubbing and loop without HyperFrames Studio. The iframe runs with
+an opaque origin and cannot fetch, so project HTML written by the agent cannot
+call the app. Remote fonts and network media do not load in previews. Preview
+media sync is best-effort; the exported MP4 is the reference for sound and
+picture. Header notes list any difference between the record and the files.
 
 ## Data
 
