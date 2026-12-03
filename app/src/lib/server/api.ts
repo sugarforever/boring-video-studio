@@ -54,6 +54,7 @@ const publicErrors: Record<string, [number, string]> = {
   CUT_NO_MODEL: [409, "Choose a default provider and model in Settings → Providers before starting a cut"],
   PRODUCTION_NOT_FOUND: [404, "Production not found"],
   PRODUCTION_INVALID: [400, "Invalid Production request"],
+  PRODUCTION_DECLARATION: [500, "The skill package's Artifact declaration could not be read"],
   PRODUCTION_NO_MODEL: [409, "Choose a default provider and model in Settings → Providers before starting a Production"],
   BUSY: [409, "Conversation is busy"],
   NOT_QUEUED: [409, "This message has already left the queue"],

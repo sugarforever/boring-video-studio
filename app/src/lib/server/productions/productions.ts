@@ -5,7 +5,9 @@ import { mkdir, readFile, readdir, rename, stat, writeFile } from "node:fs/promi
 import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import { ApiError } from "$lib/server/errors";
-import type { ProductionSummary, StartingPoint } from "$lib/productions";
+import { resolveInside } from "$lib/server/cut/files";
+import type { ProductionArtifacts, ProductionSummary, StartingPoint } from "$lib/productions";
+import { listArtifacts, loadDeclaration } from "./artifacts";
 
 // A Production is one folder that holds all its facts and is the agent's
 // working folder (docs/contexts/production/GLOSSARY.md). The app keeps only an
@@ -139,7 +141,7 @@ export function openProductions(options: { runtime: ProductionRuntime }) {
     return {
       id: row.id,
       title: typeof record.title === "string" && record.title ? record.title : row.folder.split("/").pop()!,
-      startingPoint: record.startingPoint === "topic" ? (record.startingPoint as StartingPoint) : undefined,
+      startingPoint: record.startingPoint === "topic" || record.startingPoint === "article" ? (record.startingPoint as StartingPoint) : undefined,
       folder: row.folder,
       ...(row.conversation_id ? { conversationId: row.conversation_id } : {}),
       createdAt: row.created_at,
@@ -256,6 +258,21 @@ export function openProductions(options: { runtime: ProductionRuntime }) {
 
     async get(id: string): Promise<ProductionSummary> {
       return summary(row(id));
+    },
+
+    /** The Production's Artifacts, as the skill package declares them. */
+    async artifacts(id: string): Promise<ProductionArtifacts> {
+      const production = await summary(row(id));
+      const declaration = await loadDeclaration();
+      return {
+        reviewPoints: declaration.reviewPoints,
+        artifacts: await listArtifacts(production.folder, production.startingPoint, declaration),
+      };
+    },
+
+    /** The real path of a file inside the Production folder, for viewing and Export. */
+    async file(id: string, relative: string) {
+      return resolveInside(row(id).folder, relative);
     },
 
     close() {

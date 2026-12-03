@@ -7,6 +7,8 @@ import { GET as listRoute, POST as createRoute } from "../src/routes/api/product
 import { GET as folderRoute, PUT as setFolderRoute } from "../src/routes/api/productions/folder/+server";
 import { POST as openRoute } from "../src/routes/api/productions/open/+server";
 import { GET as detailRoute } from "../src/routes/api/productions/[id]/+server";
+import { GET as artifactsRoute } from "../src/routes/api/productions/[id]/artifacts/+server";
+import { GET as fileRoute } from "../src/routes/api/productions/[id]/files/[...path]/+server";
 
 const state = globalThis as typeof globalThis & { __productions?: ReturnType<typeof openProductions> };
 const cleanup: (() => Promise<unknown> | unknown)[] = [];
@@ -23,6 +25,8 @@ async function setup() {
   const dir = await mkdtemp(join(tmpdir(), "productions-"));
   cleanup.push(() => rm(dir, { recursive: true, force: true }));
   vi.stubEnv("DATA_DIR", join(dir, "data"));
+  // The real skill package, so the app is tested against its actual declaration.
+  vi.stubEnv("BORING_VIDEO_SKILLS_DIR", join(import.meta.dirname, "..", "..", "skills", "boring-video"));
   const conversations: { id: string; workingFolder: string }[] = [];
   const messages: { conversationId: string; requestId: string; content: string }[] = [];
   const runtime: ProductionRuntime = {
@@ -158,4 +162,86 @@ test("the Productions folder defaults to ~/Movies/Boring Video and changing it a
     [first.folder, second.folder].sort(),
   );
   expect((await call(setFolderRoute, "PUT", "/api/productions/folder", { folder: "Movies" })).status).toBe(400);
+});
+
+async function write(folder: string, path: string, text: string) {
+  await mkdir(join(folder, path, ".."), { recursive: true });
+  await writeFile(join(folder, path), text);
+}
+
+test("a Production lists the Artifacts its skills declare, grouped by Review Point, as they are written", async () => {
+  await setup();
+  const production = (await call(createRoute, "POST", "/api/productions", { startingPoint: "topic", topic: "Skills" })).body;
+  const artifacts = async () =>
+    (await call(artifactsRoute, "GET", `/api/productions/${production.id}/artifacts`, undefined, { id: production.id })).body;
+
+  const empty = await artifacts();
+  expect(empty.reviewPoints.map((r: any) => r.label)).toEqual(["What to Say", "How It Sounds", "Picture", "Whole Video"]);
+  expect(empty.artifacts).toEqual([]);
+
+  await write(production.folder, "content/RESEARCH.md", "# Research\n");
+  await write(production.folder, "content/TOPIC.md", "# Topic\n");
+  await write(production.folder, "scenes/s02/SCENE.md", "# Scene 2\n");
+  await write(production.folder, "scenes/s01/SCENE.md", "# Scene 1\n");
+  await write(production.folder, "renders/final.mp4", "not really a video");
+  await write(production.folder, "notes.txt", "undeclared files are not Artifacts");
+  const listed = await artifacts();
+  expect(listed.artifacts.map((a: any) => [a.id, a.label, a.path, a.kind, a.reviewPoint])).toEqual([
+    ["research", "Research", "content/RESEARCH.md", "text", null],
+    ["topic", "Topic", "content/TOPIC.md", "text", "what-to-say"],
+    ["scene:s01", "Scene s01", "scenes/s01/SCENE.md", "composition", "picture"],
+    ["scene:s02", "Scene s02", "scenes/s02/SCENE.md", "composition", "picture"],
+    ["video:final", "Video final", "renders/final.mp4", "video", "whole-video"],
+  ]);
+  expect(listed.artifacts.find((a: any) => a.id === "topic").inputs).toEqual(["research"]);
+
+  // Each Artifact carries a version digest that changes with its file.
+  const before = listed.artifacts.find((a: any) => a.id === "topic").digest;
+  expect(before).toMatch(/^[0-9a-f]{64}$/);
+  await write(production.folder, "content/TOPIC.md", "# Topic, revised\n");
+  await rm(join(production.folder, "renders", "final.mp4"));
+  const after = await artifacts();
+  expect(after.artifacts.find((a: any) => a.id === "topic").digest).not.toBe(before);
+  expect(after.artifacts.map((a: any) => a.id)).not.toContain("video:final");
+});
+
+test("a folder opened without a Starting Point lists every declared Artifact it holds", async () => {
+  const { dir } = await setup();
+  const folder = join(dir, "from-claude-code");
+  await write(folder, "content/ARTICLE.md", "# Article\n");
+  await write(folder, "content/TOPIC.md", "# Topic\n");
+  const opened = (await call(openRoute, "POST", "/api/productions/open", { folder })).body;
+  const listed = (await call(artifactsRoute, "GET", `/api/productions/${opened.id}/artifacts`, undefined, { id: opened.id })).body;
+  expect(listed.artifacts.map((a: any) => a.id)).toEqual(["topic", "article"]);
+});
+
+test("a text Artifact is read as Markdown and exported as a Markdown file, and nothing outside the folder is served", async () => {
+  const { dir } = await setup();
+  const production = (await call(createRoute, "POST", "/api/productions", { startingPoint: "topic", topic: "Skills" })).body;
+  await write(production.folder, "content/TOPIC.md", "# 话题\n\nSkills beat prompts.\n");
+  await write(production.folder, "scenes/s01/index.html", "<script>alert(1)</script>");
+  await writeFile(join(dir, "secret.txt"), "outside");
+  const get = (path: string, query = "") =>
+    fileRoute({
+      params: { id: production.id, path },
+      request: new Request(`http://127.0.0.1:4000/api/productions/${production.id}/files/${path}${query}`),
+      url: new URL(`http://127.0.0.1:4000/api/productions/${production.id}/files/${path}${query}`),
+    });
+
+  const read = await get("content/TOPIC.md");
+  expect(read.status).toBe(200);
+  expect(read.headers.get("content-type")).toBe("text/markdown; charset=utf-8");
+  expect(read.headers.get("content-disposition")).toBeNull();
+  expect(await read.text()).toBe("# 话题\n\nSkills beat prompts.\n");
+
+  const exported = await get("content/TOPIC.md", "?download=1");
+  expect(exported.headers.get("content-disposition")).toBe(`attachment; filename="TOPIC.md"; filename*=UTF-8''TOPIC.md`);
+  expect(await exported.text()).toBe("# 话题\n\nSkills beat prompts.\n");
+
+  // Agent-written HTML never runs as the app.
+  const html = await get("scenes/s01/index.html");
+  expect(html.headers.get("content-security-policy")).toContain("sandbox");
+
+  for (const path of ["../../secret.txt", "content/../../secret.txt", "/etc/hosts", "content/MISSING.md"])
+    expect((await get(path)).status).toBe(404);
 });

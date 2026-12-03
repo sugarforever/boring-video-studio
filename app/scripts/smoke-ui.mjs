@@ -1,6 +1,6 @@
 import { chromium, expect } from "@playwright/test";
 import { createServer } from "node:http";
-import { mkdtemp, mkdir, readdir, readFile, rm } from "node:fs/promises";
+import { mkdtemp, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { connectBackend } from "../desktop/backend-client.mjs";
@@ -106,6 +106,22 @@ try {
   await expect(page.getByText("Video workspace ready", { exact: true }).last()).toBeVisible({ timeout: 15000 });
   const [productionFolder] = await readdir(productionsFolder);
   expect(await readFile(join(productionsFolder, productionFolder, "BRIEF.md"), "utf8")).toContain("Starting Point: Topic");
+  // Artifacts appear as the agent writes them, grouped by Review Point, without
+  // a reload. Text renders as Markdown and exports as a Markdown file.
+  const productionPath = join(productionsFolder, productionFolder);
+  await mkdir(join(productionPath, "content"), { recursive: true });
+  await writeFile(join(productionPath, "content", "TOPIC.md"), "# Skills beat prompts\n\nA **reusable** procedure.\n");
+  const whatToSay = page.getByRole("region", { name: "What to Say", exact: true });
+  await expect(whatToSay.getByRole("button", { name: "Topic", exact: true })).toBeVisible({ timeout: 10000 });
+  await expect(page.getByRole("heading", { name: "Skills beat prompts", exact: true })).toBeVisible();
+  await expect(page.locator(".markdown strong")).toHaveText("reusable");
+  await expect(page.getByRole("link", { name: "Export Markdown", exact: true })).toHaveAttribute("href", /content\/TOPIC\.md\?download=1$/);
+  await mkdir(join(productionPath, "scenes", "s01"), { recursive: true });
+  await writeFile(join(productionPath, "scenes", "s01", "SCENE.md"), "# Scene 1\n");
+  const picture = page.getByRole("region", { name: "Picture", exact: true });
+  await picture.getByRole("button", { name: "Scene s01", exact: true }).click({ timeout: 10000 });
+  await expect(page.getByText("The composition viewer arrives with Picture review.", { exact: false })).toBeVisible();
+  await whatToSay.getByRole("button", { name: "Topic", exact: true }).click();
   await page.screenshot({ path: "test-results/mvp-production.png" });
 
   // Narration recorder: import a Script, edit and reorder Cards, read Card by
@@ -297,7 +313,7 @@ try {
   await page.screenshot({ path: "test-results/mvp-narration-has-takes.png" });
 
   expect(errors).toEqual([]);
-  console.log("MVP UI smoke passed: first-run setup, preset URL, account options, API-key save/model discovery, default selection, real pi chat, skills context, persisted history, 14 protected built-in skills, 剪辑仔 mode switch and intake, Production mode: Productions folder, start from a Topic with its Brief and agent, narration import/edit/reorder/reopen, stubbed-transport record → Card-bound Take → single-Take playback, and retake → default Selection → explicit re-select → gated export (missing Cards named) → Assembled Audio preview whose exported WAV is byte-identical to the preview (synthetic WAV; real-microphone capture and audio quality remain on-device pending).");
+  console.log("MVP UI smoke passed: first-run setup, preset URL, account options, API-key save/model discovery, default selection, real pi chat, skills context, persisted history, 14 protected built-in skills, 剪辑仔 mode switch and intake, Production mode: Productions folder, start from a Topic with its Brief and agent, live Artifacts by Review Point with Markdown view and Export, narration import/edit/reorder/reopen, stubbed-transport record → Card-bound Take → single-Take playback, and retake → default Selection → explicit re-select → gated export (missing Cards named) → Assembled Audio preview whose exported WAV is byte-identical to the preview (synthetic WAV; real-microphone capture and audio quality remain on-device pending).");
 } finally {
   await browser?.close();
   await backend?.close();

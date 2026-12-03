@@ -1,7 +1,7 @@
 // Shared shapes for the Production mode (docs/contexts/production/GLOSSARY.md).
 
 /** Where a Production begins. Article and Existing Footage arrive in later tickets. */
-export type StartingPoint = "topic";
+export type StartingPoint = "topic" | "article";
 
 export type ProductionSummary = {
   id: string;
@@ -14,3 +14,26 @@ export type ProductionSummary = {
   conversationId?: string;
   createdAt: string;
 };
+
+/** How the app shows an Artifact (ADR 0004). */
+export type ArtifactKind = "text" | "composition" | "audio" | "video" | "image" | "record";
+
+export type ReviewPoint = { id: string; label: string };
+
+/** One Artifact present in a Production folder, as the skill package declares it. */
+export type ProductionArtifact = {
+  /** The declared id, plus what a `*` in its path matched: `topic`, `scene:s01`. */
+  id: string;
+  declaredId: string;
+  label: string;
+  /** Relative to the Production folder. */
+  path: string;
+  kind: ArtifactKind;
+  inputs: string[];
+  /** Null for an Intermediate Artifact. */
+  reviewPoint: string | null;
+  /** SHA-256 of the file: its current version. */
+  digest: string;
+};
+
+export type ProductionArtifacts = { reviewPoints: ReviewPoint[]; artifacts: ProductionArtifact[] };

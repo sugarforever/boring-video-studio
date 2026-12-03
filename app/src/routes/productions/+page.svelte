@@ -1,8 +1,9 @@
 <script lang="ts">
   // Production mode: make one video with the Boring Video skills. Each
   // Production is a folder that is also its agent's working folder; this page
-  // starts or opens one and talks to its agent. Artifacts and their review
-  // arrive in later tickets (.scratch/production-review).
+  // starts or opens one, talks to its agent, and shows the Artifacts the agent
+  // writes as the skill package declares them. Review arrives in later tickets
+  // (.scratch/production-review).
   import { onMount } from "svelte";
   import { page } from "$app/state";
   import { replaceState } from "$app/navigation";
@@ -10,8 +11,11 @@
   import { Plus, Settings, FolderOpen, MessageSquare, X } from "@lucide/svelte";
   import ModeSwitcher from "$lib/components/shell/ModeSwitcher.svelte";
   import AgentPanel from "$lib/components/cut/AgentPanel.svelte";
+  import ArtifactList from "$lib/components/production/ArtifactList.svelte";
+  import ArtifactView from "$lib/components/production/ArtifactView.svelte";
   import { api } from "$lib/client";
-  import type { ProductionSummary } from "$lib/productions";
+  import type { ProductionArtifacts, ProductionSummary } from "$lib/productions";
+  import type { ConversationSnapshot } from "$lib/contracts";
 
   let productions = $state<ProductionSummary[]>([]);
   let selectedId = $state<string>();
@@ -30,6 +34,43 @@
 
   const selected = $derived(productions.find((p) => p.id === selectedId));
 
+  // The selected Production's Artifacts, kept current while the agent writes.
+  let catalog = $state<ProductionArtifacts>();
+  let artifactId = $state<string>();
+  let agentBusy = false;
+  let refreshTimer: ReturnType<typeof setTimeout> | undefined;
+  let generation = 0;
+  const artifact = $derived(catalog?.artifacts.find((a) => a.id === artifactId));
+
+  async function refreshArtifacts() {
+    const id = selectedId;
+    const own = generation;
+    if (!id) return;
+    try {
+      const next: ProductionArtifacts = await api(`/api/productions/${id}/artifacts`);
+      if (own !== generation || id !== selectedId) return;
+      catalog = next;
+      if (!artifactId || !next.artifacts.some((a) => a.id === artifactId)) artifactId = next.artifacts[0]?.id;
+    } catch (e) {
+      if (own === generation) error = (e as Error).message;
+    }
+  }
+
+  /** Poll quickly while the agent works and slowly otherwise, so files appear without a reload. */
+  function scheduleRefresh(delay: number) {
+    clearTimeout(refreshTimer);
+    if (!selectedId) return;
+    refreshTimer = setTimeout(async () => {
+      await refreshArtifacts();
+      scheduleRefresh(agentBusy ? 1500 : 4000);
+    }, delay);
+  }
+
+  function onactivity(snapshot: ConversationSnapshot) {
+    agentBusy = snapshot.status === "running" || snapshot.status === "cancelling";
+    scheduleRefresh(300);
+  }
+
   function syncUrl() {
     const url = new URL(page.url);
     if (selectedId) url.searchParams.set("production", selectedId);
@@ -42,10 +83,15 @@
   }
 
   function select(id: string | undefined) {
+    generation++;
     selectedId = id;
+    catalog = undefined;
+    artifactId = undefined;
     agentOpen = false;
     error = "";
     syncUrl();
+    if (id) scheduleRefresh(0);
+    else clearTimeout(refreshTimer);
   }
 
   async function run(action: () => Promise<void>) {
@@ -95,13 +141,17 @@
         const [, folder] = await Promise.all([loadList(), api("/api/productions/folder")]);
         rootFolder = folder.folder;
         const wanted = page.url.searchParams.get("production");
-        if (productions.some((p) => p.id === wanted)) selectedId = wanted!;
+        if (productions.some((p) => p.id === wanted)) select(wanted!);
       } catch (e) {
         error = (e as Error).message;
       } finally {
         loading = false;
       }
     })();
+    return () => {
+      generation++;
+      clearTimeout(refreshTimer);
+    };
   });
 </script>
 
@@ -219,8 +269,17 @@
             <p>This Production was found again in its folder. Open it to start a new conversation that reads where it stands.</p>
             <button type="button" class="primary" disabled={working} onclick={() => openFolder(selected.folder)}>Open with the agent</button>
           </div>
+        {:else if !catalog}
+          <p class="muted">Loading the Artifacts…</p>
         {:else}
-          <p class="muted">The Artifacts the agent writes will appear here for review.</p>
+          <div class="workspace">
+            <ArtifactList {catalog} selected={artifactId} onselect={(id) => (artifactId = id)} />
+            {#if artifact}
+              <ArtifactView productionId={selected.id} {artifact} />
+            {:else}
+              <p class="muted">The Artifacts the agent writes appear here as it writes them.</p>
+            {/if}
+          </div>
         {/if}
       </section>
     {/if}
@@ -230,7 +289,7 @@
     <div class="agent-slot" class:open={agentOpen}>
       <button type="button" class="agent-close" onclick={() => (agentOpen = false)} aria-label="Hide the agent"><X size={16} /></button>
       {#key selected.conversationId}
-        <AgentPanel conversationId={selected.conversationId} name="Agent" />
+        <AgentPanel conversationId={selected.conversationId} name="Agent" {onactivity} />
       {/key}
     </div>
   {/if}
@@ -383,6 +442,12 @@
   }
   .body {
     padding: 20px 24px 48px;
+  }
+  .workspace {
+    display: grid;
+    grid-template-columns: 200px minmax(0, 1fr);
+    gap: 24px;
+    align-items: start;
   }
   .notice {
     display: grid;

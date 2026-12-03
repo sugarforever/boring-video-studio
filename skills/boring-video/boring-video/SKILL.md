@@ -65,6 +65,8 @@ For content-driven work, start at the first missing or explicitly revised artifa
 6. `/to-storyboard` → HyperFrames-native `STORYBOARD.md` assembly plan for the finished scenes
 7. `/to-video` → production continuation and Studio review in that project
 
+[The artifact declaration](references/artifacts.md) lists these files with their kind, inputs and Review Point; Boring Video Studio shows a Production's Artifacts from it. Write each at its declared path, and declare any new reviewable file there.
+
 Finish each skill's completion criterion before advancing. A downstream finding returns to the artifact that owns the decision, then propagates forward.
 
 For revisions to an existing video, start from its current project, review record, and user-approved constraints. Route scene content, assets, narration, internal shots, reveals, and local timing changes to `/to-scenes`; scene placement and boundary-transition plans to `/to-storyboard`; and assembly, mastering, export, or integrated viewing checks to `/to-video`; update only the affected scope and its dependent artifacts. Carry explicit user feedback into those decisions so the same finding is checked across comparable scenes, rather than fixed only at the reported timestamp.
