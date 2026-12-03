@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from "vitest";
 import { createServer } from "node:http";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createSessionManager } from "../src/lib/server/runtime/manager";
@@ -9,6 +9,61 @@ const cleanups: (() => Promise<unknown>)[] = [];
 afterEach(async () => {
   for (const cleanup of cleanups.reverse()) await cleanup();
   cleanups.length = 0;
+});
+
+/** A model that answers each request with the next scripted tool call, then "Done". */
+async function scriptedModel(calls: readonly (readonly [string, object] | undefined)[]) {
+  const requests: any[] = [];
+  const server = createServer(async (req, res) => {
+    let body = "";
+    for await (const chunk of req) body += chunk;
+    requests.push(JSON.parse(body));
+    const call = calls[requests.length - 1];
+    res.writeHead(200, { "content-type": "text/event-stream" });
+    const delta = call
+      ? { role: "assistant", tool_calls: [{ index: 0, id: `call-${requests.length}`, type: "function", function: { name: call[0], arguments: JSON.stringify(call[1]) } }] }
+      : { role: "assistant", content: "Done" };
+    for (const [value, reason] of [[delta, null], [{}, call ? "tool_calls" : "stop"]])
+      res.write(`data: ${JSON.stringify({ id: "fixture", object: "chat.completion.chunk", choices: [{ index: 0, delta: value, finish_reason: reason }] })}\n\n`);
+    res.end("data: [DONE]\n\n");
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  cleanups.push(async () => { server.closeAllConnections(); await new Promise<void>((r) => server.close(() => r())); });
+  const endpoint = { baseUrl: `http://127.0.0.1:${(server.address() as any).port}/v1`, apiKey: "test", modelId: "fixture" };
+  return { requests, endpoint };
+}
+
+test("a conversation created with a working folder runs its tools there, across restart", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "native-tools-"));
+  const folder = await mkdtemp(join(tmpdir(), "production-folder-"));
+  cleanups.push(() => rm(directory, { recursive: true, force: true }));
+  cleanups.push(() => rm(folder, { recursive: true, force: true }));
+  const { requests, endpoint } = await scriptedModel([
+    ["write", { path: "BRIEF.md", content: "brief" }],
+    ["bash", { command: "pwd" }],
+    undefined,
+    ["bash", { command: "cat BRIEF.md" }],
+  ]);
+  const config = { modelId: "fixture", knowledgeBaseIds: [], mcpServerIds: [], workingFolder: folder };
+  let manager = createSessionManager({ directory, endpoint, loadMcpConfigs: () => [] });
+  cleanups.push(() => manager.close());
+  const { id } = await manager.createConversation(config);
+  await (await manager.getSession(id)).submit("folder-1", "Write the brief");
+  await expect.poll(async () => (await (await manager.getSession(id)).snapshot()).status).toBe("idle");
+  expect(await readFile(join(folder, "BRIEF.md"), "utf8")).toBe("brief");
+  const pwd = requests.at(-1).messages.filter((message: any) => message.role === "tool").at(-1);
+  expect(pwd.content).toContain(await realpath(folder));
+  await expect(readFile(join(directory, "workspaces", id, "BRIEF.md"))).rejects.toThrow();
+
+  await manager.close();
+  manager = createSessionManager({ directory, endpoint: { ...endpoint }, loadMcpConfigs: () => [] });
+  await manager.resume();
+  await (await manager.getSession(id)).submit("folder-2", "Read the brief");
+  await expect.poll(async () => (await (await manager.getSession(id)).snapshot()).status).toBe("idle");
+  const cat = requests.at(-1).messages.filter((message: any) => message.role === "tool").at(-1);
+  expect(cat.content).toContain("brief");
+  const listed = (await manager.listConversations()).find((c) => c.id === id);
+  expect(listed?.config).toMatchObject({ workingFolder: folder });
 });
 
 test("every conversation offers and executes native coding tools in a persistent workspace", async () => {
