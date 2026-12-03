@@ -18,6 +18,7 @@ Five canonical triage roles, each label string equal to its name
 
 ### Domain docs
 
-Single-context: `GLOSSARY.md` and `docs/adr/` at the repo root
+Multi-context: `GLOSSARY-MAP.md` at the repo root lists each context's
+`GLOSSARY.md`; ADRs live in `docs/adr/`
 (created lazily by `/domain-modeling`, not upfront).
 See `docs/agents/domain.md`.
