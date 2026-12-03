@@ -52,13 +52,16 @@ const publicErrors: Record<string, [number, string]> = {
   CUT_INVALID: [400, "Invalid cut request"],
   CUT_NOT_READY: [409, "This scene is not in the current project record yet; refresh and try again"],
   CUT_NO_MODEL: [409, "Choose a default provider and model in Settings → Providers before starting a cut"],
+  PRODUCTION_NOT_FOUND: [404, "Production not found"],
+  PRODUCTION_INVALID: [400, "Invalid Production request"],
+  PRODUCTION_NO_MODEL: [409, "Choose a default provider and model in Settings → Providers before starting a Production"],
   BUSY: [409, "Conversation is busy"],
   NOT_QUEUED: [409, "This message has already left the queue"],
   NOT_RUNNING: [409, "Send another message to resume the paused queue"],
   REQUEST_CONFLICT: [409, "Request ID was already used with different content"],
 };
 
-const passThrough = new Set(["CUT_INVALID"]);
+const passThrough = new Set(["CUT_INVALID", "PRODUCTION_INVALID"]);
 
 export async function api(action: () => Response | Promise<Response>) {
   try {

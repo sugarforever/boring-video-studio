@@ -1,5 +1,5 @@
 <script lang="ts">
-  // The conversation with the editing agent behind a 剪辑仔 project. It reuses
+  // The conversation with the agent behind a 剪辑仔 project or a Production. It reuses
   // the chat's turn rendering and model selection, streams the run live, and
   // tells the page whenever the run moves so previews refresh.
   import MarkdownIt from "markdown-it";
@@ -13,7 +13,13 @@
   let {
     conversationId,
     onactivity,
-  }: { conversationId: string; onactivity?: (snapshot: ConversationSnapshot) => void } = $props();
+    name = "剪辑仔",
+  }: {
+    conversationId: string;
+    onactivity?: (snapshot: ConversationSnapshot) => void;
+    /** What the user calls this agent in the panel. */
+    name?: string;
+  } = $props();
 
   let snapshot = $state<ConversationSnapshot>();
   let providers = $state<PublicProvider[]>([]);
@@ -124,12 +130,12 @@
   }
 </script>
 
-<aside class="agent" aria-label="剪辑仔 assistant">
+<aside class="agent" aria-label={`${name} assistant`}>
   <header>
     <div>
-      <strong>剪辑仔</strong>
+      <strong>{name}</strong>
       <span class="state" class:live={busy}>
-        {#if busy}<LoaderCircle size={12} class="animate-spin" />{snapshot?.status === "cancelling" ? "Stopping" : "Editing"}{:else}Idle{/if}
+        {#if busy}<LoaderCircle size={12} class="animate-spin" />{snapshot?.status === "cancelling" ? "Stopping" : "Working"}{:else}Idle{/if}
       </span>
     </div>
     {#if snapshot?.selection}
@@ -142,7 +148,7 @@
   {:else if snapshot?.status === "interrupted"}
     <p class="notice" role="status">The last run was interrupted. Send a message to continue.</p>
   {/if}
-  <div class="transcript" bind:this={transcript} role="log" aria-label="剪辑仔 conversation">
+  <div class="transcript" bind:this={transcript} role="log" aria-label={`${name} conversation`}>
     {#if !snapshot && !error}<p class="muted">Loading…</p>{/if}
     {#each turns as turn (turn.id)}
       <ConversationTurn {turn} render={(content) => render(content)} validSources={noSources} />
@@ -150,12 +156,12 @@
   </div>
   {#if error}<p class="error" role="alert">{error}</p>{/if}
   <form class="compose" onsubmit={send}>
-    <label class="sr-only" for="cut-message">Message 剪辑仔</label>
+    <label class="sr-only" for="cut-message">Message {name}</label>
     <textarea
       id="cut-message"
       rows="2"
       bind:value={draft}
-      placeholder={busy ? "Queue a note for 剪辑仔…" : "Ask 剪辑仔 to change something…"}
+      placeholder={busy ? `Queue a note for ${name}…` : `Ask ${name} to change something…`}
       onkeydown={(event) => {
         if (event.key === "Enter" && (event.metaKey || event.ctrlKey) && !event.isComposing) {
           event.preventDefault();

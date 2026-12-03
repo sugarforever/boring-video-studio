@@ -1,6 +1,6 @@
 import { chromium, expect } from "@playwright/test";
 import { createServer } from "node:http";
-import { mkdtemp, mkdir, rm } from "node:fs/promises";
+import { mkdtemp, mkdir, readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { connectBackend } from "../desktop/backend-client.mjs";
@@ -78,7 +78,7 @@ try {
   await expect(page.getByText("Video workspace ready", { exact: true })).toBeVisible();
   await page.screenshot({ path: "test-results/mvp-chat.png" });
   await page.goto(`${backend.origin}/settings/skills`);
-  await expect(page.locator(".installed-row")).toHaveCount(13);
+  await expect(page.locator(".installed-row")).toHaveCount(14);
   await expect(page.getByRole("button", { name: "Remove boring-video", exact: true })).toHaveCount(0);
   await page.screenshot({ path: "test-results/mvp-skills.png" });
 
@@ -88,6 +88,25 @@ try {
   await expect(page.getByRole("heading", { name: "Cut your footage into an explainer.", exact: true })).toBeVisible();
   await expect(page.getByRole("link", { name: "剪辑仔", exact: true })).toHaveAttribute("aria-current", "page");
   await page.screenshot({ path: "test-results/mvp-cut.png" });
+
+  // Production mode: reachable from the mode switcher. Point the Productions
+  // folder at the temporary directory, start from a Topic, and talk to the agent
+  // working in the new folder.
+  await page.getByRole("link", { name: "Production", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "New Production", exact: true })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Production", exact: true })).toHaveAttribute("aria-current", "page");
+  await page.getByRole("button", { name: "Change", exact: true }).click();
+  const productionsFolder = join(directory, "Productions");
+  await page.getByLabel("Productions folder", { exact: true }).fill(productionsFolder);
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page.getByText(productionsFolder, { exact: true })).toBeVisible();
+  await page.getByLabel("Topic", { exact: true }).fill("Why agent skills beat long prompts");
+  await page.getByRole("button", { name: "Start Production", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Why agent skills beat long prompts", exact: true })).toBeVisible();
+  await expect(page.getByText("Video workspace ready", { exact: true }).last()).toBeVisible({ timeout: 15000 });
+  const [productionFolder] = await readdir(productionsFolder);
+  expect(await readFile(join(productionsFolder, productionFolder, "BRIEF.md"), "utf8")).toContain("Starting Point: Topic");
+  await page.screenshot({ path: "test-results/mvp-production.png" });
 
   // Narration recorder: import a Script, edit and reorder Cards, read Card by
   // Card, then reopen the RecordingSession and find the changes persisted.
@@ -278,7 +297,7 @@ try {
   await page.screenshot({ path: "test-results/mvp-narration-has-takes.png" });
 
   expect(errors).toEqual([]);
-  console.log("MVP UI smoke passed: first-run setup, preset URL, account options, API-key save/model discovery, default selection, real pi chat, skills context, persisted history, 13 protected built-in skills, 剪辑仔 mode switch and intake, narration import/edit/reorder/reopen, stubbed-transport record → Card-bound Take → single-Take playback, and retake → default Selection → explicit re-select → gated export (missing Cards named) → Assembled Audio preview whose exported WAV is byte-identical to the preview (synthetic WAV; real-microphone capture and audio quality remain on-device pending).");
+  console.log("MVP UI smoke passed: first-run setup, preset URL, account options, API-key save/model discovery, default selection, real pi chat, skills context, persisted history, 14 protected built-in skills, 剪辑仔 mode switch and intake, Production mode: Productions folder, start from a Topic with its Brief and agent, narration import/edit/reorder/reopen, stubbed-transport record → Card-bound Take → single-Take playback, and retake → default Selection → explicit re-select → gated export (missing Cards named) → Assembled Audio preview whose exported WAV is byte-identical to the preview (synthetic WAV; real-microphone capture and audio quality remain on-device pending).");
 } finally {
   await browser?.close();
   await backend?.close();
