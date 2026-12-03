@@ -1,12 +1,14 @@
 # Sync repairs
 
-Locate the exact media, track, edit points, and playback rate referenced by the timeline. Diagnose using the picture and sound of the actual preview or export.
+Diagnose from the current playback and the exact take, track, trim, and rate in its timeline.
 
 | Symptom | Repair and verify |
 | --- | --- |
-| A line appears in the script but is missing in playback | Listen to the referenced recording. Rerecord the affected passage if necessary, use a distinct take, and update the media reference. Confirm the new take contains the line. Retime visuals, captions, and later cuts using its measured duration. Verify the line again in the exported audio. |
-| Original audio is correct but captions disagree | Keep confirmed audio and edit points. Extract the actual clip and compare it with the original captions, using word-level alignment where useful. Verify the spoken wording before retranslating or splitting captions, and record their provenance. Review the first, last, and splice-adjacent captions in the cut. |
-| The picture changes before the audience can follow | Locate the spoken cue in the actual recording and determine what is missing: words, reading time, or footage. Restore it, extend the relevant visual, and reclaim time from redundant material. Check the explanation, close-up, and out point together. |
-| A clip or playback rate changes | Recompute dependent edit points from the source mapping. Check the new captions, highlights, scene transitions, and sound against the assembled timeline. |
+| The script contains a line that playback omits | Listen to the referenced take. If the line is missing, record a new take, replace the reference, and retime against its measured duration. Verify the line in the export. |
+| Original audio is correct but captions disagree | Keep confirmed cuts. Check the extracted audio against the source captions, align at word level when needed, and correct the transcript before retranslating. Check captions at both ends of the clip. |
+| A visual cuts away too soon | Find the spoken cue and extend the visual or supply missing footage. Reclaim time from repetition. Recheck the cue, close-up, and out point together. |
+| A trim or playback rate changes | Remap downstream cuts, captions, and highlights. Verify them in playback. |
 
-Label source time, clip-relative time, and cut time separately. For a contiguous clip with source in point `S`, cut in point `T`, and constant playback rate `r`, source position `t` maps to cut time `T + (t - S) / r`. If audio has already been processed at the target rate, use its measured duration and relative cue times. For captions crossing an edit point, check the exact words audible on each side before keeping and timing them.
+## Source-to-cut time mapping
+
+Label source, clip-relative, and cut times. With source in point `S`, cut in point `T`, and constant playback rate `r`, source time `t` maps to cut time `T + (t - S) / r`. If audio has already been retimed, use the resulting duration and cue times. Retain only the words audible on each side of a splice.

@@ -1,0 +1,7 @@
+@font-face{font-family:Inter;src:url(fonts/inter.ttf);font-weight:100 900;font-display:block}@font-face{font-family:'Noto Sans SC';src:url(fonts/noto-sc.woff2);font-weight:100 900;font-display:block}@font-face{font-family:'Inter Tight';src:url(fonts/intertight.ttf);font-weight:100 900;font-display:block}@font-face{font-family:Newsreader;src:url(fonts/newsreader.ttf);font-weight:200 800;font-display:block}@font-face{font-family:'Space Grotesk';src:url(fonts/space.woff2);font-weight:300 700;font-display:block}@font-face{font-family:'JetBrains Mono';src:url(fonts/jetbrains.woff2);font-weight:400;font-display:block}
+@font-face{font-family:'Archivo';src:url(fonts/archivo.ttf);font-weight:100 900;font-display:block}
+@font-face{font-family:'Instrument Sans';src:url(fonts/instrument-sans.ttf);font-weight:100 900;font-display:block}
+@font-face{font-family:'Geist';src:url(fonts/geist.ttf);font-weight:100 900;font-display:block}
+@font-face{font-family:'Geist Mono';src:url(fonts/geist-mono.ttf);font-weight:100 900;font-display:block}
+@font-face{font-family:'Space Mono';src:url(fonts/space-mono.ttf);font-weight:100 900;font-display:block}
+*{box-sizing:border-box}body{margin:0}button,input,select{font:inherit}.scene{width:1920px;height:1080px;position:relative;overflow:hidden;font-synthesis:none;line-height:1.5;text-align:left}.scene-backdrop,.scene-dots{position:absolute;inset:0;pointer-events:none}.scene-grid{position:absolute;inset:0 128px;pointer-events:none}

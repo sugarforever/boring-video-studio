@@ -6,9 +6,9 @@ const key = `recorder-token:${location.host}`;
 const token = location.hash.slice(1) || sessionStorage.getItem(key) || '';
 sessionStorage.setItem(key, token);
 history.replaceState(null, '', location.pathname);
-let recorder, stream, context, analyser, levelData, takeId, chunks = [], nextUpload = 0, uploadQueue = Promise.resolve();
+let recorder, stream, cameraStream, context, analyser, levelData, takeId, chunks = [], nextUpload = 0, uploadQueue = Promise.resolve();
 let busy = false, selected = null, started = 0, elapsed = 0, scrollOn = false, lastFrame = 0, scrollCarry = 0;
-let playerURL, backupURL, activeRegion;
+let playerURL, backupURL, activeRegion, captureWarning;
 const regions = WaveSurfer.Regions.create();
 const waveform = WaveSurfer.create({container: '#waveform', media: $('player'),
   height: 76, waveColor: '#ABA496', progressColor: '#57534A', cursorColor: '#26251F',
@@ -53,6 +53,11 @@ function controls() {
   $('pause').disabled = busy || !active;
   $('stop').disabled = busy || !active;
   $('mic').disabled = busy || active;
+  $('cameraEnabled').disabled = busy || active;
+  $('camera').disabled = busy || active || !$('cameraEnabled').checked;
+  $('cameraAspect').disabled = !$('cameraEnabled').checked;
+  $('cameraCenter').disabled = !$('cameraEnabled').checked;
+  $('cameraBehind').disabled = !$('cameraEnabled').checked;
   waveform.setOptions({interact: !busy && !active});
   $('playSelection').disabled = busy || active || !activeRegion;
   $('finish').disabled = busy || active || !selected;
@@ -69,6 +74,7 @@ async function preview(take) {
   $('selection').textContent = '拖动波形选择试听范围';
   $('waveform').dataset.ready = 'false';
   UI.setPreview(take);
+  $('player').classList.toggle('audio-only', !take.video);
   $('player').src = playerURL;
   try {
     await waveform.loadBlob(blob);
@@ -128,6 +134,12 @@ async function microphones() {
     $('mic').add(new Option(device.label || `麦克风 ${index + 1}`, device.deviceId));
   });
   $('mic').value = previous;
+  const camera = $('camera').value;
+  $('camera').replaceChildren(new Option('系统默认摄像头', ''));
+  devices.filter(device => device.kind === 'videoinput').forEach((device, index) => {
+    $('camera').add(new Option(device.label || `摄像头 ${index + 1}`, device.deviceId));
+  });
+  $('camera').value = camera;
 }
 async function upload(index) {
   const item = chunks[index];
@@ -159,13 +171,61 @@ function release() {
   if (context) context.close().catch(() => {});
   analyser = null; context = null; UI.setLevel(0);
 }
+function stopCameraPreview() {
+  cameraStream?.getTracks().forEach(track => track.stop());
+  cameraStream = null;
+  $('cameraPreview').srcObject = null;
+  window.CameraMonitor.stop();
+}
+function interruptRecording() {
+  if (!recorder || recorder.state === 'inactive') return false;
+  captureWarning = '录制设备已断开，已保存的部分需要试听确认。请检查设备并重新录制。';
+  if (recorder.state === 'recording') elapsed += performance.now() - started;
+  busy = true; recorder.stop(); controls();
+  phase('saving');
+  message('录制设备已断开，正在保存已录部分。请检查设备并试听后重录。');
+  return true;
+}
+async function cameraPreview() {
+  if (busy || (recorder && recorder.state !== 'inactive')) return;
+  busy = true; controls();
+  stopCameraPreview();
+  try {
+    if (!$('cameraEnabled').checked) return;
+    const id = $('camera').value;
+    const previewStream = await navigator.mediaDevices.getUserMedia({audio: false, video: {
+      width: {ideal: 1280}, height: {ideal: 720}, frameRate: {ideal: 30}, ...(id ? {deviceId: {exact: id}} : {})}});
+    cameraStream = previewStream;
+    previewStream.getVideoTracks()[0].addEventListener('ended', () => {
+      if (cameraStream !== previewStream) return;
+      const interrupted = interruptRecording();
+      stopCameraPreview(); $('cameraEnabled').checked = false; controls();
+      if (!interrupted) message('摄像头已断开，请重新开启或选择其他设备。');
+    }, {once: true});
+    $('cameraPreview').srcObject = previewStream;
+    window.CameraMonitor.show(true);
+    await microphones(); UI.clearNotice();
+  } catch (error) {
+    stopCameraPreview(); $('cameraEnabled').checked = false;
+    UI.showNotice({kind: 'error', title: '无法开启摄像头', detail: error.message});
+  } finally { busy = false; controls(); }
+}
+$('cameraEnabled').addEventListener('change', cameraPreview);
+$('camera').addEventListener('change', cameraPreview);
 $('record').addEventListener('click', async () => {
-  busy = true; $('player').pause(); controls();
+  busy = true; captureWarning = null; $('player').pause(); controls();
+  let startingTake = null;
   try {
     const mic = $('mic').value;
-    stream = await navigator.mediaDevices.getUserMedia({audio: {echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 1, ...(mic ? {deviceId: {exact: mic}} : {})}});
+    const camera = $('cameraEnabled').checked;
+    stream = await navigator.mediaDevices.getUserMedia({audio: {echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 1, ...(mic ? {deviceId: {exact: mic}} : {})}, video: false});
+    if (camera) {
+      const track = cameraStream?.getVideoTracks()[0];
+      if (!track || track.readyState !== 'live') throw new Error('请先开启摄像头预览，再开始录音。');
+      stream = new MediaStream([...stream.getAudioTracks(), track.clone()]);
+    }
     await microphones();
-    const mime = ['audio/webm;codecs=opus', 'audio/mp4', 'audio/ogg;codecs=opus'].find(type => MediaRecorder.isTypeSupported(type));
+    const mime = (camera ? ['video/webm;codecs=vp8,opus', 'video/webm;codecs=vp9,opus', 'video/mp4'] : ['audio/webm;codecs=opus', 'audio/mp4', 'audio/ogg;codecs=opus']).find(type => MediaRecorder.isTypeSupported(type));
     if (!mime) throw new Error('此浏览器不支持可保存的录音格式，请使用 Chrome 或 Safari。');
     recorder = new MediaRecorder(stream, {mimeType: mime});
     context = new AudioContext();
@@ -175,7 +235,8 @@ $('record').addEventListener('click', async () => {
     levelData = new Uint8Array(analyser.fftSize);
     const settings = stream.getAudioTracks()[0].getSettings();
     const capture = Object.fromEntries(['sampleRate', 'channelCount', 'echoCancellation', 'noiseSuppression', 'autoGainControl'].filter(key => key in settings).map(key => [key, settings[key]]));
-    const take = await api('/api/takes', {mime, capture, script: $('scriptInner').dataset.source}); takeId = take.id;
+    if (camera) Object.assign(capture, Object.fromEntries(['width', 'height', 'frameRate'].map(key => [key, stream.getVideoTracks()[0].getSettings()[key]])));
+    const take = await api('/api/takes', {mime, capture, script: $('scriptInner').dataset.source}); takeId = take.id; startingTake = take.id;
     chunks = []; nextUpload = 0; elapsed = 0; started = performance.now(); uploadQueue = Promise.resolve();
     recorder.addEventListener('dataavailable', event => {
       if (!event.data.size) return;
@@ -190,12 +251,21 @@ $('record').addEventListener('click', async () => {
       message(`录音发生错误：${event.error?.message || '设备不可用'}。请保存或恢复已有录音。`);
     });
     recorder.addEventListener('stop', saveRecording, {once: true});
+    stream.getTracks().forEach(track => track.addEventListener('ended', interruptRecording, {once: true}));
+    if (stream.getTracks().some(track => track.readyState !== 'live') || (camera && !$('cameraEnabled').checked)) {
+      throw new Error('录制设备已断开，请重新开启后再录音。');
+    }
     recorder.start(2000);
+    startingTake = null;
     $('fallback').hidden = true;
     phase('recording'); UI.clearNotice();
     await refresh();
   } catch (error) {
     release();
+    if (startingTake) {
+      try { await api(`/api/takes/${startingTake}/abandon`, {}); await refresh(); }
+      catch (cleanup) { error = new Error(`${error.message}；空版本清理失败，请在版本菜单放弃后重试：${cleanup.message}`); }
+    }
     if (error.status === 409) {
       await refresh(); savedPhase();
       UI.showNotice({kind: 'warn', title: '口播稿已更新', detail: '请确认新稿，再点击开始录音。'});
@@ -225,12 +295,13 @@ async function saveRecording() {
     const blob = new Blob(chunks.map(item => item.blob), {type: recorder.mimeType});
     backupURL = URL.createObjectURL(blob);
     $('fallback').href = backupURL;
-    $('fallback').download = `narration-${takeId}.${recorder.mimeType.includes('mp4') ? 'm4a' : recorder.mimeType.includes('ogg') ? 'ogg' : 'webm'}`;
+    $('fallback').download = `narration-${takeId}.${recorder.mimeType.includes('mp4') ? (recorder.mimeType.startsWith('video/') ? 'mp4' : 'm4a') : recorder.mimeType.includes('ogg') ? 'ogg' : 'webm'}`;
     $('fallback').hidden = true;
     await uploadQueue;
     await flushChunks();
     await api(`/api/takes/${takeId}/finalize`, {chunks: chunks.length});
     await refresh(); savedPhase(); UI.clearNotice();
+    if (captureWarning) message(captureWarning);
   } catch (error) { phase('error', {error: 'save'}); UI.showNotice({kind: 'error', title: '自动保存失败', detail: `${error.message}。请先下载原始录音备份，保持页面开启后重试。`, fallback: true}); }
   finally { busy = false; controls(); }
 }

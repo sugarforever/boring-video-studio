@@ -1,0 +1,1493 @@
+{
+  "version": 4,
+  "patterns": [
+    {
+      "id": "release-timeline",
+      "title": "发布时间线",
+      "category": "chronology",
+      "question": "事件在多短时间内集中发生？",
+      "inputs": "title?，copy{原文:替换文}，data（见案例字段）",
+      "constraints": "日期按同一时间尺度；缺失日期使用等距序列并明确标注。",
+      "revision": "3",
+      "example": {
+        "source": "独立案例 · 虚构演示数据",
+        "copy": {},
+        "data": {}
+      },
+      "direction": "先轴与范围，再按真实日期落点，最后强调区间。",
+      "validation": {
+        "titleColumns": 40,
+        "fields": []
+      }
+    },
+    {
+      "id": "duel-cards",
+      "title": "双卡命题对照",
+      "category": "comparison",
+      "question": "两个对象的关系是什么？",
+      "inputs": "title?，copy{原文:替换文}，data（见案例字段）",
+      "constraints": "比较符须来自论据；不同维度不合并成单一胜负。",
+      "revision": "3",
+      "example": {
+        "source": "独立案例 · 虚构演示数据",
+        "copy": {},
+        "data": {}
+      },
+      "direction": "先对象，再关系符，最后一句判断。",
+      "validation": {
+        "titleColumns": 64,
+        "fields": []
+      }
+    },
+    {
+      "id": "chapter-agenda",
+      "title": "章节路线图",
+      "category": "orientation",
+      "question": "接下来如何回答这个问题？",
+      "inputs": "title?，copy{原文:替换文}，data（见案例字段）",
+      "constraints": "最多四章；按问题组织导航。",
+      "revision": "3",
+      "example": {
+        "source": "独立案例 · 虚构演示数据",
+        "copy": {},
+        "data": {}
+      },
+      "direction": "逐条出现，再把焦点移到当前章节。",
+      "validation": {
+        "titleColumns": 28,
+        "fields": []
+      }
+    },
+    {
+      "id": "model-map",
+      "title": "对象与层级映射",
+      "category": "taxonomy",
+      "question": "多个名字分别对应哪一层？",
+      "inputs": "title?，copy{原文:替换文}，data（见案例字段）",
+      "constraints": "每阶段对应一个对象；阶梯高度仅示意层级。",
+      "revision": "3",
+      "example": {
+        "source": "独立案例 · 虚构演示数据",
+        "copy": {},
+        "data": {}
+      },
+      "direction": "按阶段依次呈现对象及适用场景。",
+      "validation": {
+        "titleColumns": 56,
+        "fields": []
+      }
+    },
+    {
+      "id": "quote-evidence",
+      "title": "引语证据条",
+      "category": "evidence",
+      "question": "这句话是谁在什么语境下说的？",
+      "inputs": "title?，copy{原文:替换文}，data（见案例字段）",
+      "constraints": "真实引语逐字核对；注明作者、日期和出处。",
+      "revision": "3",
+      "example": {
+        "source": "独立案例 · 虚构演示数据",
+        "copy": {},
+        "data": {}
+      },
+      "direction": "保留来源，展示原话，再点亮相关短语。",
+      "validation": {
+        "titleColumns": 96,
+        "fields": []
+      }
+    },
+    {
+      "id": "price-pair",
+      "title": "双项报价卡",
+      "category": "comparison",
+      "question": "两个报价是否同口径？",
+      "inputs": "title?，copy{原文:替换文}，data（见案例字段）",
+      "constraints": "注明币种、计费项、周期与日期；差价不等于折扣。",
+      "revision": "3",
+      "example": {
+        "source": "独立案例 · 虚构演示数据",
+        "copy": {},
+        "data": {
+          "plans": [
+            {
+              "name": "按次",
+              "scope": "单次连续使用",
+              "price": 45,
+              "per": "次",
+              "hours": 2,
+              "note": "口径：单次 2 小时内连续使用，超时另计"
+            },
+            {
+              "name": "月度",
+              "scope": "当月累计使用",
+              "price": 180,
+              "per": "月",
+              "hours": 12,
+              "note": "口径：当月累计 12 小时，不结转次月"
+            }
+          ],
+          "hourlyMax": 25
+        }
+      },
+      "direction": "先计价单位，再报价，最后解释差异。",
+      "validation": {
+        "titleColumns": 52,
+        "fields": [
+          {
+            "path": "data.plans",
+            "minItems": 2,
+            "maxItems": 2
+          },
+          {
+            "path": "data.plans.*.name",
+            "maxColumns": 8
+          },
+          {
+            "path": "data.plans.*.scope",
+            "maxColumns": 24
+          },
+          {
+            "path": "data.plans.*.note",
+            "maxColumns": 52
+          },
+          {
+            "path": "data.plans.*.price",
+            "maxColumns": 4
+          },
+          {
+            "path": "data.plans.*.hours",
+            "maxColumns": 4
+          },
+          {
+            "path": "data.plans.*.per",
+            "maxColumns": 4
+          }
+        ]
+      }
+    },
+    {
+      "id": "source-table",
+      "title": "原始表格与聚焦",
+      "category": "evidence",
+      "question": "结论对应原始证据的哪一行？",
+      "inputs": "title?，copy{原文:替换文}，data（见案例字段）",
+      "constraints": "保留列头、单位和脚注；注明截图或示意。",
+      "revision": "3",
+      "example": {
+        "source": "独立案例 · 虚构演示数据",
+        "copy": {},
+        "data": {
+          "rows": [
+            [
+              "北区",
+              80,
+              96
+            ],
+            [
+              "中区",
+              90,
+              92
+            ],
+            [
+              "南区",
+              70,
+              89
+            ]
+          ],
+          "highlight": "中区",
+          "ordersMax": 100
+        }
+      },
+      "direction": "先完整来源，再聚焦目标行，最后恢复上下文。",
+      "validation": {
+        "titleColumns": 52,
+        "fields": [
+          {
+            "path": "data.rows",
+            "minItems": 1,
+            "maxItems": 3
+          },
+          {
+            "path": "data.rows.*.0",
+            "maxColumns": 8
+          },
+          {
+            "path": "data.rows.*.1",
+            "maxColumns": 4
+          }
+        ]
+      }
+    },
+    {
+      "id": "rank-bars",
+      "title": "排名横条",
+      "category": "data",
+      "question": "按一个指标排序，谁在前？",
+      "inputs": "title?，copy{原文:替换文}，data（见案例字段）",
+      "constraints": "零基线、共享尺度；标签显示原值；分数差不等于能力百分比。",
+      "revision": "3",
+      "example": {
+        "source": "独立案例 · 虚构演示数据",
+        "copy": {},
+        "data": {
+          "items": [
+            [
+              "旧物交换",
+              86
+            ],
+            [
+              "露天电影",
+              74
+            ],
+            [
+              "园艺课堂",
+              61
+            ],
+            [
+              "步行导览",
+              48
+            ]
+          ],
+          "max": 100
+        }
+      },
+      "direction": "先共同尺度，再依次展开横条，最后突出目标。",
+      "validation": {
+        "titleColumns": 48,
+        "fields": [
+          {
+            "path": "data.items",
+            "minItems": 1,
+            "maxItems": 4
+          },
+          {
+            "path": "data.items.*.0",
+            "maxColumns": 12
+          },
+          {
+            "path": "data.items.*.1",
+            "maxColumns": 5
+          }
+        ]
+      }
+    },
+    {
+      "id": "cost-time-map",
+      "title": "成本与耗时二维分布",
+      "category": "data",
+      "question": "便宜与快速能否同时成立？",
+      "inputs": "title?，copy{原文:替换文}，data（见案例字段）",
+      "constraints": "预览仅支持线性坐标；注明两轴单位。",
+      "revision": "3",
+      "example": {
+        "source": "独立案例 · 虚构演示数据",
+        "copy": {},
+        "data": {
+          "points": [
+            [
+              "步行",
+              8,
+              55
+            ],
+            [
+              "骑行",
+              18,
+              30
+            ],
+            [
+              "电动车",
+              35,
+              18
+            ],
+            [
+              "货车",
+              70,
+              25
+            ]
+          ],
+          "xMax": 80,
+          "yMax": 60
+        }
+      },
+      "direction": "先坐标与单位，再点位，最后标出比较区。",
+      "validation": {
+        "titleColumns": 30,
+        "fields": [
+          {
+            "path": "data.points",
+            "minItems": 1,
+            "maxItems": 4
+          },
+          {
+            "path": "data.points.*.0",
+            "maxColumns": 10
+          }
+        ],
+        "pointSeparation": {
+          "x": 0.22,
+          "y": 0.18
+        }
+      }
+    },
+    {
+      "id": "test-matrix",
+      "title": "测试项目矩阵",
+      "category": "orientation",
+      "question": "比较覆盖哪些任务、有哪些条件？",
+      "inputs": "title?，copy{原文:替换文}，data（见案例字段）",
+      "constraints": "项目缩略图不承担结论；保留相同输入、环境和次数。",
+      "revision": "3",
+      "example": {
+        "source": "独立案例 · 虚构演示数据",
+        "copy": {},
+        "data": {
+          "tests": [
+            {
+              "name": "密封",
+              "m": "倒置 10 分钟渗漏 · 越少越好",
+              "u": "ml",
+              "max": 5,
+              "vals": [
+                0,
+                0,
+                3
+              ],
+              "best": "min"
+            },
+            {
+              "name": "保温",
+              "m": "6 小时后水温 · 越高越好",
+              "u": "℃",
+              "max": 90,
+              "vals": [
+                68,
+                61,
+                52
+              ],
+              "best": "max"
+            },
+            {
+              "name": "便携",
+              "m": "空杯重量 · 越轻越好",
+              "u": "g",
+              "max": 400,
+              "vals": [
+                380,
+                290,
+                210
+              ],
+              "best": "min"
+            }
+          ]
+        }
+      },
+      "direction": "先测试条件，再项目矩阵，最后提示评判规则。",
+      "validation": {
+        "titleColumns": 48,
+        "fields": [
+          {
+            "path": "data.tests",
+            "minItems": 1,
+            "maxItems": 3
+          },
+          {
+            "path": "data.tests.*.name",
+            "maxColumns": 8
+          },
+          {
+            "path": "data.tests.*.m",
+            "maxColumns": 36
+          },
+          {
+            "path": "data.tests.*.u",
+            "maxColumns": 4
+          },
+          {
+            "path": "data.tests.*.vals",
+            "minItems": 3,
+            "maxItems": 3
+          },
+          {
+            "path": "data.tests.*.vals.*",
+            "maxColumns": 5
+          }
+        ]
+      }
+    },
+    {
+      "id": "task-brief",
+      "title": "任务简报与重点",
+      "category": "instruction",
+      "question": "这次任务到底要求什么？",
+      "inputs": "title?，copy{原文:替换文}，data（见案例字段）",
+      "constraints": "重点保留原始要求的原文；长要求拆页，保持来源可追溯。",
+      "revision": "3",
+      "example": {
+        "source": "独立案例 · 虚构演示数据",
+        "copy": {},
+        "data": {}
+      },
+      "direction": "先任务名，再原始要求，最后强调约束。",
+      "validation": {
+        "titleColumns": 32,
+        "fields": []
+      }
+    },
+    {
+      "id": "demo-stage",
+      "title": "作品演示舞台",
+      "category": "demonstration",
+      "question": "实际产物如何工作？",
+      "inputs": "title?，copy{原文:替换文}，data（见案例字段）",
+      "constraints": "预览为静态插图；生产需展示可辨识的真实操作。",
+      "revision": "3",
+      "example": {
+        "source": "独立案例 · 虚构演示数据",
+        "copy": {},
+        "data": {
+          "temperatures": [
+            18.6,
+            18.1,
+            17.8,
+            18,
+            19.4,
+            21.2,
+            22.8,
+            23.9,
+            24.6,
+            25.1,
+            24.5,
+            24
+          ],
+          "min": 16,
+          "max": 28
+        }
+      },
+      "direction": "先产物全貌，再录屏中的真实操作，最后结果停留。",
+      "validation": {
+        "titleColumns": 52,
+        "fields": [
+          {
+            "path": "data.temperatures",
+            "minItems": 12,
+            "maxItems": 12
+          },
+          {
+            "path": "data.temperatures.*",
+            "maxColumns": 6
+          }
+        ]
+      }
+    },
+    {
+      "id": "blind-pair",
+      "title": "盲测双画面与揭晓",
+      "category": "comparison",
+      "question": "隐去身份后你会选择谁？",
+      "inputs": "title?，copy{原文:替换文}，data（见案例字段）",
+      "constraints": "揭晓前隐藏名称、角标和文件名；保留相同视口与操作。",
+      "revision": "3",
+      "example": {
+        "source": "独立案例 · 虚构演示数据",
+        "copy": {},
+        "data": {
+          "votes": [
+            32,
+            18
+          ],
+          "revealAt": 5
+        }
+      },
+      "direction": "先 A/B 同条件画面，给观察时间，再揭晓身份。",
+      "validation": {
+        "titleColumns": 28,
+        "fields": [
+          {
+            "path": "data.votes",
+            "minItems": 2,
+            "maxItems": 2
+          },
+          {
+            "path": "data.votes.*",
+            "maxColumns": 5
+          }
+        ]
+      }
+    },
+    {
+      "id": "metric-scorecard",
+      "title": "多指标结果计分",
+      "category": "comparison",
+      "question": "一次测试在时间、成本等方面结果如何？",
+      "inputs": "title?，copy{原文:替换文}，data（见案例字段）",
+      "constraints": "不跨单位合并得分；时间与费用是否包含等待需一致说明。",
+      "revision": "3",
+      "example": {
+        "source": "独立案例 · 虚构演示数据",
+        "copy": {},
+        "data": {
+          "metrics": [
+            [
+              "总耗时",
+              "分钟",
+              42,
+              31
+            ],
+            [
+              "行走距离",
+              "公里",
+              1.8,
+              1.1
+            ],
+            [
+              "错件",
+              "件",
+              2,
+              1
+            ]
+          ]
+        }
+      },
+      "direction": "固定列头，逐行给数值，最后给限定结论。",
+      "validation": {
+        "titleColumns": 50,
+        "fields": [
+          {
+            "path": "data.metrics",
+            "minItems": 1,
+            "maxItems": 3
+          },
+          {
+            "path": "data.metrics.*.0",
+            "maxColumns": 12
+          },
+          {
+            "path": "data.metrics.*.1",
+            "maxColumns": 8
+          },
+          {
+            "path": "data.metrics.*.2",
+            "maxColumns": 6
+          },
+          {
+            "path": "data.metrics.*.3",
+            "maxColumns": 6
+          }
+        ]
+      }
+    },
+    {
+      "id": "elapsed-breakdown",
+      "title": "有效工作与等待拆解",
+      "category": "causality",
+      "question": "总耗时为何和实际工作不同？",
+      "inputs": "title?，copy{原文:替换文}，data（见案例字段）",
+      "constraints": "段长按真实时长；等待原因需日志支持；重叠区间不重复相加。",
+      "revision": "3",
+      "example": {
+        "source": "独立案例 · 虚构演示数据",
+        "copy": {},
+        "data": {
+          "segments": [
+            [
+              "整形",
+              30
+            ],
+            [
+              "干燥",
+              90
+            ],
+            [
+              "修坯",
+              20
+            ]
+          ]
+        }
+      },
+      "direction": "先总长度，再划分工作与等待，最后解释原因。",
+      "validation": {
+        "titleColumns": 44,
+        "fields": [
+          {
+            "path": "data.segments",
+            "minItems": 1,
+            "maxItems": 3
+          },
+          {
+            "path": "data.segments.*.0",
+            "maxColumns": 8
+          },
+          {
+            "path": "data.segments.*.1",
+            "maxColumns": 4
+          }
+        ],
+        "minSegmentShare": 0.12
+      }
+    },
+    {
+      "id": "terminal-evidence",
+      "title": "终端证据摘录",
+      "category": "evidence",
+      "question": "哪个输出支撑了这个解释？",
+      "inputs": "title?，copy{原文:替换文}，data（见案例字段）",
+      "constraints": "真实日志提供来源；重排标为摘录，示意标为示意；遵循 record-terminal。",
+      "revision": "3",
+      "example": {
+        "source": "独立案例 · 虚构演示数据",
+        "copy": {},
+        "data": {}
+      },
+      "direction": "先说明证据用途，再命令和结果，最后指向关键输出。",
+      "validation": {
+        "titleColumns": 52,
+        "fields": []
+      }
+    },
+    {
+      "id": "results-ledger",
+      "title": "多项测试结果账本",
+      "category": "synthesis",
+      "question": "逐项结果如何汇成整体判断？",
+      "inputs": "title?，copy{原文:替换文}，data（见案例字段）",
+      "constraints": "分别记录通过、失败、待办等状态；总计与项目一致。",
+      "revision": "3",
+      "example": {
+        "source": "独立案例 · 虚构演示数据",
+        "copy": {},
+        "data": {}
+      },
+      "direction": "逐项填入结果，再给总计，最后保留例外。",
+      "validation": {
+        "titleColumns": 48,
+        "fields": []
+      }
+    },
+    {
+      "id": "presenter-focus",
+      "title": "人物主讲与证据让位",
+      "category": "presentation",
+      "question": "此刻为何需要把注意力还给讲述者？",
+      "inputs": "title?，copy{原文:替换文}，data（见案例字段）",
+      "constraints": "使用获授权的人物素材或注明虚构插画。",
+      "revision": "3",
+      "example": {
+        "source": "独立案例 · 虚构演示数据",
+        "copy": {},
+        "data": {}
+      },
+      "direction": "证据退出，主讲画面扩大，关键判断后再回证据。",
+      "validation": {
+        "titleColumns": 32,
+        "fields": []
+      }
+    },
+    {
+      "id": "decision-statement",
+      "title": "证据后的决策句",
+      "category": "synthesis",
+      "question": "看过证据之后，接下来怎么判断？",
+      "inputs": "title?，copy{原文:替换文}，data（见案例字段）",
+      "constraints": "保留判断依据与适用条件；区分结果和偏好。",
+      "revision": "3",
+      "example": {
+        "source": "独立案例 · 虚构演示数据",
+        "copy": {},
+        "data": {}
+      },
+      "direction": "先保留结论依赖的证据，再突出决策句，最后限定条件。",
+      "validation": {
+        "titleColumns": 48,
+        "fields": []
+      }
+    },
+    {
+      "id": "action-close",
+      "title": "行动收束",
+      "category": "closing",
+      "question": "观众现在可以做什么？",
+      "inputs": "title?，copy{原文:替换文}，data（见案例字段）",
+      "constraints": "一个主动作；入口真实可用；推广内容注明性质。",
+      "revision": "3",
+      "example": {
+        "source": "独立案例 · 虚构演示数据",
+        "copy": {},
+        "data": {}
+      },
+      "direction": "判断结束后展示一个动作，保留目标入口。",
+      "validation": {
+        "titleColumns": 36,
+        "fields": []
+      }
+    },
+    {
+      "id": "terminal-session",
+      "title": "Terminal · 终端窗口",
+      "category": "terminal",
+      "question": "命令、上下文和输出如何连起来？",
+      "inputs": "title?，copy{原文:替换文}，data.source / fileName / highlightLine（见案例）",
+      "constraints": "保留提示符与命令顺序；真实执行使用 record-terminal。",
+      "revision": "3",
+      "example": {
+        "source": "独立案例 · 虚构演示数据",
+        "copy": {},
+        "data": {
+          "source": "$ node check-garden.js\n\n读取配置     garden.json\n土壤水分     41%\n浇水阈值     45%\n\n建议：检查土壤后浇水\n$",
+          "language": "shell",
+          "fileName": "garden · zsh",
+          "highlightLine": 7
+        }
+      },
+      "direction": "先环境与命令，再输出，最后停留在关键行。",
+      "validation": {
+        "titleColumns": 56,
+        "fields": [],
+        "source": {
+          "maxLines": 10,
+          "maxLineColumns": 64,
+          "fileNameColumns": 32,
+          "focusLabelColumns": 20,
+          "focusValueColumns": 56
+        }
+      }
+    },
+    {
+      "id": "code-block",
+      "title": "代码块 · 逐行讲解",
+      "category": "code",
+      "question": "哪一段代码决定了这个行为？",
+      "inputs": "title?，copy{原文:替换文}，data.source / fileName / highlightLine（见案例）",
+      "constraints": "保留缩进与上下文；高亮行对应旁白，长代码拆页。",
+      "revision": "3",
+      "example": {
+        "source": "独立案例 · 虚构演示数据",
+        "copy": {},
+        "data": {
+          "source": "export function shouldWater(reading) {\n  const { moisture, threshold } = reading;\n\n  if (moisture === null) {\n    return false;\n  }\n\n  return moisture < threshold;\n}",
+          "language": "javascript",
+          "fileName": "should-water.js",
+          "highlightLine": 8
+        }
+      },
+      "direction": "先完整代码，再聚焦关键行。",
+      "validation": {
+        "titleColumns": 56,
+        "fields": [],
+        "source": {
+          "maxLines": 10,
+          "maxLineColumns": 56,
+          "fileNameColumns": 32,
+          "focusLabelColumns": 20,
+          "focusValueColumns": 56
+        }
+      }
+    },
+    {
+      "id": "json-data",
+      "title": "JSON · 结构化数据",
+      "category": "data",
+      "question": "这个值在 JSON 的哪一层？",
+      "inputs": "title?，copy{原文:替换文}，data.source / fileName / highlightLine（见案例）",
+      "constraints": "使用合法 JSON；区分字符串、数值与布尔值。",
+      "revision": "3",
+      "example": {
+        "source": "独立案例 · 虚构演示数据",
+        "copy": {},
+        "data": {
+          "source": "{\n  \"plot\": \"east-balcony\",\n  \"sensor\": {\n    \"temperature\": 24,\n    \"moisture\": 41\n  },\n  \"threshold\": 45,\n  \"needsWater\": true\n}",
+          "language": "json",
+          "fileName": "garden.json",
+          "highlightLine": 5,
+          "focusPath": [
+            "sensor",
+            "moisture"
+          ]
+        }
+      },
+      "direction": "先整体结构，再字段路径与值。",
+      "validation": {
+        "titleColumns": 56,
+        "fields": [],
+        "source": {
+          "maxLines": 10,
+          "maxLineColumns": 56,
+          "fileNameColumns": 32,
+          "focusLabelColumns": 20,
+          "focusValueColumns": 48
+        }
+      }
+    },
+    {
+      "id": "xml-data",
+      "title": "XML · 节点与属性",
+      "category": "data",
+      "question": "这个值属于哪个 XML 节点？",
+      "inputs": "title?，copy{原文:替换文}，data.source / fileName / highlightLine（见案例）",
+      "constraints": "使用合法 XML；区分节点、属性与文本。",
+      "revision": "3",
+      "example": {
+        "source": "独立案例 · 虚构演示数据",
+        "copy": {},
+        "data": {
+          "source": "<garden id=\"east-balcony\">\n  <sensor unit=\"percent\">\n    <moisture>41</moisture>\n  </sensor>\n  <threshold>45</threshold>\n</garden>",
+          "language": "xml",
+          "fileName": "garden.xml",
+          "highlightLine": 3,
+          "focusTag": "moisture"
+        }
+      },
+      "direction": "先根节点，再嵌套关系与目标节点。",
+      "validation": {
+        "titleColumns": 56,
+        "fields": [],
+        "source": {
+          "maxLines": 10,
+          "maxLineColumns": 56,
+          "fileNameColumns": 32,
+          "focusLabelColumns": 20,
+          "focusValueColumns": 48
+        }
+      }
+    },
+    {
+      "id": "vscode-editor",
+      "title": "VS Code · 编辑器",
+      "category": "editor",
+      "question": "这段代码位于哪个文件和项目上下文？",
+      "inputs": "title?，copy{原文:替换文}，data.source / fileName / highlightLine（见案例）",
+      "constraints": "标明编辑器示意；真实操作使用录屏或项目回放。",
+      "revision": "3",
+      "example": {
+        "source": "独立案例 · 虚构演示数据",
+        "copy": {},
+        "data": {
+          "source": "export function shouldWater(reading) {\n  const { moisture, threshold } = reading;\n\n  if (moisture === null) {\n    return false;\n  }\n\n  return moisture < threshold;\n}",
+          "language": "javascript",
+          "fileName": "should-water.js",
+          "highlightLine": 8,
+          "files": [
+            "garden.json",
+            "should-water.js",
+            "README.md"
+          ]
+        }
+      },
+      "direction": "先项目与文件位置，再活动文件和关键行。",
+      "validation": {
+        "titleColumns": 56,
+        "fields": [
+          {
+            "path": "data.files",
+            "minItems": 1,
+            "maxItems": 5
+          },
+          {
+            "path": "data.files.*",
+            "maxColumns": 15
+          }
+        ],
+        "source": {
+          "maxLines": 10,
+          "maxLineColumns": 72,
+          "fileNameColumns": 32
+        }
+      }
+    },
+    {
+      "id": "object-field",
+      "title": "对象占据画面",
+      "category": "objects",
+      "question": "为什么这些东西难以整理？",
+      "renderer": "spatial",
+      "revision": "1",
+      "heading": "object-led",
+      "inputs": "items: 1–5 个标签；caption: 一句结论。此示例使用纸张形状；其他实体需替换绘制器。",
+      "constraints": "5个以内主要对象；标签每个12字以内",
+      "useWhen": "对象数量、散落和聚集本身就是解释的一部分",
+      "avoidWhen": "需要读长文、精确排序或比较数值",
+      "spatialGrammar": "物体横跨整个画布；文字贴近物体，结论只占一个角落",
+      "direction": "逐个出现对象 → 突出当前对象或一组对象 → 留一个简短结论",
+      "example": {
+        "source": "Original fictional layout example",
+        "data": {
+          "items": [
+            "采访记录",
+            "照片",
+            "手写笔记",
+            "录音",
+            "参考书目"
+          ],
+          "caption": "把材料组织起来"
+        }
+      },
+      "validation": {
+        "titleColumns": 0,
+        "fields": [
+          {
+            "path": "data.items",
+            "minItems": 1,
+            "maxItems": 5
+          },
+          {
+            "path": "data.items.*",
+            "maxColumns": 24
+          },
+          {
+            "path": "data.caption",
+            "maxColumns": 22
+          }
+        ]
+      }
+    },
+    {
+      "id": "hub-spoke",
+      "title": "中心与周边",
+      "category": "relationships",
+      "question": "一个中心与周围对象是什么关系？",
+      "renderer": "spatial",
+      "revision": "1",
+      "heading": "object-led",
+      "inputs": "subject: 中心标签；items: 恰好 4 个周边标签；center_icon、item_icons: 图标名及 4 个图标名。连接线只表示关系。",
+      "constraints": "中心 1 个，周边恰好 4 个；标签建议 12 字以内",
+      "useWhen": "一个主体拥有或关联 4 个平级对象；关系本身比时间先后更重要",
+      "avoidWhen": "逐次调用的时间顺序；箭头会错误暗示执行",
+      "spatialGrammar": "中心主体最大，周边对象附带标签，连线表达归属",
+      "direction": "先建立主体 → 周边能力出现 → 只强调当前能力",
+      "example": {
+        "source": "Original fictional layout example",
+        "data": {
+          "subject": "编辑工作台",
+          "items": [
+            "选题",
+            "采访",
+            "校对",
+            "排版"
+          ],
+          "center_icon": "cpu",
+          "item_icons": [
+            "file-text",
+            "file-text",
+            "file-text",
+            "file-text"
+          ]
+        }
+      },
+      "validation": {
+        "titleColumns": 0,
+        "fields": [
+          {
+            "path": "data.subject",
+            "maxColumns": 24
+          },
+          {
+            "path": "data.items",
+            "minItems": 4,
+            "maxItems": 4
+          },
+          {
+            "path": "data.items.*",
+            "maxColumns": 24
+          },
+          {
+            "path": "data.item_icons",
+            "minItems": 1,
+            "maxItems": 4
+          }
+        ]
+      }
+    },
+    {
+      "id": "rail-stage",
+      "title": "清单作为导航，动作占据舞台",
+      "category": "orientation",
+      "question": "现在正在解释哪一个问题？",
+      "renderer": "spatial",
+      "revision": "1",
+      "heading": "object-led",
+      "inputs": "items、outcomes、icons: 等长数组，1–4 项；每项对应一个可见结果和图标。",
+      "constraints": "导航 1–4 项；舞台一次显示当前项",
+      "useWhen": "同组问题逐一解释，观众需要保留当前位置",
+      "avoidWhen": "只有一个问题；右边只有另一份文字清单",
+      "spatialGrammar": "左侧窄导航约30%，右侧70%用于对象动作；不再增加大标题区",
+      "direction": "保持完整导航 → 逐项改变强调 → 右侧更换对应的动作或证据",
+      "example": {
+        "source": "Original fictional layout example",
+        "data": {
+          "items": [
+            "收集",
+            "整理",
+            "审阅",
+            "交付"
+          ],
+          "outcomes": [
+            "保留原始材料",
+            "按主题归档",
+            "核对事实来源",
+            "输出最终版本"
+          ],
+          "icons": [
+            "folder-open",
+            "file-text",
+            "check",
+            "cpu"
+          ]
+        }
+      },
+      "validation": {
+        "titleColumns": 0,
+        "fields": [
+          {
+            "path": "data.items",
+            "minItems": 1,
+            "maxItems": 4
+          },
+          {
+            "path": "data.items.*",
+            "maxColumns": 18
+          },
+          {
+            "path": "data.outcomes",
+            "minItems": 1,
+            "maxItems": 5
+          },
+          {
+            "path": "data.outcomes.*",
+            "maxColumns": 36
+          },
+          {
+            "path": "data.icons",
+            "minItems": 1,
+            "maxItems": 4
+          }
+        ]
+      }
+    },
+    {
+      "id": "evidence-pair",
+      "title": "证据并置",
+      "category": "evidence",
+      "question": "这项说法由什么支撑？",
+      "renderer": "spatial",
+      "revision": "1",
+      "heading": "object-led",
+      "inputs": "document、lines: 原文标题和最多 5 行；quote: 最多 3 行摘录；attribution: 来源；primary_src: 可选图片地址。",
+      "constraints": "证据2份；引文2–3行；每行不超14汉字",
+      "useWhen": "两个独立来源或原文与解释需要同时核对",
+      "avoidWhen": "没有真实来源，只想填满左右两栏",
+      "spatialGrammar": "一侧原始材料，另一侧短引文或观察；正文承担主体，标题可省",
+      "direction": "先显示主证据 → 显示相关短引文 → 标出支持同一结论的局部",
+      "example": {
+        "source": "Original fictional layout example",
+        "data": {
+          "document": "采访摘录 · 虚构示例",
+          "lines": [
+            "周一完成采访",
+            "周三进行复核",
+            "周五提交初稿"
+          ],
+          "quote": [
+            "先核对事实",
+            "再提交初稿"
+          ],
+          "attribution": "虚构材料，仅演示布局",
+          "primary_src": ""
+        }
+      },
+      "validation": {
+        "titleColumns": 0,
+        "fields": [
+          {
+            "path": "data.document",
+            "maxColumns": 38
+          },
+          {
+            "path": "data.lines",
+            "minItems": 1,
+            "maxItems": 5
+          },
+          {
+            "path": "data.lines.*",
+            "maxColumns": 36
+          },
+          {
+            "path": "data.quote",
+            "minItems": 1,
+            "maxItems": 3
+          },
+          {
+            "path": "data.quote.*",
+            "maxColumns": 28
+          },
+          {
+            "path": "data.attribution",
+            "maxColumns": 52
+          }
+        ]
+      }
+    },
+    {
+      "id": "inventory-detail",
+      "title": "目录展开正文",
+      "category": "selection",
+      "question": "选中了什么？它里面写了什么？",
+      "renderer": "spatial",
+      "revision": "1",
+      "heading": "object-led",
+      "inputs": "items: 1–5 个条目；details: 与条目等长，每项最多 5 行。当前绘制器将详情表示为纸张。",
+      "constraints": "目录 1–5 项；每项正文最多 5 行",
+      "useWhen": "从候选列表选项进入详细文档或资源",
+      "avoidWhen": "只讲抽象流程，没有值得看的具体正文",
+      "spatialGrammar": "目录占左侧约30%，右侧大幅展开所选对象；选择和正文共存",
+      "direction": "先看到可选项目 → 选中一项 → 正文接管剩余画面",
+      "example": {
+        "source": "Original fictional layout example",
+        "data": {
+          "items": [
+            "采访记录",
+            "照片清单",
+            "编辑计划"
+          ],
+          "details": [
+            [
+              "地点：图书馆",
+              "主题：社区阅读"
+            ],
+            [
+              "门口全景",
+              "书架与阅读区"
+            ],
+            [
+              "整理材料",
+              "核对事实",
+              "提交初稿"
+            ]
+          ]
+        }
+      },
+      "validation": {
+        "titleColumns": 0,
+        "fields": [
+          {
+            "path": "data.items",
+            "minItems": 1,
+            "maxItems": 5
+          },
+          {
+            "path": "data.items.*",
+            "maxColumns": 24
+          },
+          {
+            "path": "data.details",
+            "minItems": 1,
+            "maxItems": 5
+          },
+          {
+            "path": "data.details.*",
+            "minItems": 1,
+            "maxItems": 5
+          },
+          {
+            "path": "data.details.*.*",
+            "maxColumns": 42
+          }
+        ]
+      }
+    },
+    {
+      "id": "before-after-handoff",
+      "title": "同一空间的前后变化",
+      "category": "transformation",
+      "question": "改变前后，谁在等待、谁持有什么？",
+      "renderer": "spatial",
+      "revision": "1",
+      "heading": "object-led",
+      "inputs": "before、after: 两种状态；left_label、right_label、left_icon、right_icon: 两端实体；waiting_label: 原状态；artifact_label: 移交物；result_label: 后续状态。本变体仅适合右方向左方移交凭据。",
+      "constraints": "固定两个角色、两种状态、一件移交物；右方向左方移交",
+      "useWhen": "同一组角色在改变前后有不同状态或责任",
+      "avoidWhen": "两边不是同一任务；要求精确量化差异",
+      "spatialGrammar": "角色在上下两行保持相同横坐标；变化对象移动或状态改变",
+      "direction": "建立原来的状态 → 移动变化对象 → 显示新的状态和结果",
+      "example": {
+        "source": "Original fictional layout example",
+        "data": {
+          "before": "此前：现场等待领取",
+          "after": "之后：凭领取单稍后取件",
+          "left_label": "顾客",
+          "right_label": "店员",
+          "left_icon": "user-round",
+          "right_icon": "user-round",
+          "waiting_label": "现场等待",
+          "artifact_label": "领取单",
+          "result_label": "凭单领取成品"
+        }
+      },
+      "validation": {
+        "titleColumns": 0,
+        "fields": [
+          {
+            "path": "data.before",
+            "maxColumns": 80
+          },
+          {
+            "path": "data.after",
+            "maxColumns": 80
+          },
+          {
+            "path": "data.left_label",
+            "maxColumns": 16
+          },
+          {
+            "path": "data.right_label",
+            "maxColumns": 16
+          },
+          {
+            "path": "data.waiting_label",
+            "maxColumns": 16
+          },
+          {
+            "path": "data.artifact_label",
+            "maxColumns": 12
+          },
+          {
+            "path": "data.result_label",
+            "maxColumns": 32
+          }
+        ]
+      }
+    },
+    {
+      "id": "route-comparison",
+      "title": "同一对象的两条路径",
+      "category": "comparison",
+      "question": "它走哪条路？为什么换一条？",
+      "renderer": "spatial",
+      "revision": "1",
+      "heading": "object-led",
+      "inputs": "routes: 两个路径标签；input_label: 同一输入；destination_label: 共同目的地；via_icon、destination_icon: 中转和目的地图标。本变体为直达与经一个中转点的对比。",
+      "constraints": "每条路径3节点以内，最多2条；每节点10字以内",
+      "useWhen": "同一输入经过两条路径，重点是中间经过谁",
+      "avoidWhen": "两条路径的起点或结果不同，造成假对照",
+      "spatialGrammar": "上旧路径、下目标路径；共享起点形状和终点语义，变化处强调",
+      "direction": "先建立参照路径 → 显示另一条路径 → 沿目标路径移动同一类输入",
+      "example": {
+        "source": "Original fictional layout example",
+        "data": {
+          "routes": [
+            "路线一：直接送达",
+            "路线二：经过中转站"
+          ],
+          "input_label": "包裹",
+          "destination_label": "收件处",
+          "via_icon": "server",
+          "destination_icon": "database"
+        }
+      },
+      "validation": {
+        "titleColumns": 0,
+        "fields": [
+          {
+            "path": "data.routes",
+            "minItems": 2,
+            "maxItems": 2
+          },
+          {
+            "path": "data.routes.*",
+            "maxColumns": 36
+          },
+          {
+            "path": "data.input_label",
+            "maxColumns": 10
+          },
+          {
+            "path": "data.destination_label",
+            "maxColumns": 14
+          }
+        ]
+      }
+    },
+    {
+      "id": "evidence-takeover",
+      "title": "操作画面接管镜头",
+      "category": "evidence",
+      "question": "究竟执行了什么，结果在哪里？",
+      "renderer": "spatial",
+      "revision": "1",
+      "heading": "object-led",
+      "inputs": "filename: 证据名称；lines: 1–6 行示意文字；focus: 从 0 开始的行号；presenter_label: 讲解者标签。此渲染器是文字示意；真实录屏需替换证据面。",
+      "constraints": "关键源码3–6行；完整操作另保留；推近不裁掉操作对象与必要上下文",
+      "useWhen": "终端、代码、表单或真实软件是当前证据主体",
+      "avoidWhen": "只讲概念却伪装成真实执行；来源分辨率不足",
+      "spatialGrammar": "界面占75–95%画面，讲解者退到不遮信息的小区域；先全貌再推近",
+      "direction": "看见完整操作区域 → 定位当前动作 → 推近关键输入或返回",
+      "example": {
+        "source": "Original fictional layout example",
+        "data": {
+          "filename": "操作示意 · 非实测录像",
+          "lines": [
+            "打开项目目录",
+            "选择待整理的材料",
+            "按主题建立文件夹",
+            "移动选中的文件",
+            "检查归档结果"
+          ],
+          "focus": 2,
+          "presenter_label": "讲解者"
+        }
+      },
+      "validation": {
+        "titleColumns": 0,
+        "fields": [
+          {
+            "path": "data.filename",
+            "maxColumns": 60
+          },
+          {
+            "path": "data.lines",
+            "minItems": 1,
+            "maxItems": 6
+          },
+          {
+            "path": "data.lines.*",
+            "maxColumns": 48
+          },
+          {
+            "path": "data.presenter_label",
+            "maxColumns": 16
+          }
+        ]
+      }
+    },
+    {
+      "id": "quantity-field",
+      "title": "数量形成画面",
+      "category": "quantity",
+      "question": "整体有多大，其中多少处于当前状态？",
+      "renderer": "spatial",
+      "revision": "1",
+      "heading": "object-led",
+      "inputs": "active、total: 整数，0 ≤ active ≤ total ≤ 40；metric: 状态名称；explanation: 单位与来源。每格代表一个单元。",
+      "constraints": "最多40个示意单元；单位、分母、来源必须清楚",
+      "useWhen": "有可靠的总量与子集，视觉上需要整体/部分关系",
+      "avoidWhen": "只知道百分比却没有总量；单位格暗示不存在的精度",
+      "spatialGrammar": "多数画幅用于数量场，旁边数字解释整体/部分；数字是主视觉",
+      "direction": "建立总量 → 点亮子集 → 显示对应数字和含义",
+      "example": {
+        "source": "Original fictional layout example",
+        "data": {
+          "active": 4,
+          "total": 40,
+          "metric": "已复核的材料",
+          "explanation": "虚构数据 · 每格代表一份材料"
+        }
+      },
+      "validation": {
+        "titleColumns": 0,
+        "fields": [
+          {
+            "path": "data.metric",
+            "maxColumns": 28
+          },
+          {
+            "path": "data.explanation",
+            "maxColumns": 36
+          }
+        ]
+      }
+    },
+    {
+      "id": "capability-matrix",
+      "title": "按同一维度比较",
+      "category": "comparison",
+      "question": "哪种方案支持我关心的能力？",
+      "renderer": "spatial",
+      "revision": "1",
+      "heading": "object-led",
+      "inputs": "columns: 恰好 3 个对象；items: 恰好 4 个维度；values: 4×3 的 0/1 数组；legend: 符号含义及来源状态。",
+      "constraints": "固定 3 个对象、4 个二值维度；符号含义由输入声明",
+      "useWhen": "恰好 3 个方案，在相同 4 个二值维度上比较；其他数量需调整绘制器",
+      "avoidWhen": "各方案衡量标准不同；矩阵仅重复口播关键词",
+      "spatialGrammar": "表格占主画面，用一列或一行强调当前讨论；不加第二层卡片",
+      "direction": "先建立共同维度 → 逐列检查 → 强调与当前需求相关的一列",
+      "example": {
+        "source": "Original fictional layout example",
+        "data": {
+          "columns": [
+            "方案 A",
+            "方案 B",
+            "方案 C"
+          ],
+          "items": [
+            "可离线使用",
+            "可多人协作",
+            "可导出文件",
+            "可保留历史"
+          ],
+          "values": [
+            [
+              1,
+              1,
+              1
+            ],
+            [
+              1,
+              0,
+              1
+            ],
+            [
+              0,
+              1,
+              1
+            ],
+            [
+              1,
+              1,
+              0
+            ]
+          ],
+          "legend": "✓ 满足　— 不满足 · 虚构示例"
+        }
+      },
+      "validation": {
+        "titleColumns": 0,
+        "fields": [
+          {
+            "path": "data.columns",
+            "minItems": 3,
+            "maxItems": 3
+          },
+          {
+            "path": "data.columns.*",
+            "maxColumns": 18
+          },
+          {
+            "path": "data.items",
+            "minItems": 4,
+            "maxItems": 4
+          },
+          {
+            "path": "data.items.*",
+            "maxColumns": 28
+          },
+          {
+            "path": "data.legend",
+            "maxColumns": 88
+          }
+        ]
+      }
+    }
+  ],
+  "preview": {
+    "duration": 8,
+    "ratio": "16:9",
+    "background": "opaque",
+    "modes": [
+      "light",
+      "dark"
+    ]
+  },
+  "validationDefaults": {
+    "copyExpansion": 1.35,
+    "copyMinColumns": 16,
+    "copyMaxColumns": 120
+  }
+}
