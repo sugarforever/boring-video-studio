@@ -3,11 +3,12 @@ import { createHash, randomUUID } from "node:crypto";
 import { chmodSync, mkdirSync } from "node:fs";
 import { mkdir, readFile, readdir, rename, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { isAbsolute, join, resolve } from "node:path";
+import { dirname, isAbsolute, join, resolve } from "node:path";
 import { ApiError } from "$lib/server/errors";
 import { resolveInside } from "$lib/server/cut/files";
 import {
   VERDICT_LABELS,
+  type ArticleImport,
   type ArtifactChanges,
   type DraftComment,
   type ProductionArtifact,
@@ -40,7 +41,10 @@ export type ProductionRuntime = {
 
 const sha256 = (text: string) => createHash("sha256").update(text).digest("hex");
 
-export type StartInput = { startingPoint: "topic"; topic: string; title?: string };
+export type StartInput = (
+  | { startingPoint: "topic"; topic: string }
+  | { startingPoint: "article"; article: string; articleImport: ArticleImport }
+) & { title?: string };
 
 /** The record a Production keeps about itself, so its folder identifies it. */
 export const PRODUCTION_FILE = "production.json";
@@ -75,6 +79,21 @@ function briefFor(input: { title: string; topic: string; createdAt: string }) {
     "",
     input.topic.trim(),
     "",
+  ].join("\n");
+}
+
+function articleStartMessage(title: string, path: string, choice: ArticleImport) {
+  const instructions =
+    choice === "use-as-is"
+      ? "I chose Use as is. Keep the approved Article verbatim and continue to Narration via the Storyline. Raise a Review Request for the Narration and wait there."
+      : `I chose Adapt first. Read the Article and adapt it for video in place while preserving its claims. Then raise a Review Request for the Article with ${reviewHelperCommand()} request article and wait for Approval before writing the Storyline and Narration.`;
+  return [
+    `$boring-video Production: "${title}"`,
+    "",
+    "Your working folder is this Production's folder. Keep every file for this video in it.",
+    `My Article is in ${path}. It is the content master: ground every later claim in the Article.`,
+    instructions,
+    "Read BRIEF.md and the Article import reference in the boring-video skill, then stop at each Review Point.",
   ].join("\n");
 }
 
@@ -397,11 +416,25 @@ export function openProductions(options: { runtime: ProductionRuntime }) {
     },
 
     async start(input: StartInput): Promise<ProductionSummary> {
-      if (input.startingPoint !== "topic") throw invalid("Unknown Starting Point");
-      const topic = typeof input.topic === "string" ? input.topic.trim() : "";
-      if (!topic) throw invalid("Describe the Topic");
-      if (topic.length > 20000) throw invalid("Keep the Topic under 20,000 characters");
-      const title = (input.title?.trim() || topic.split("\n")[0]).slice(0, 120).trim();
+      let defaultTitle: string;
+      const topic = input.startingPoint === "topic" ? input.topic.trim() : undefined;
+      if (input.startingPoint === "article") {
+        if (!input.article.trim()) throw invalid("Paste an Article or choose a Markdown file");
+        const text = input.article.trimStart();
+        const heading = text.match(/^#{1,6}[ \t]+(.+)$/m)?.[1];
+        const firstLine = text.split(/\r?\n/, 1)[0].trim();
+        defaultTitle = heading ?? (firstLine === "---" ? "Imported Article" : firstLine);
+      } else {
+        if (!topic) throw invalid("Describe the Topic");
+        if (topic.length > 20000) throw invalid("Keep the Topic under 20,000 characters");
+        defaultTitle = topic.split("\n", 1)[0];
+      }
+      const title = (input.title?.trim() || defaultTitle).trim().slice(0, 120).trim();
+      const article = input.startingPoint === "article"
+        ? (await loadDeclaration()).artifacts.find((entry) => entry.id === "article" && entry.startingPoints.includes("article"))
+        : undefined;
+      if (input.startingPoint === "article" && !article)
+        throw new ApiError(500, "PRODUCTION_DECLARATION", "Missing declaration for the Article Starting Point");
       const createdAt = new Date().toISOString();
       const root = this.productionsFolder();
       await mkdir(root, { recursive: true });
@@ -418,11 +451,42 @@ export function openProductions(options: { runtime: ProductionRuntime }) {
           if ((error as NodeJS.ErrnoException).code !== "EEXIST" || n > 999) throw error;
         }
       }
+      const record = { schema: SCHEMA, title, startingPoint: input.startingPoint, createdAt };
+      let message: string;
+      if (input.startingPoint === "article") {
+        const { id, path } = article!;
+        const destination = join(folder, path);
+        await mkdir(dirname(destination), { recursive: true });
+        await writeAtomic(destination, input.article);
+        if (input.articleImport === "use-as-is") {
+          const manifest = await readManifest(folder);
+          manifest.approvals[id] = {
+            digest: sha256(input.article),
+            inputs: {},
+            approvedAt: createdAt,
+            source: "user-provided",
+          };
+          await writeManifest(folder, manifest);
+        }
+        await writeAtomic(join(folder, "BRIEF.md"), [
+          `# ${title}`,
+          "",
+          "Starting Point: Article",
+          `Started: ${createdAt}`,
+          "",
+          `Article: ${path}`,
+          `Import choice: ${input.articleImport === "use-as-is" ? "Use as is" : "Adapt first"}`,
+          "",
+        ].join("\n"));
+        message = articleStartMessage(title, path, input.articleImport);
+      } else {
+        await writeAtomic(join(folder, "BRIEF.md"), briefFor({ title, topic: input.topic, createdAt }));
+        message = startMessage(title);
+      }
       await writeAtomic(
         join(folder, PRODUCTION_FILE),
-        JSON.stringify({ schema: SCHEMA, title, startingPoint: "topic", createdAt }, null, 2) + "\n",
+        JSON.stringify(input.startingPoint === "article" ? { ...record, articleImport: input.articleImport } : record, null, 2) + "\n",
       );
-      await writeAtomic(join(folder, "BRIEF.md"), briefFor({ title, topic, createdAt }));
       const conversation = await runtime.createConversation(folder);
       const id = randomUUID();
       db.prepare("INSERT INTO productions(id, folder, conversation_id, created_at) VALUES(?,?,?,?)").run(
@@ -431,7 +495,7 @@ export function openProductions(options: { runtime: ProductionRuntime }) {
         conversation.id,
         createdAt,
       );
-      await runtime.submit(conversation.id, `production-start-${id}`, startMessage(title));
+      await runtime.submit(conversation.id, `production-start-${id}`, message);
       return summary(row(id));
     },
 

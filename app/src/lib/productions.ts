@@ -2,8 +2,9 @@
 
 import type { DiffHunk } from "$lib/diff";
 
-/** Where a Production begins. Article and Existing Footage arrive in later tickets. */
+/** Where a Production begins. */
 export type StartingPoint = "topic" | "article";
+export type ArticleImport = "use-as-is" | "adapt-first";
 
 export type ProductionSummary = {
   id: string;
@@ -73,14 +74,13 @@ export type Review = {
   submittedAt: string;
 };
 
-/** The user's Approve of one Artifact, bound to exactly the version reviewed. */
+/** An Approval binds to the version the user reviewed or imported as is. */
 export type Approval = {
   digest: string;
   /** Digests of the Artifacts it was built from, by Artifact id, at the time of Approval. */
   inputs: Record<string, string>;
   approvedAt: string;
-  reviewId: string;
-};
+} & ({ reviewId: string; source?: never } | { source: "user-provided"; reviewId?: never });
 
 /** The agent's notice that Artifacts are ready for review, raised with the review helper. */
 export type ReviewRequest = {

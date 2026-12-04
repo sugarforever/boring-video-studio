@@ -300,6 +300,35 @@ try {
   await addressed.click();
   await expect(page.locator(`#thread-${articleThread.id}`)).toBeInViewport();
 
+  // Start from an Article both ways, using the real form and HTTP API.
+  const pastedArticle = "  \n# Pasted Article\n\nKeep these words.  \n";
+  await page.getByRole("button", { name: "New Production", exact: true }).click();
+  await page.getByRole("combobox", { name: "Start from", exact: true }).selectOption("article");
+  await page.getByLabel("Paste Article", { exact: true }).fill(pastedArticle);
+  await expect(page.getByRole("button", { name: "Start Production", exact: true })).toBeDisabled();
+  await page.getByRole("combobox", { name: "How to use the Article", exact: true }).selectOption("use-as-is");
+  await page.getByRole("button", { name: "Start Production", exact: true }).click();
+  await expect(page.locator("main > header").getByRole("heading", { name: "Pasted Article", exact: true })).toBeVisible();
+  const pasted = (await readdir(productionsFolder)).find((name) => name.endsWith("-Pasted Article"));
+  expect(await readFile(join(productionsFolder, pasted, "content/ARTICLE.md"), "utf8")).toBe(pastedArticle);
+  const manifest = JSON.parse(await readFile(join(productionsFolder, pasted, "review/manifest.json"), "utf8"));
+  expect(manifest.approvals.article.source).toBe("user-provided");
+
+  const markdown = Buffer.from("\uFEFF# Markdown Article\r\n\r\n原稿。  ");
+  await page.getByRole("button", { name: "New Production", exact: true }).click();
+  await page.getByRole("combobox", { name: "Start from", exact: true }).selectOption("article");
+  await page.getByLabel("Or choose a Markdown file", { exact: true }).setInputFiles({
+    name: "article.md",
+    mimeType: "text/markdown",
+    buffer: markdown,
+  });
+  await page.getByRole("combobox", { name: "How to use the Article", exact: true }).selectOption("adapt-first");
+  await page.getByRole("button", { name: "Start Production", exact: true }).click();
+  await expect(page.locator("main > header").getByRole("heading", { name: "Markdown Article", exact: true })).toBeVisible();
+  const imported = (await readdir(productionsFolder)).find((name) => name.endsWith("-Markdown Article"));
+  expect(await readFile(join(productionsFolder, imported, "content/ARTICLE.md"))).toEqual(markdown);
+  expect(await readdir(join(productionsFolder, imported))).not.toContain("review");
+
   // Narration recorder: import a Script, edit and reorder Cards, read Card by
   // Card, then reopen the RecordingSession and find the changes persisted.
   await page.goto(`${backend.origin}/record`);
@@ -489,7 +518,7 @@ try {
   await page.screenshot({ path: "test-results/mvp-narration-has-takes.png" });
 
   expect(errors).toEqual([]);
-  console.log("MVP UI smoke passed: first-run setup, preset URL, account options, API-key save/model discovery, default selection, real pi chat, skills context, persisted history, 14 protected built-in skills, 剪辑仔 mode switch and intake, Production mode: Productions folder, start from a Topic with its Brief and agent, live Artifacts by Review Point with Markdown view and Export, a Comment on selected words with its highlight, Thread, agent reply via the review helper and Resolve, the same Threads in the source view and a Comment made there, an Outdated Thread after a rewrite, Draft Comments on two Artifacts submitted as one Review (manifest, Threads), Approve and a Stale Approval after the file changes, a helper-raised Review Request in the Inbox cleared by a Review, the difference from the Reviewed Version with the Threads a Revision addressed, narration import/edit/reorder/reopen, stubbed-transport record → Card-bound Take → single-Take playback, and retake → default Selection → explicit re-select → gated export (missing Cards named) → Assembled Audio preview whose exported WAV is byte-identical to the preview (synthetic WAV; real-microphone capture and audio quality remain on-device pending).");
+  console.log("MVP UI smoke passed: first-run setup, preset URL, account options, API-key save/model discovery, default selection, real pi chat, skills context, persisted history, 14 protected built-in skills, 剪辑仔 mode switch and intake, Production mode: Productions folder, start from a Topic with its Brief and agent, live Artifacts by Review Point with Markdown view and Export, a Comment on selected words with its highlight, Thread, agent reply via the review helper and Resolve, the same Threads in the source view and a Comment made there, an Outdated Thread after a rewrite, Draft Comments on two Artifacts submitted as one Review (manifest, Threads), Approve and a Stale Approval after the file changes, a helper-raised Review Request in the Inbox cleared by a Review, the difference from the Reviewed Version with the Threads a Revision addressed, Article import from pasted text and a Markdown file, narration import/edit/reorder/reopen, stubbed-transport record → Card-bound Take → single-Take playback, and retake → default Selection → explicit re-select → gated export (missing Cards named) → Assembled Audio preview whose exported WAV is byte-identical to the preview (synthetic WAV; real-microphone capture and audio quality remain on-device pending).");
 } finally {
   await browser?.close();
   await backend?.close();

@@ -23,10 +23,25 @@ Approval).
 import choices: Article file contents, manifest Approval marked as provided by
 the user or absent, the message sent to the agent); `pnpm check`.
 
-- [ ] Pasted text and a Markdown file both start a Production from an Article, with the text preserved verbatim.
-- [ ] "Use as is" records an Approval marked as provided by the user and tells the agent to continue to the Narration.
-- [ ] "Adapt first" records no Approval and tells the agent to adapt the Article and request a review.
-- [ ] The Article skill reference describes both paths.
-- [ ] `pnpm test` and `pnpm check` pass.
+- [x] Pasted text and a Markdown file both start a Production from an Article, with the text preserved verbatim.
+- [x] "Use as is" records an Approval marked as provided by the user and tells the agent to continue to the Narration.
+- [x] "Adapt first" records no Approval and tells the agent to adapt the Article and request a review.
+- [x] The Article skill reference describes both paths.
+- [x] `pnpm test` and `pnpm check` pass.
 
 ## Comments
+
+### Implementation notes (2026-12-04)
+
+- The New Production form takes pasted Markdown or a UTF-8 Markdown file and
+  requires a choice before submission. The app writes `content/ARTICLE.md`
+  without editing it and keeps the choice in `production.json` and `BRIEF.md`.
+- Use as is records an Approval with `source: "user-provided"` and the
+  imported Article's digest. Adapt first sends the agent to adapt the Article
+  and request review before writing the Storyline and Narration.
+- The [Article import reference](../../../skills/boring-video/boring-video/references/article-import.md)
+  guides both paths. The API tests cover the saved Article, Approval and
+  initial agent message. The UI smoke test imports through both controls
+  and checks the written text, including a Markdown file with BOM and CRLF.
+- Verified with Node 24.22.1: `pnpm test` 246/246, `pnpm check` 0 errors
+  and 0 warnings, and `pnpm test:ui` passed.

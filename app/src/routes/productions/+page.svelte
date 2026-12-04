@@ -16,7 +16,7 @@
   import ReviewPanel from "$lib/components/production/ReviewPanel.svelte";
   import Inbox from "$lib/components/production/Inbox.svelte";
   import { api } from "$lib/client";
-  import type { DraftComment, ProductionArtifacts, ProductionSummary, ReviewRequest } from "$lib/productions";
+  import type { ArticleImport, DraftComment, ProductionArtifacts, ProductionSummary, ReviewRequest, StartingPoint } from "$lib/productions";
   import type { ConversationSnapshot } from "$lib/contracts";
 
   let productions = $state<ProductionSummary[]>([]);
@@ -26,7 +26,11 @@
   let agentOpen = $state(false);
 
   // The start form.
+  let startingPoint = $state<StartingPoint>("topic");
   let topic = $state("");
+  let article = $state("");
+  let articleFiles = $state<FileList>();
+  let articleImport = $state<ArticleImport | "">("");
   let title = $state("");
   let openPath = $state("");
   let rootFolder = $state("");
@@ -135,16 +139,31 @@
 
   const start = () =>
     run(async () => {
+      const file = articleFiles?.[0];
+      const input = startingPoint === "topic"
+        ? { startingPoint, topic }
+        : { startingPoint, article: file ? await readMarkdown(file) : article, articleImport };
       const created: ProductionSummary = await api("/api/productions", {
-        startingPoint: "topic",
-        topic,
+        ...input,
         ...(title.trim() ? { title } : {}),
       });
       topic = "";
+      article = "";
+      articleFiles = undefined;
+      articleImport = "";
       title = "";
       await loadList();
       select(created.id);
     });
+
+  async function readMarkdown(file: File) {
+    const bytes = await file.arrayBuffer();
+    try {
+      return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+    } catch {
+      throw new Error("Choose a UTF-8 Markdown file.");
+    }
+  }
 
   // Opening a known folder again also starts a conversation for a Production
   // found again from its folder after the app's index was rebuilt.
@@ -226,16 +245,49 @@
             void start();
           }}
         >
-          <h2>Start from a Topic</h2>
           <label>
-            <span>Topic</span>
-            <textarea bind:value={topic} rows="6" placeholder="What the video should argue, and for whom" required></textarea>
+            <span>Start from</span>
+            <select bind:value={startingPoint} disabled={working}>
+              <option value="topic">Topic</option>
+              <option value="article">Article</option>
+            </select>
           </label>
+          {#if startingPoint === "topic"}
+            <label>
+              <span>Topic</span>
+              <textarea bind:value={topic} rows="6" placeholder="What the video should argue, and for whom" required></textarea>
+            </label>
+          {:else}
+            <label>
+              <span>Paste Article</span>
+              <textarea bind:value={article} rows="6" disabled={!!articleFiles?.length} required={!articleFiles?.length}></textarea>
+            </label>
+            <label>
+              <span>Or choose a Markdown file</span>
+              <input type="file" accept=".md,.markdown,text/markdown" bind:files={articleFiles} disabled={working} />
+            </label>
+            {#if articleFiles?.length}
+              <button type="button" disabled={working} onclick={() => (articleFiles = new DataTransfer().files)}>Clear file</button>
+            {/if}
+            <label>
+              <span>How to use the Article</span>
+              <select bind:value={articleImport} disabled={working} required>
+                <option value="" disabled>Choose an import option</option>
+                <option value="use-as-is">Use as is</option>
+                <option value="adapt-first">Adapt first</option>
+              </select>
+            </label>
+            {#if articleImport === "use-as-is"}
+              <p class="muted">Approve this version and start the Narration.</p>
+            {:else if articleImport === "adapt-first"}
+              <p class="muted">Review the adapted Article before the agent writes the Narration.</p>
+            {/if}
+          {/if}
           <label>
-            <span>Title <span class="muted">(optional, defaults to the Topic's first line)</span></span>
+            <span>Title <span class="muted">(optional)</span></span>
             <input bind:value={title} maxlength="120" />
           </label>
-          <button type="submit" class="primary" disabled={working || !topic.trim()}>Start Production</button>
+          <button type="submit" class="primary" disabled={working || (startingPoint === "topic" ? !topic.trim() : !articleImport || (!article.trim() && !articleFiles?.length))}>Start Production</button>
         </form>
 
         <form
@@ -447,7 +499,8 @@
     font-size: 13px;
   }
   textarea,
-  input {
+  input,
+  select {
     width: 100%;
     box-sizing: border-box;
   }

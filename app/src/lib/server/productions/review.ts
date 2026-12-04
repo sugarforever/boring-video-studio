@@ -16,7 +16,7 @@ const SCHEMA = "boring-video/review@1";
 export type Manifest = {
   schema: typeof SCHEMA;
   reviews: Review[];
-  /** By Artifact id. Only the user's Approve writes here. */
+  /** By Artifact id. Written on the user's Approve or Use as is import. */
   approvals: Record<string, Approval>;
   /** The Reviewed Version of each Artifact, by Artifact id. */
   reviewed: Record<string, { digest: string; at: string; reviewId: string }>;

@@ -68,7 +68,7 @@ The agent's reply.
 - `gates` lists each Review Point the user passed for the first time (see [review-points.md](review-points.md)). A passed Gate stays passed.
 - `answered` lists the Review Requests the user's Reviews have answered.
 - An Approval holds only while the Artifact's SHA-256 still equals its `digest`. Once the file changes, the Approval is Stale and the Artifact needs review again.
-- Only the user's Approve creates an Approval. Never write approval fields anywhere: not in this file, and not in an Artifact's front matter.
+- Boring Video Studio records an Approval from a submitted Review with a `reviewId`. Choosing Use as is when importing an Article records an Approval with `source: "user-provided"` in place of a `reviewId`. Leave all approval fields to the app.
 - The user's unsent Draft Comments are not in the Production folder. You see a Review only once it is submitted, as one message listing every Comment, the Verdict and the summary.
 
 ## Reviewed Versions

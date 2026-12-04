@@ -4,7 +4,7 @@ The user's judgment holds the work back at four Review Points: **What to Say**, 
 
 ## Approval is the user's, and lives in one place
 
-Only the user's Approve in Boring Video Studio creates an Approval. It is recorded in `review/manifest.json` and bound to the exact bytes the user reviewed. Never write approval state yourself: no `status: approved`, `approved_at`, `approved_digest`, author approval status, or `draft` lifecycle field in any Artifact, index, or project manifest.
+Boring Video Studio records an Approval when the user selects Approve in a Review or chooses Use as is for an [imported Article](article-import.md). It is recorded in `review/manifest.json` and bound to the exact bytes the user reviewed. Never write approval state yourself: no `status: approved`, `approved_at`, `approved_digest`, author approval status, or `draft` lifecycle field in any Artifact, index, or project manifest.
 
 Any change to an approved file makes its Approval Stale. There is no "non-material edit" that keeps an Approval. Revise freely when the work needs it; the user re-approves the new version.
 
@@ -28,7 +28,7 @@ Before starting the first piece of work past a Review Point, check that its Gate
 | `/to-video` rendering the Video | Picture, and How It Sounds when the Video uses a recorded Voiceover |
 | Delivering the Video and Publishing Materials | Whole Video |
 
-Within a Review Point, keep going. Draft Topic, Article, Storyline and Narration in one pass without waiting between them, so the user judges What to Say as a set. Intermediate Artifacts never wait for anyone.
+Within a Review Point, keep going. Draft Topic, Article, Storyline and Narration in one pass without waiting between them, so the user judges What to Say as a set. Intermediate Artifacts never wait for anyone. For an Article Starting Point, follow the [import choice](article-import.md) before writing the Storyline and Narration.
 
 ## Stopping at a Review Point
 

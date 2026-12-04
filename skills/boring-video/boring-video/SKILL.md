@@ -18,7 +18,9 @@ Resolve existing decisions from the request and project files. First classify th
 
 Resolve reusable **production defaults** from explicit project, series, brand, or team guidance before asking for one-off choices. Create the workflow `BRIEF.md` at intake and record each adopted default, its source, and its scope there so every upstream skill can read it before making content or voice decisions; carry the same brief into the HyperFrames project when that project is created. A current request overrides a reusable default. Defaults may cover recurring structure, language and voice, design truth, cover ratios, publishing targets, or terminal presentation, but must not be inferred from an unavailable personal profile. Keep project-specific conventions in project files rather than universalizing them into this skill.
 
-For content-driven work, locate the first missing content artifact. A supplied article counts only when the user explicitly confirms it as the content master. Store or adapt it as `content/ARTICLE.md` with this provenance:
+For a Production whose `production.json` records an Article Starting Point and an `articleImport` choice, follow [Article import](references/article-import.md) before the Chain.
+
+For other content-driven work, locate the first missing content artifact. A supplied article counts only when the user explicitly confirms it as the content master. Store or adapt it as `content/ARTICLE.md` with this provenance:
 
 ```yaml
 ---
@@ -61,7 +63,7 @@ For content-driven work, start at the first missing or explicitly revised artifa
 1. `/develop-topic` → `content/RESEARCH.md`, experiment reports, and `content/TOPIC.md`
 2. `/to-article` → `content/ARTICLE.md`
 3. `/to-spec-beats` → `BEATS.md`
-4. `/to-narration` → `NARRATION.md`; Topic, Article and Narration complete **What to Say**: raise its Review Request and stop
+4. `/to-narration` → `NARRATION.md`; raise a **What to Say** Review Request for the Artifacts still awaiting Approval and stop
 5. `/to-scenes`, once What to Say has passed, → separate `scenes/<scene-id>/SCENE.md` artifacts under [the scene review contract](references/scene-review.md), a `SCENES.md` index, and finished scenes with passed joint narration/visual review in the shared HyperFrames project
 6. `/to-storyboard` → HyperFrames-native `STORYBOARD.md` assembly plan for the finished scenes
 7. `/to-video` → production continuation and Studio review in that project
