@@ -7,6 +7,7 @@ import { isAbsolute, join, resolve } from "node:path";
 import { ApiError } from "$lib/server/errors";
 import { resolveInside } from "$lib/server/cut/files";
 import type { ProductionArtifact, ProductionArtifacts, ProductionSummary, StartingPoint, TextAnchor, Thread } from "$lib/productions";
+import { locate } from "$lib/anchors";
 import { listArtifacts, loadDeclaration } from "./artifacts";
 import { newThreadId, readThreads, threadPath, writeThread } from "./threads";
 
@@ -315,8 +316,24 @@ export function openProductions(options: { runtime: ProductionRuntime }) {
 
     /** The Production's Threads, oldest first, optionally for one Artifact. */
     async threads(id: string, artifactId?: string): Promise<Thread[]> {
-      const threads = await readThreads(row(id).folder);
-      return artifactId ? threads.filter((thread) => thread.artifactId === artifactId) : threads;
+      const folder = row(id).folder;
+      const all = await readThreads(folder);
+      const threads = artifactId ? all.filter((thread) => thread.artifactId === artifactId) : all;
+      // Place each anchored Thread in its Artifact as it is now, or mark it Outdated.
+      const texts = new Map<string, Promise<string | undefined>>();
+      const textOf = (path: string) => {
+        if (!texts.has(path))
+          texts.set(path, resolveInside(folder, path).then((file) => readFile(file, "utf8")).catch(() => undefined));
+        return texts.get(path)!;
+      };
+      return Promise.all(
+        threads.map(async (thread) => {
+          if (!thread.anchor) return { ...thread, outdated: false };
+          const text = await textOf(thread.path);
+          const at = text === undefined ? undefined : locate(text, thread.anchor);
+          return at ? { ...thread, outdated: false, at } : { ...thread, outdated: true };
+        }),
+      );
     },
 
     /** Start a Thread with the user's Comment and send it to the agent on its own. */
@@ -336,7 +353,7 @@ export function openProductions(options: { runtime: ProductionRuntime }) {
           throw invalid("Invalid Anchor");
         if (artifact.kind !== "text") throw invalid("Only text Artifacts take word Anchors");
         const text = await readFile(join(production.folder, artifact.path), "utf8");
-        if (!text.includes(quote))
+        if (!locate(text, { quote, prefix, suffix }))
           throw new ApiError(409, "PRODUCTION_STALE", "Those words are no longer in the Artifact; reload it and select again");
         anchor = { quote, prefix, suffix };
       }

@@ -44,7 +44,9 @@
   let text = $state<string>();
   let error = $state("");
   let threads = $state<Thread[]>([]);
-  let filter = $state<"open" | "resolved" | "all">("open");
+  let filter = $state<"open" | "resolved" | "outdated" | "all">("open");
+  /** Rendered Markdown, or the Markdown source; both share the same Anchors. */
+  let view = $state<"rendered" | "source">("rendered");
   let focused = $state<string>();
   let located = $state<Set<string>>(new Set());
   let documentEl = $state<HTMLDivElement>();
@@ -57,8 +59,27 @@
   /** Where the floating "Comment" button sits, over the current selection. */
   let selection = $state<{ anchor: TextAnchor; top: number; left: number } | undefined>();
 
-  const shown = $derived(threads.filter((t) => filter === "all" || t.status === filter));
-  const counts = $derived({ open: threads.filter((t) => t.status === "open").length, resolved: threads.filter((t) => t.status === "resolved").length });
+  /** Threads whose quoted words are no longer in the text shown. */
+  const isOutdated = (t: Thread) => !!t.anchor && text !== undefined && !located.has(t.id);
+  const shown = $derived(
+    threads.filter((t) =>
+      filter === "all" ? true : filter === "outdated" ? t.status === "open" && isOutdated(t) : t.status === filter,
+    ),
+  );
+  const counts = $derived({
+    open: threads.filter((t) => t.status === "open").length,
+    resolved: threads.filter((t) => t.status === "resolved").length,
+    outdated: threads.filter((t) => t.status === "open" && isOutdated(t)).length,
+  });
+
+  /** The Markdown source, one numbered row per line; each line's text maps straight back to the source. */
+  function sourceRows(source: string) {
+    return source
+      .replace(/\n$/, "")
+      .split("\n")
+      .map((line, index) => `<div class="line" data-line="${index + 1}">${md.utils.escapeHtml(line)}</div>`)
+      .join("");
+  }
 
   // Reload the text whenever the Artifact's version changes.
   $effect(() => {
@@ -111,8 +132,9 @@
     const el = documentEl;
     const source = text;
     const all = threads;
+    const mode = view;
     if (!el || source === undefined) return;
-    el.innerHTML = render(source);
+    el.innerHTML = mode === "source" ? sourceRows(source) : render(source);
     segments = mapRendered(el, source);
     const ranges: { id: string; start: number; end: number }[] = [];
     const found = new Set<string>();
@@ -154,7 +176,8 @@
       return;
     }
     const box = range.getBoundingClientRect();
-    const frame = documentEl.getBoundingClientRect();
+    // The button is placed inside .doc, which also holds the view switch.
+    const frame = (documentEl.parentElement ?? documentEl).getBoundingClientRect();
     selection = { anchor, top: box.top - frame.top - 34, left: Math.max(0, box.left - frame.left) };
   }
 
@@ -220,12 +243,17 @@
   <div class="columns">
     <div class="doc">
       {#if artifact.kind === "text"}
+        <div class="views" role="group" aria-label="View">
+          <button type="button" aria-pressed={view === "rendered"} onclick={() => (view = "rendered")}>Rendered</button>
+          <button type="button" aria-pressed={view === "source"} onclick={() => (view = "source")}>Source</button>
+        </div>
         {#if text === undefined}
           <p class="muted">Loading…</p>
         {/if}
         <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
         <div
           class="markdown"
+          class:source-view={view === "source"}
           class:hidden={text === undefined}
           bind:this={documentEl}
           onmouseup={() => setTimeout(onSelect)}
@@ -271,6 +299,7 @@
       <div class="filters" role="group" aria-label="Show Threads">
         <button type="button" aria-pressed={filter === "open"} onclick={() => (filter = "open")}>Open {counts.open}</button>
         <button type="button" aria-pressed={filter === "resolved"} onclick={() => (filter = "resolved")}>Resolved {counts.resolved}</button>
+        <button type="button" aria-pressed={filter === "outdated"} onclick={() => (filter = "outdated")}>Outdated {counts.outdated}</button>
         <button type="button" aria-pressed={filter === "all"} onclick={() => (filter = "all")}>All</button>
       </div>
       {#if !shown.length}
@@ -280,7 +309,7 @@
         <ThreadCard
           {thread}
           focused={focused === thread.id}
-          located={!thread.anchor || located.has(thread.id)}
+          outdated={isOutdated(thread)}
           onact={act}
           onfocus={(id) => (focused = id)}
         />
@@ -366,6 +395,43 @@
   }
   .markdown.hidden {
     display: none;
+  }
+  .markdown.source-view {
+    padding: 16px 0;
+    font-family: var(--mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+    font-size: 12.5px;
+    line-height: 1.6;
+  }
+  .markdown.source-view :global(.line) {
+    position: relative;
+    min-height: 1.6em;
+    padding: 0 20px 0 56px;
+    white-space: pre-wrap;
+  }
+  /* Line numbers live in CSS, so they are neither text nodes nor selectable. */
+  .markdown.source-view :global(.line)::before {
+    content: attr(data-line);
+    position: absolute;
+    left: 0;
+    width: 40px;
+    text-align: right;
+    color: var(--muted);
+    user-select: none;
+  }
+  .views {
+    display: flex;
+    gap: 4px;
+    margin-bottom: 8px;
+  }
+  .views button {
+    min-height: 26px !important;
+    padding: 2px 10px !important;
+    font-size: 12px;
+    border-radius: 8px !important;
+  }
+  .views button[aria-pressed="true"] {
+    background: var(--inset, #f0f0ec) !important;
+    font-weight: 600;
   }
   .markdown :global(h1) {
     font-size: 22px;

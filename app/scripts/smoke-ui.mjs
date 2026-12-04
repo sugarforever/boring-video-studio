@@ -166,9 +166,44 @@ try {
   expect((await page.locator(".markdown mark.anchor.overlap").getAttribute("data-threads")).split(" ")).toHaveLength(2);
   await expect(page.getByRole("button", { name: "Open 2", exact: true })).toBeVisible();
   await page.screenshot({ path: "test-results/mvp-production.png" });
+  // The source view shows the same Threads at the same words, Markdown included,
+  // and a Comment made there shows at its words in the rendered view.
+  await page.getByRole("button", { name: "Source", exact: true }).click();
+  await expect(page.locator(".markdown.source-view mark.anchor")).toHaveText(["**", "reusable", "** procedure"]);
+  // The source view stays in the document column, under the view switch.
+  const sourceBox = await page.locator(".markdown.source-view").boundingBox();
+  const switchBox = await page.getByRole("group", { name: "View", exact: true }).boundingBox();
+  expect(sourceBox.y).toBeGreaterThan(switchBox.y);
+  expect(Math.abs(sourceBox.x - switchBox.x)).toBeLessThan(2);
+  await page.locator('.markdown.source-view .line[data-line="1"]').evaluate((line) => {
+    const text = line.firstChild;
+    const range = document.createRange();
+    range.setStart(text, "# ".length);
+    range.setEnd(text, "# Skills beat".length);
+    window.getSelection().removeAllRanges();
+    window.getSelection().addRange(range);
+    line.closest(".markdown").dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+  });
+  await page.getByRole("button", { name: "Comment", exact: true }).click();
+  await page.getByLabel("Comment", { exact: true }).fill("Name the skill.");
+  await page.getByRole("button", { name: "Send Comment", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Open 3", exact: true })).toBeVisible();
+  await page.screenshot({ path: "test-results/mvp-production-source.png" });
+  await page.getByRole("button", { name: "Rendered", exact: true }).click();
+  await expect(page.locator(".markdown h1 mark.anchor")).toHaveText("Skills beat");
   await threadCard.first().getByRole("button", { name: "Resolve", exact: true }).click();
   await expect(page.getByRole("button", { name: "Resolved 1", exact: true })).toBeVisible();
-  await expect(page.locator(".markdown mark.anchor")).toHaveText(["reusable"]);
+  await expect(page.locator(".markdown mark.anchor")).toHaveText(["Skills beat", "reusable"]);
+  // The agent rewrites the sentence: the Thread on "reusable" is Outdated and
+  // keeps its quote; the heading's Thread follows its words.
+  await writeFile(join(productionPath, "content", "TOPIC.md"), "# Skills beat prompts\n\nAn intro line.\n\nA skill is a repeatable routine.\n");
+  await expect(page.getByRole("button", { name: "Outdated 1", exact: true })).toBeVisible({ timeout: 10000 });
+  await expect(page.locator(".markdown mark.anchor")).toHaveText(["Skills beat"]);
+  await page.getByRole("button", { name: "Outdated 1", exact: true }).click();
+  const outdatedCard = page.getByRole("article", { name: /^Thread t[0-9a-f]{8}$/ });
+  await expect(outdatedCard).toHaveCount(1);
+  await expect(outdatedCard.getByText("Outdated", { exact: true })).toBeVisible();
+  await expect(outdatedCard.locator("blockquote")).toHaveText("reusable");
 
   // Narration recorder: import a Script, edit and reorder Cards, read Card by
   // Card, then reopen the RecordingSession and find the changes persisted.
@@ -359,7 +394,7 @@ try {
   await page.screenshot({ path: "test-results/mvp-narration-has-takes.png" });
 
   expect(errors).toEqual([]);
-  console.log("MVP UI smoke passed: first-run setup, preset URL, account options, API-key save/model discovery, default selection, real pi chat, skills context, persisted history, 14 protected built-in skills, 剪辑仔 mode switch and intake, Production mode: Productions folder, start from a Topic with its Brief and agent, live Artifacts by Review Point with Markdown view and Export, a Comment on selected words with its highlight, Thread, agent reply via the review helper and Resolve, narration import/edit/reorder/reopen, stubbed-transport record → Card-bound Take → single-Take playback, and retake → default Selection → explicit re-select → gated export (missing Cards named) → Assembled Audio preview whose exported WAV is byte-identical to the preview (synthetic WAV; real-microphone capture and audio quality remain on-device pending).");
+  console.log("MVP UI smoke passed: first-run setup, preset URL, account options, API-key save/model discovery, default selection, real pi chat, skills context, persisted history, 14 protected built-in skills, 剪辑仔 mode switch and intake, Production mode: Productions folder, start from a Topic with its Brief and agent, live Artifacts by Review Point with Markdown view and Export, a Comment on selected words with its highlight, Thread, agent reply via the review helper and Resolve, the same Threads in the source view and a Comment made there, an Outdated Thread after a rewrite,narration import/edit/reorder/reopen, stubbed-transport record → Card-bound Take → single-Take playback, and retake → default Selection → explicit re-select → gated export (missing Cards named) → Assembled Audio preview whose exported WAV is byte-identical to the preview (synthetic WAV; real-microphone capture and audio quality remain on-device pending).");
 } finally {
   await browser?.close();
   await backend?.close();

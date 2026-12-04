@@ -55,6 +55,13 @@ export type Thread = {
   anchor?: TextAnchor;
   /** Digest of the Artifact version the Comment was written against. */
   version: string;
+  /**
+   * When listed: true when the quoted words are no longer in the current
+   * Artifact (the Anchor keeps the words it was written against). Not stored.
+   */
+  outdated?: boolean;
+  /** When listed and not Outdated: where the quoted words are in the current source. Not stored. */
+  at?: { start: number; end: number };
   createdAt: string;
   comments: ThreadComment[];
 };

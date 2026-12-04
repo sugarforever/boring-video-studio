@@ -1,14 +1,12 @@
-// Text Anchors: a Comment points at the exact words of an Artifact's Markdown
-// source, with a little context on each side (glossary: Anchor). The rendered
-// view is mapped back to source positions, so a selection made there and a
-// highlight drawn there use the same Anchor as the source view.
+// Text Anchors in the browser: a view of an Artifact (rendered Markdown or its
+// source) is mapped back to source positions, so a selection made in either
+// view and a highlight drawn in either use the same Anchor. The Anchor itself
+// (anchorFor, locate) lives in $lib/anchors, shared with the server.
 
-import type { TextAnchor } from "$lib/productions";
+export { anchorFor, locate } from "$lib/anchors";
 
 /** A rendered text node and the source range its characters came from. */
 export type Segment = { node: Text; start: number; end: number };
-
-const CONTEXT = 40;
 
 /**
  * Map each rendered text node to where its text appears in the source, in
@@ -62,42 +60,6 @@ export function selectionToSource(
     if (end === segments[last].end && !/\n/.test(source.slice(end, after))) end = after;
   }
   return { start, end };
-}
-
-/** An Anchor for a source range, trimmed of surrounding whitespace. */
-export function anchorFor(source: string, range: { start: number; end: number }): TextAnchor | undefined {
-  let { start, end } = range;
-  while (start < end && /\s/.test(source[start])) start++;
-  while (end > start && /\s/.test(source[end - 1])) end--;
-  if (end <= start) return;
-  return {
-    quote: source.slice(start, end),
-    prefix: source.slice(Math.max(0, start - CONTEXT), start),
-    suffix: source.slice(end, end + CONTEXT),
-  };
-}
-
-function sharedSuffix(a: string, b: string) {
-  let n = 0;
-  while (n < a.length && n < b.length && a[a.length - 1 - n] === b[b.length - 1 - n]) n++;
-  return n;
-}
-function sharedPrefix(a: string, b: string) {
-  let n = 0;
-  while (n < a.length && n < b.length && a[n] === b[n]) n++;
-  return n;
-}
-
-/** Where an Anchor's words are in the source: the occurrence whose context fits best. */
-export function locate(source: string, anchor: TextAnchor): { start: number; end: number } | undefined {
-  let best: { start: number; score: number } | undefined;
-  for (let at = source.indexOf(anchor.quote); at >= 0; at = source.indexOf(anchor.quote, at + 1)) {
-    const score =
-      sharedSuffix(source.slice(Math.max(0, at - anchor.prefix.length), at), anchor.prefix) +
-      sharedPrefix(source.slice(at + anchor.quote.length, at + anchor.quote.length + anchor.suffix.length), anchor.suffix);
-    if (!best || score > best.score) best = { start: at, score };
-  }
-  return best && { start: best.start, end: best.start + anchor.quote.length };
 }
 
 /**

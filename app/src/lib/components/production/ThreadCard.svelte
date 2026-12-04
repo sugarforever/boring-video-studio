@@ -6,14 +6,14 @@
   let {
     thread,
     focused = false,
-    located = true,
+    outdated = false,
     onact,
     onfocus,
   }: {
     thread: Thread;
     focused?: boolean;
-    /** False when the quoted words cannot be found in the rendered text. */
-    located?: boolean;
+    /** The quoted words are no longer in the text; the quote shows what the Comment was written against. */
+    outdated?: boolean;
     onact: (threadId: string, action: Record<string, unknown>) => Promise<void>;
     onfocus?: (threadId: string | undefined) => void;
   } = $props();
@@ -49,7 +49,10 @@
   onmouseleave={() => onfocus?.(undefined)}
 >
   {#if thread.anchor}
-    <blockquote class:missing={!located} title={located ? undefined : "These words are not in the current text"}>{thread.anchor.quote}</blockquote>
+    {#if outdated}
+      <p class="outdated" title="These words were removed or rewritten; the quote shows what this Comment was written against.">Outdated</p>
+    {/if}
+    <blockquote class:missing={outdated}>{thread.anchor.quote}</blockquote>
   {:else}
     <p class="whole">On the whole Artifact</p>
   {/if}
@@ -115,7 +118,16 @@
   }
   blockquote.missing {
     border-left-color: var(--border);
-    text-decoration: line-through;
+  }
+  .outdated {
+    justify-self: start;
+    margin: 0;
+    padding: 1px 8px;
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    color: var(--muted);
+    font-size: 11.5px;
+    font-weight: 600;
   }
   .whole {
     margin: 0;
