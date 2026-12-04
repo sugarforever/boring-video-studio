@@ -1,0 +1,44 @@
+# Review files
+
+A Production keeps the user's feedback as files in its own folder, so any agent can continue the work with every Comment visible. Boring Video Studio writes them; agents read them and reply with [the review helper](../scripts/review.mjs). Vocabulary: `docs/contexts/production/GLOSSARY.md` in the Boring Video Studio repository.
+
+## Threads
+
+Each Thread is one file, `review/threads/<thread-id>.md`, named by an id like `t1a2b3c4d`. It holds a Comment the user attached to an Artifact and the replies under it.
+
+```markdown
+---
+id: "t1a2b3c4d"
+artifact: "topic"
+path: "content/TOPIC.md"
+status: "open"
+version: "<SHA-256 of the Artifact when the Comment was written>"
+created: "2026-12-03T10:00:00.000Z"
+quote: "the quoted words"
+prefix: "text just before them"
+suffix: "text just after them"
+---
+
+<!-- comment by=user at=2026-12-03T10:00:00.000Z -->
+The user's Comment.
+
+<!-- comment by=agent at=2026-12-03T10:05:00.000Z -->
+The agent's reply.
+```
+
+- Every front-matter value is JSON.
+- `artifact` and `path` name the Artifact as [the artifact declaration](artifacts.md) lists it.
+- `quote`, `prefix` and `suffix` form the Anchor: the exact words of the Markdown source the Comment points at, with a little text on each side to tell repeated phrases apart. They are absent when the Comment is about the Artifact as a whole.
+- A comment body line that would read as a `<!-- comment ... -->` marker is written with one extra leading backslash.
+- `status` is `open` or `resolved`. Only the user resolves or reopens a Thread.
+
+## The review helper
+
+Run it from the Production folder with Node:
+
+```bash
+node <skill>/scripts/review.mjs threads [--json] [--artifact <id or path>] [--status open|resolved]
+node <skill>/scripts/review.mjs reply <thread-id> "<reply>"
+```
+
+Use `-` as the reply to read it from standard input. Reply in the Thread when you act on a Comment, disagree with it, or need to ask something; revise the Artifact itself for any change the Comment asks for. Never edit Thread files by hand and never change their `status`.

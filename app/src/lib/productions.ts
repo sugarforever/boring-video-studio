@@ -37,3 +37,24 @@ export type ProductionArtifact = {
 };
 
 export type ProductionArtifacts = { reviewPoints: ReviewPoint[]; artifacts: ProductionArtifact[] };
+
+/** Where a text Comment points: the quoted words of the Markdown source, with context. */
+export type TextAnchor = { quote: string; prefix: string; suffix: string };
+
+export type ThreadComment = { author: "user" | "agent"; at: string; body: string };
+
+/** A Comment and the replies under it, stored as one file in the Production folder. */
+export type Thread = {
+  id: string;
+  artifactId: string;
+  /** The Artifact's file, relative to the Production folder. */
+  path: string;
+  /** Only the user resolves or reopens a Thread. */
+  status: "open" | "resolved";
+  /** Missing for a Comment on the Artifact as a whole. */
+  anchor?: TextAnchor;
+  /** Digest of the Artifact version the Comment was written against. */
+  version: string;
+  createdAt: string;
+  comments: ThreadComment[];
+};

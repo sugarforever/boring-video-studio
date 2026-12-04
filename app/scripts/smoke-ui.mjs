@@ -4,6 +4,10 @@ import { mkdtemp, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promis
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { connectBackend } from "../desktop/backend-client.mjs";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+
+const run = promisify(execFile);
 
 const directory = await mkdtemp(join(tmpdir(), "boring-video-ui-"));
 const requests = [];
@@ -122,7 +126,49 @@ try {
   await picture.getByRole("button", { name: "Scene s01", exact: true }).click({ timeout: 10000 });
   await expect(page.getByText("The composition viewer arrives with Picture review.", { exact: false })).toBeVisible();
   await whatToSay.getByRole("button", { name: "Topic", exact: true }).click();
+  // Comment on selected words: they stay highlighted, the Thread sits beside
+  // the text, and the agent's reply (written with the review helper) appears.
+  await expect(page.locator(".markdown strong")).toHaveText("reusable");
+  await page.locator(".markdown p").evaluate((paragraph) => {
+    const strong = paragraph.querySelector("strong").firstChild;
+    const tail = strong.parentNode.nextSibling;
+    const range = document.createRange();
+    range.setStart(strong, 0);
+    range.setEnd(tail, " procedure".length);
+    const selection = window.getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
+    paragraph.closest(".markdown").dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+  });
+  await page.getByRole("button", { name: "Comment", exact: true }).click();
+  await page.getByLabel("Comment", { exact: true }).fill("Say what makes it reusable.");
+  await page.getByRole("button", { name: "Send Comment", exact: true }).click();
+  await expect(page.locator(".markdown mark.anchor")).toHaveText(["reusable", " procedure"]);
+  const threadCard = page.getByRole("article", { name: /^Thread t[0-9a-f]{8}$/ });
+  await expect(threadCard.locator("blockquote")).toHaveText("**reusable** procedure");
+  await expect(threadCard.getByText("Say what makes it reusable.", { exact: true })).toBeVisible();
+  const [threadFile] = await readdir(join(productionPath, "review", "threads"));
+  await run(process.execPath, [resolve("../skills/boring-video/boring-video/scripts/review.mjs"), "reply", threadFile.replace(/\.md$/, ""), "Added a line on reuse."], { cwd: productionPath });
+  await expect(threadCard.getByText("Added a line on reuse.", { exact: true })).toBeVisible({ timeout: 10000 });
+  await expect(threadCard.getByText("Agent", { exact: true })).toBeVisible();
+  // A second Comment over part of the same words: the shared word carries both Threads.
+  const overlapping = await page.evaluate(async () => {
+    const [{ id }] = await (await fetch("/api/productions")).json();
+    const response = await fetch(`/api/productions/${id}/threads`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ artifactId: "topic", anchor: { quote: "reusable", prefix: "A **", suffix: "** procedure" }, body: "Or say 'repeatable'?" }),
+    });
+    return response.status;
+  });
+  expect(overlapping).toBe(201);
+  await expect(page.locator(".markdown mark.anchor.overlap")).toHaveText("reusable", { timeout: 10000 });
+  expect((await page.locator(".markdown mark.anchor.overlap").getAttribute("data-threads")).split(" ")).toHaveLength(2);
+  await expect(page.getByRole("button", { name: "Open 2", exact: true })).toBeVisible();
   await page.screenshot({ path: "test-results/mvp-production.png" });
+  await threadCard.first().getByRole("button", { name: "Resolve", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Resolved 1", exact: true })).toBeVisible();
+  await expect(page.locator(".markdown mark.anchor")).toHaveText(["reusable"]);
 
   // Narration recorder: import a Script, edit and reorder Cards, read Card by
   // Card, then reopen the RecordingSession and find the changes persisted.
@@ -313,7 +359,7 @@ try {
   await page.screenshot({ path: "test-results/mvp-narration-has-takes.png" });
 
   expect(errors).toEqual([]);
-  console.log("MVP UI smoke passed: first-run setup, preset URL, account options, API-key save/model discovery, default selection, real pi chat, skills context, persisted history, 14 protected built-in skills, 剪辑仔 mode switch and intake, Production mode: Productions folder, start from a Topic with its Brief and agent, live Artifacts by Review Point with Markdown view and Export, narration import/edit/reorder/reopen, stubbed-transport record → Card-bound Take → single-Take playback, and retake → default Selection → explicit re-select → gated export (missing Cards named) → Assembled Audio preview whose exported WAV is byte-identical to the preview (synthetic WAV; real-microphone capture and audio quality remain on-device pending).");
+  console.log("MVP UI smoke passed: first-run setup, preset URL, account options, API-key save/model discovery, default selection, real pi chat, skills context, persisted history, 14 protected built-in skills, 剪辑仔 mode switch and intake, Production mode: Productions folder, start from a Topic with its Brief and agent, live Artifacts by Review Point with Markdown view and Export, a Comment on selected words with its highlight, Thread, agent reply via the review helper and Resolve, narration import/edit/reorder/reopen, stubbed-transport record → Card-bound Take → single-Take playback, and retake → default Selection → explicit re-select → gated export (missing Cards named) → Assembled Audio preview whose exported WAV is byte-identical to the preview (synthetic WAV; real-microphone capture and audio quality remain on-device pending).");
 } finally {
   await browser?.close();
   await backend?.close();

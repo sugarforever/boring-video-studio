@@ -1,10 +1,15 @@
 <script lang="ts">
-  // One Artifact, shown by its kind. Text renders as read-only Markdown; other
-  // kinds get their viewers in later steps and meanwhile show where they are.
-  // Every Artifact can be exported as its own file.
+  // One Artifact, shown by its kind, with its Threads. Text renders read-only
+  // as Markdown; selecting words starts a Comment anchored to the Markdown
+  // source. Other kinds get their viewers in later steps. Every Artifact can be
+  // exported as its own file.
+  import { tick } from "svelte";
   import MarkdownIt from "markdown-it";
-  import { Download } from "@lucide/svelte";
-  import type { ProductionArtifact } from "$lib/productions";
+  import { Download, MessageSquarePlus } from "@lucide/svelte";
+  import ThreadCard from "./ThreadCard.svelte";
+  import { api } from "$lib/client";
+  import { anchorFor, highlight, locate, mapRendered, selectionToSource, type Segment } from "$lib/text-anchors";
+  import type { ProductionArtifact, TextAnchor, Thread } from "$lib/productions";
 
   let { productionId, artifact }: { productionId: string; artifact: ProductionArtifact } = $props();
 
@@ -38,12 +43,29 @@
   );
   let text = $state<string>();
   let error = $state("");
+  let threads = $state<Thread[]>([]);
+  let filter = $state<"open" | "resolved" | "all">("open");
+  let focused = $state<string>();
+  let located = $state<Set<string>>(new Set());
+  let documentEl = $state<HTMLDivElement>();
+  let segments: Segment[] = [];
 
-  // Reload whenever the Artifact's version changes.
+  /** A Comment being written: on selected words, or on the whole Artifact. */
+  let draft = $state<{ anchor?: TextAnchor } | undefined>();
+  let draftBody = $state("");
+  let sending = $state(false);
+  /** Where the floating "Comment" button sits, over the current selection. */
+  let selection = $state<{ anchor: TextAnchor; top: number; left: number } | undefined>();
+
+  const shown = $derived(threads.filter((t) => filter === "all" || t.status === filter));
+  const counts = $derived({ open: threads.filter((t) => t.status === "open").length, resolved: threads.filter((t) => t.status === "resolved").length });
+
+  // Reload the text whenever the Artifact's version changes.
   $effect(() => {
     const url = fileUrl;
     const kind = artifact.kind;
     void artifact.digest;
+    text = undefined;
     if (kind !== "text") return;
     let cancelled = false;
     error = "";
@@ -58,6 +80,126 @@
       });
     return () => (cancelled = true);
   });
+
+  async function loadThreads() {
+    const id = artifact.id;
+    const next: Thread[] = await api(`/api/productions/${productionId}/threads?artifact=${encodeURIComponent(id)}`);
+    if (id === artifact.id) threads = next;
+  }
+
+  // Keep Threads current, so the agent's replies appear as it writes them.
+  $effect(() => {
+    void artifact.id;
+    threads = [];
+    draft = undefined;
+    selection = undefined;
+    let timer: ReturnType<typeof setTimeout>;
+    let stopped = false;
+    const poll = async () => {
+      await loadThreads().catch(() => {});
+      if (!stopped) timer = setTimeout(poll, 3000);
+    };
+    void poll();
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+    };
+  });
+
+  // Draw the document, then the highlights of every Thread whose words are found.
+  $effect(() => {
+    const el = documentEl;
+    const source = text;
+    const all = threads;
+    if (!el || source === undefined) return;
+    el.innerHTML = render(source);
+    segments = mapRendered(el, source);
+    const ranges: { id: string; start: number; end: number }[] = [];
+    const found = new Set<string>();
+    for (const thread of all) {
+      if (!thread.anchor) continue;
+      const at = locate(source, thread.anchor);
+      if (!at) continue;
+      found.add(thread.id);
+      if (thread.status === "open" || filter !== "open") ranges.push({ id: thread.id, ...at });
+    }
+    located = found;
+    highlight(segments, ranges);
+    // highlight() split text nodes; map again for new selections.
+    segments = mapRendered(el, source);
+  });
+
+  // Show which marks belong to the focused Thread.
+  $effect(() => {
+    const el = documentEl;
+    const id = focused;
+    void threads;
+    if (!el) return;
+    for (const mark of el.querySelectorAll<HTMLElement>("mark.anchor"))
+      mark.classList.toggle("focused", !!id && (mark.dataset.threads ?? "").split(" ").includes(id));
+  });
+
+  function onSelect() {
+    const current = window.getSelection();
+    if (!documentEl || !current || current.isCollapsed || !current.rangeCount || text === undefined) {
+      selection = undefined;
+      return;
+    }
+    const range = current.getRangeAt(0);
+    if (!documentEl.contains(range.commonAncestorContainer)) return;
+    const covered = selectionToSource(range, segments, text);
+    const anchor = covered && anchorFor(text, covered);
+    if (!anchor) {
+      selection = undefined;
+      return;
+    }
+    const box = range.getBoundingClientRect();
+    const frame = documentEl.getBoundingClientRect();
+    selection = { anchor, top: box.top - frame.top - 34, left: Math.max(0, box.left - frame.left) };
+  }
+
+  function onMarkClick(event: MouseEvent) {
+    const mark = (event.target as HTMLElement).closest<HTMLElement>("mark.anchor");
+    const id = mark?.dataset.threads?.split(" ")[0];
+    if (!id) return;
+    focused = id;
+    document.getElementById(`thread-${id}`)?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  }
+
+  async function startDraft(anchor?: TextAnchor) {
+    draft = anchor ? { anchor } : {};
+    draftBody = "";
+    selection = undefined;
+    window.getSelection()?.removeAllRanges();
+    await tick();
+    document.getElementById("comment-draft")?.focus();
+  }
+
+  async function send() {
+    if (!draft) return;
+    sending = true;
+    error = "";
+    try {
+      await api(`/api/productions/${productionId}/threads`, {
+        artifactId: artifact.id,
+        body: draftBody,
+        ...(draft.anchor ? { anchor: draft.anchor } : {}),
+      });
+      draft = undefined;
+      draftBody = "";
+      filter = filter === "resolved" ? "open" : filter;
+      await loadThreads();
+    } catch (e) {
+      error = (e as Error).message;
+    } finally {
+      sending = false;
+    }
+  }
+
+  async function act(threadId: string, action: Record<string, unknown>) {
+    await api(`/api/productions/${productionId}/threads/${threadId}`, action);
+    await loadThreads();
+  }
 </script>
 
 <article class="view" aria-label={artifact.label}>
@@ -66,23 +208,85 @@
       <h2>{artifact.label}</h2>
       <p class="muted"><code>{artifact.path}</code></p>
     </div>
-    <a class="export" href={`${fileUrl}?download=1`} download>
-      <Download size={14} />Export{artifact.kind === "text" ? " Markdown" : ""}
-    </a>
-  </header>
-  {#if error}
-    <p class="error" role="alert">{error}</p>
-  {:else if artifact.kind === "text"}
-    {#if text === undefined}
-      <p class="muted">Loading…</p>
-    {:else}
-      <div class="markdown">{@html render(text)}</div>
-    {/if}
-  {:else}
-    <div class="notice">
-      <p>The {artifact.kind} viewer arrives with Picture review. Export it to open it elsewhere.</p>
+    <div class="head-actions">
+      <button type="button" class="ghost" onclick={() => startDraft()}><MessageSquarePlus size={14} />Comment on the whole Artifact</button>
+      <a class="export" href={`${fileUrl}?download=1`} download>
+        <Download size={14} />Export{artifact.kind === "text" ? " Markdown" : ""}
+      </a>
     </div>
-  {/if}
+  </header>
+  {#if error}<p class="error" role="alert">{error}</p>{/if}
+
+  <div class="columns">
+    <div class="doc">
+      {#if artifact.kind === "text"}
+        {#if text === undefined}
+          <p class="muted">Loading…</p>
+        {/if}
+        <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+        <div
+          class="markdown"
+          class:hidden={text === undefined}
+          bind:this={documentEl}
+          onmouseup={() => setTimeout(onSelect)}
+          onkeyup={onSelect}
+          onclick={onMarkClick}
+        ></div>
+        {#if selection}
+          <button
+            type="button"
+            class="comment-on-selection"
+            style={`top:${selection.top}px;left:${selection.left}px`}
+            onmousedown={(event) => event.preventDefault()}
+            onclick={() => startDraft(selection!.anchor)}
+          >
+            <MessageSquarePlus size={14} />Comment
+          </button>
+        {/if}
+      {:else}
+        <div class="notice">
+          <p>The {artifact.kind} viewer arrives with Picture review. Export it to open it elsewhere.</p>
+        </div>
+      {/if}
+    </div>
+
+    <aside class="threads" aria-label="Threads">
+      {#if draft}
+        <form
+          class="draft"
+          onsubmit={(event) => {
+            event.preventDefault();
+            void send();
+          }}
+        >
+          {#if draft.anchor}<blockquote>{draft.anchor.quote}</blockquote>{:else}<p class="muted">On the whole Artifact</p>{/if}
+          <textarea id="comment-draft" bind:value={draftBody} rows="3" placeholder="Your Comment…" aria-label="Comment"></textarea>
+          <div class="draft-actions">
+            <button type="submit" class="primary" disabled={sending || !draftBody.trim()}>Send Comment</button>
+            <button type="button" onclick={() => (draft = undefined)}>Cancel</button>
+          </div>
+          <p class="muted hint">Sent to the agent on its own.</p>
+        </form>
+      {/if}
+      <div class="filters" role="group" aria-label="Show Threads">
+        <button type="button" aria-pressed={filter === "open"} onclick={() => (filter = "open")}>Open {counts.open}</button>
+        <button type="button" aria-pressed={filter === "resolved"} onclick={() => (filter = "resolved")}>Resolved {counts.resolved}</button>
+        <button type="button" aria-pressed={filter === "all"} onclick={() => (filter = "all")}>All</button>
+      </div>
+      {#if !shown.length}
+        <p class="muted empty">{threads.length ? "No Threads here." : "Select words in the text to comment on them."}</p>
+      {/if}
+      {#each shown as thread (thread.id)}
+        <ThreadCard
+          {thread}
+          focused={focused === thread.id}
+          located={!thread.anchor || located.has(thread.id)}
+          onact={act}
+          onfocus={(id) => (focused = id)}
+        />
+      {/each}
+    </aside>
+  </div>
 </article>
 
 <style>
@@ -90,12 +294,14 @@
     display: grid;
     gap: 16px;
     min-width: 0;
+    container: artifact-view / inline-size;
   }
   header {
     display: flex;
     align-items: flex-start;
     justify-content: space-between;
     gap: 12px;
+    flex-wrap: wrap;
   }
   h2 {
     margin: 0;
@@ -106,30 +312,60 @@
     margin: 2px 0 0;
     font-size: 12px;
   }
-  .export {
-    display: inline-flex;
+  .head-actions {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .export,
+  .ghost {
+    display: inline-flex !important;
     align-items: center;
     gap: 6px;
-    padding: 5px 12px;
-    border: 1px solid var(--border);
-    border-radius: 8px;
-    background: white;
-    color: var(--text);
+    min-height: 0 !important;
+    padding: 5px 12px !important;
+    border: 1px solid var(--border) !important;
+    border-radius: 8px !important;
+    background: white !important;
+    color: var(--text) !important;
     font-size: 12.5px;
     text-decoration: none;
     white-space: nowrap;
   }
-  .export:hover {
-    background: #f4f4f1;
+  .export:hover,
+  .ghost:hover {
+    background: #f4f4f1 !important;
+  }
+  .columns {
+    display: grid;
+    gap: 20px;
+    align-items: start;
+  }
+  @container artifact-view (min-width: 820px) {
+    .columns {
+      grid-template-columns: minmax(0, 1fr) 280px;
+    }
+    .threads {
+      position: sticky;
+      top: 12px;
+      max-height: calc(100dvh - 120px);
+      overflow: auto;
+    }
+  }
+  .doc {
+    position: relative;
+    min-width: 0;
   }
   .markdown {
-    max-width: 760px;
     padding: 24px 28px;
     border: 1px solid var(--border);
     border-radius: 12px;
     background: white;
     line-height: 1.7;
     overflow-wrap: anywhere;
+  }
+  .markdown.hidden {
+    display: none;
   }
   .markdown :global(h1) {
     font-size: 22px;
@@ -157,6 +393,32 @@
     border: 1px solid var(--border);
     padding: 4px 8px;
   }
+  .markdown :global(mark.anchor) {
+    background: rgb(242 201 76 / 0.35);
+    color: inherit;
+    border-radius: 2px;
+    cursor: pointer;
+  }
+  .markdown :global(mark.anchor.overlap) {
+    background: rgb(242 160 40 / 0.45);
+  }
+  .markdown :global(mark.anchor.focused) {
+    background: rgb(242 201 76 / 0.8);
+  }
+  .comment-on-selection {
+    position: absolute;
+    z-index: 3;
+    display: inline-flex !important;
+    align-items: center;
+    gap: 6px;
+    min-height: 0 !important;
+    padding: 4px 10px !important;
+    border-radius: 8px !important;
+    background: var(--text) !important;
+    color: white !important;
+    font-size: 12.5px;
+    box-shadow: 0 4px 12px rgb(0 0 0 / 0.18);
+  }
   .notice {
     padding: 16px;
     border: 1px solid var(--border);
@@ -165,5 +427,59 @@
   }
   .notice p {
     margin: 0;
+  }
+  .threads {
+    display: grid;
+    gap: 10px;
+    align-content: start;
+  }
+  .filters {
+    display: flex;
+    gap: 4px;
+  }
+  .filters button {
+    min-height: 26px !important;
+    padding: 2px 10px !important;
+    font-size: 12px;
+    border-radius: 999px !important;
+  }
+  .filters button[aria-pressed="true"] {
+    background: var(--text) !important;
+    color: white !important;
+  }
+  .empty {
+    margin: 0;
+    font-size: 12.5px;
+  }
+  .draft {
+    display: grid;
+    gap: 8px;
+    padding: 12px;
+    border: 1px solid #d9b44a;
+    border-radius: 10px;
+    background: white;
+  }
+  .draft blockquote {
+    margin: 0;
+    padding: 2px 8px;
+    border-left: 3px solid #f2c94c;
+    color: var(--muted);
+    font-size: 13px;
+    white-space: pre-wrap;
+  }
+  .draft p {
+    margin: 0;
+    font-size: 12px;
+  }
+  .draft textarea {
+    width: 100%;
+    box-sizing: border-box;
+  }
+  .draft-actions {
+    display: flex;
+    gap: 6px;
+  }
+  .hint {
+    font-size: 11.5px;
   }
 </style>

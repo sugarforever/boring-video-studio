@@ -28,12 +28,44 @@ files written, message recorded by the faked agent, a reply written by the
 review helper read back by the app); browser smoke: select words in a rendered
 Article and comment; `pnpm check`.
 
-- [ ] Selecting words in the rendered view and commenting creates one Thread file with the quoted words, context and version.
-- [ ] A Comment on the whole Artifact has no Anchor.
-- [ ] Sending a single Comment enqueues one agent message quoting the words and naming the Thread file.
-- [ ] A reply written by the review helper appears in the Thread; the helper's file format matches what the app writes.
-- [ ] The user can reply, resolve and reopen; the agent cannot resolve.
-- [ ] Highlights and margin Threads render for overlapping selections.
-- [ ] `pnpm test`, the browser smoke and `pnpm check` pass.
+- [x] Selecting words in the rendered view and commenting creates one Thread file with the quoted words, context and version.
+- [x] A Comment on the whole Artifact has no Anchor.
+- [x] Sending a single Comment enqueues one agent message quoting the words and naming the Thread file.
+- [x] A reply written by the review helper appears in the Thread; the helper's file format matches what the app writes.
+- [x] The user can reply, resolve and reopen; the agent cannot resolve.
+- [x] Highlights and margin Threads render for overlapping selections.
+- [x] `pnpm test`, the browser smoke and `pnpm check` pass.
 
 ## Comments
+
+**Implementation notes (2026-12-04).**
+
+- Thread files: `review/threads/<tXXXXXXXX>.md`, with JSON-valued front matter
+  (id, artifact, path, status, version, created, and quote/prefix/suffix when
+  anchored). Comments are separated by `<!-- comment by=user|agent at=ISO -->`
+  markers; a body line that looks like a marker is escaped with one more `\`.
+  The format is documented in
+  `skills/boring-video/boring-video/references/review-files.md`.
+- The app (`app/src/lib/server/productions/threads.ts`) and the review helper
+  (`skills/boring-video/boring-video/scripts/review.mjs`, Node, no dependencies)
+  each implement the format. `app/tests/production-threads.spec.ts` keeps them in
+  agreement with a round trip that includes marker-like lines.
+- The helper has `threads [--json] [--artifact] [--status]` and `reply` only.
+  Resolving is not a command, so the agent cannot do it (exit code 2).
+- Anchors are over the Markdown source. The rendered view is mapped back by
+  matching text nodes in order (`app/src/lib/text-anchors.ts`). A selection
+  across nodes that starts or ends at a node edge takes in the adjacent inline
+  markup on the same line, so the quote is `**reusable** procedure`, not
+  `reusable** procedure`. Nodes whose text the renderer changed (entities) can't
+  carry an Anchor.
+- A Thread whose words no longer appear shows its quote struck through. Re-anchoring after
+  edits belongs to ticket 06 (Change Sets).
+- Layout: the Threads column sits beside the text when the view is at least
+  820px wide (container query) and below it otherwise, which is the case at
+  1280px with the agent panel open. Threads are polled every 3 s, so the agent's
+  replies appear without a reload.
+- Verification: `pnpm vitest run` gives 213/213; one run had a single failure
+  that did not repeat in three reruns, and its name was lost from the output.
+  `pnpm check` gives 0 errors and 0 warnings. `pnpm test:ui` passes; it covers
+  selecting words, Comment, highlight, Thread, the helper reply showing as Agent,
+  an overlapping Thread (one mark carrying both ids), and Resolve.

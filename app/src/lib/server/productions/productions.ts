@@ -6,8 +6,9 @@ import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import { ApiError } from "$lib/server/errors";
 import { resolveInside } from "$lib/server/cut/files";
-import type { ProductionArtifacts, ProductionSummary, StartingPoint } from "$lib/productions";
+import type { ProductionArtifact, ProductionArtifacts, ProductionSummary, StartingPoint, TextAnchor, Thread } from "$lib/productions";
 import { listArtifacts, loadDeclaration } from "./artifacts";
+import { newThreadId, readThreads, threadPath, writeThread } from "./threads";
 
 // A Production is one folder that holds all its facts and is the agent's
 // working folder (docs/contexts/production/GLOSSARY.md). The app keeps only an
@@ -64,6 +65,43 @@ function openMessage(title: string) {
     "",
     "Your working folder is this Production's folder, opened in Boring Video Studio with its existing files.",
     "Read them to recover where the Production stands, tell me in a few lines, and wait for my request.",
+  ].join("\n");
+}
+
+/** The review helper the agent answers Threads with, as a ready-to-run command. */
+export function reviewHelperCommand() {
+  const helper = join(resolve(process.env.BORING_VIDEO_SKILLS_DIR || "resources/skills"), "boring-video", "scripts", "review.mjs");
+  return `"${process.execPath}" "${helper}"`;
+}
+
+const quoteBlock = (text: string) =>
+  text
+    .split("\n")
+    .map((line) => `> ${line}`)
+    .join("\n");
+
+function commentMessage(artifact: ProductionArtifact, thread: Thread, body: string) {
+  return [
+    `[Review] Comment on ${artifact.label} (${artifact.path})`,
+    `Thread: ${threadPath(thread.id)}`,
+    "",
+    thread.anchor ? quoteBlock(thread.anchor.quote) : "On the whole Artifact.",
+    "",
+    body,
+    "",
+    `Answer in the Thread from this Production's folder: ${reviewHelperCommand()} reply ${thread.id} "<your reply>"`,
+    "Revise the Artifact if the Comment asks for a change. Only the user resolves Threads.",
+  ].join("\n");
+}
+
+function replyMessage(thread: Thread, body: string) {
+  return [
+    `[Review] The user replied in Thread ${thread.id} on ${thread.path}`,
+    `Thread: ${threadPath(thread.id)}`,
+    "",
+    body,
+    "",
+    `Answer in the Thread from this Production's folder: ${reviewHelperCommand()} reply ${thread.id} "<your reply>"`,
   ].join("\n");
 }
 
@@ -273,6 +311,71 @@ export function openProductions(options: { runtime: ProductionRuntime }) {
     /** The real path of a file inside the Production folder, for viewing and Export. */
     async file(id: string, relative: string) {
       return resolveInside(row(id).folder, relative);
+    },
+
+    /** The Production's Threads, oldest first, optionally for one Artifact. */
+    async threads(id: string, artifactId?: string): Promise<Thread[]> {
+      const threads = await readThreads(row(id).folder);
+      return artifactId ? threads.filter((thread) => thread.artifactId === artifactId) : threads;
+    },
+
+    /** Start a Thread with the user's Comment and send it to the agent on its own. */
+    async comment(id: string, input: { artifactId: string; body: string; anchor?: TextAnchor }): Promise<Thread> {
+      const production = await summary(row(id));
+      const body = typeof input.body === "string" ? input.body.trim() : "";
+      if (!body) throw invalid("Write the Comment");
+      if (body.length > 20000) throw invalid("Keep the Comment under 20,000 characters");
+      const { artifacts } = await this.artifacts(id);
+      const artifact = artifacts.find((a) => a.id === input.artifactId);
+      if (!artifact) throw new ApiError(404, "PRODUCTION_NOT_FOUND", "Artifact not found");
+      let anchor: TextAnchor | undefined;
+      if (input.anchor !== undefined) {
+        const { quote, prefix = "", suffix = "" } = input.anchor ?? ({} as TextAnchor);
+        if (typeof quote !== "string" || !quote.trim() || quote.length > 5000) throw invalid("Select the words to comment on");
+        if (typeof prefix !== "string" || typeof suffix !== "string" || prefix.length > 500 || suffix.length > 500)
+          throw invalid("Invalid Anchor");
+        if (artifact.kind !== "text") throw invalid("Only text Artifacts take word Anchors");
+        const text = await readFile(join(production.folder, artifact.path), "utf8");
+        if (!text.includes(quote))
+          throw new ApiError(409, "PRODUCTION_STALE", "Those words are no longer in the Artifact; reload it and select again");
+        anchor = { quote, prefix, suffix };
+      }
+      const now = new Date().toISOString();
+      const thread: Thread = {
+        id: newThreadId(),
+        artifactId: artifact.id,
+        path: artifact.path,
+        status: "open",
+        ...(anchor ? { anchor } : {}),
+        version: artifact.digest,
+        createdAt: now,
+        comments: [{ author: "user", at: now, body }],
+      };
+      await writeThread(production.folder, thread);
+      if (production.conversationId)
+        await runtime.submit(production.conversationId, `thread-${thread.id}`, commentMessage(artifact, thread, body));
+      return thread;
+    },
+
+    /** The user's reply (sent to the agent), or their resolving or reopening a Thread. */
+    async act(id: string, threadId: string, action: { op: "reply"; body: string } | { op: "resolve" | "reopen" }): Promise<Thread> {
+      const production = await summary(row(id));
+      const thread = (await readThreads(production.folder)).find((t) => t.id === threadId);
+      if (!thread) throw new ApiError(404, "PRODUCTION_NOT_FOUND", "Thread not found");
+      if (action.op === "reply") {
+        const body = typeof action.body === "string" ? action.body.trim() : "";
+        if (!body) throw invalid("Write the reply");
+        if (body.length > 20000) throw invalid("Keep the reply under 20,000 characters");
+        const at = new Date().toISOString();
+        thread.comments.push({ author: "user", at, body });
+        await writeThread(production.folder, thread);
+        if (production.conversationId)
+          await runtime.submit(production.conversationId, `thread-${thread.id}-${at}`, replyMessage(thread, body));
+      } else if (action.op === "resolve" || action.op === "reopen") {
+        thread.status = action.op === "resolve" ? "resolved" : "open";
+        await writeThread(production.folder, thread);
+      } else throw invalid("Unknown action");
+      return thread;
     },
 
     close() {
