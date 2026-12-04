@@ -18,16 +18,13 @@ Resolve existing decisions from the request and project files. First classify th
 
 Resolve reusable **production defaults** from explicit project, series, brand, or team guidance before asking for one-off choices. Create the workflow `BRIEF.md` at intake and record each adopted default, its source, and its scope there so every upstream skill can read it before making content or voice decisions; carry the same brief into the HyperFrames project when that project is created. A current request overrides a reusable default. Defaults may cover recurring structure, language and voice, design truth, cover ratios, publishing targets, or terminal presentation, but must not be inferred from an unavailable personal profile. Keep project-specific conventions in project files rather than universalizing them into this skill.
 
-For content-driven work, locate the first missing approved content artifact. A supplied article counts only when the user explicitly confirms it as the content master. Store or adapt it as `content/ARTICLE.md` with this provenance:
+For content-driven work, locate the first missing content artifact. A supplied article counts only when the user explicitly confirms it as the content master. Store or adapt it as `content/ARTICLE.md` with this provenance:
 
 ```yaml
 ---
 source: external
 origin: <URL or path>
 origin_revision: <Git revision, source digest, or captured-at timestamp>
-status: approved
-approved_at: YYYY-MM-DD
-approved_digest: sha256:<digest>
 voice:
   language: ...
   skills: []
@@ -37,19 +34,23 @@ voice:
 ---
 ```
 
-Compute `approved_digest` as SHA-256 of the complete file after removing only the `approved_digest:` line. Do not manufacture an article merely to satisfy the chain for direct-production work; load `/hyperframes` and let its current intent layer own intake and workflow selection.
+Do not manufacture an article merely to satisfy the chain for direct-production work; load `/hyperframes` and let its current intent layer own intake and workflow selection.
 
 When this intake creates or adapts `content/ARTICLE.md`, read [`references/markdown-review.md`](references/markdown-review.md) and present that authoritative Markdown before starting `/to-spec-beats`.
 
 For content-driven work, ask one compact question for any missing production choices:
 
 1. **Presentation:** faceless, footage, screen capture, talking head, or mixed media?
-2. **Collaboration:** scene/storyboard reviews or agent-executed production with final preview?
+2. **Collaboration (outside a Production only):** scene/storyboard reviews or agent-executed production with final preview? In a Boring Video Studio Production the Review Points decide where the work stops.
 3. **Voice:** HyperFrames voice, ListenHub TTS, MiniMax TTS (`minimax-tts`), user recording, or no narration?
 4. **Design:** existing design truth, named direction, or agent-proposed direction?
 5. **Publishing:** which covers, platform adaptations, blog/article variants, subtitles, or social copy are requested, if any?
 
 Record the answers and adopted production defaults in the workflow `BRIEF.md`. In agent-executed work, propose and record a design direction when the user leaves it open. For direct-production work, pass the resolved defaults and any publishing request into the `BRIEF.md` owned by `/hyperframes` rather than repeating the content-chain questions.
+
+## Review Points
+
+The user reviews at four Review Points: What to Say, How It Sounds, Picture, and Whole Video. Follow [Review Points and Gates](references/review-points.md): write no approval fields, check a Gate with the review helper before the first work past its Review Point, and raise a Review Request and stop when a Review Point's Artifacts are ready. Answer the user's Comments in their Threads ([review files](references/review-files.md)).
 
 ## Chain
 
@@ -57,11 +58,11 @@ For `/to-scenes` through `/to-video`, use [the shared project contract](referenc
 
 For content-driven work, start at the first missing or explicitly revised artifact:
 
-1. `/develop-topic` → `content/RESEARCH.md`, experiment reports, and approved `content/TOPIC.md`
-2. `/to-article` → approved `content/ARTICLE.md`
+1. `/develop-topic` → `content/RESEARCH.md`, experiment reports, and `content/TOPIC.md`
+2. `/to-article` → `content/ARTICLE.md`
 3. `/to-spec-beats` → `BEATS.md`
-4. `/to-narration` → `NARRATION.md`
-5. `/to-scenes` → separate `scenes/<scene-id>/SCENE.md` artifacts under [the scene review contract](references/scene-review.md), a `SCENES.md` index, and finished scenes with passed joint narration/visual review in the shared HyperFrames project
+4. `/to-narration` → `NARRATION.md`; Topic, Article and Narration complete **What to Say**: raise its Review Request and stop
+5. `/to-scenes`, once What to Say has passed, → separate `scenes/<scene-id>/SCENE.md` artifacts under [the scene review contract](references/scene-review.md), a `SCENES.md` index, and finished scenes with passed joint narration/visual review in the shared HyperFrames project
 6. `/to-storyboard` → HyperFrames-native `STORYBOARD.md` assembly plan for the finished scenes
 7. `/to-video` → production continuation and Studio review in that project
 
@@ -73,7 +74,7 @@ For revisions to an existing video, start from its current project, review recor
 
 When publishing outputs were requested for content-driven work, open a **publication branch** after the article, narration, and scene direction are stable. Derive cover direction from the approved design truth and scene evidence; derive platform copy, blog/article adaptations, subtitles, and social copy from the approved content and narration. For direct-production work, this wrapper owns the same branch beside `/hyperframes`: open it after the locked source and HyperFrames design direction are stable, deriving copy from that source and covers from that design direction. Record requested outputs, source digests, target platforms or ratios, and output paths in `PUBLISHING.md`. Video production may continue while this branch is prepared, but neither branch may silently invent new claims or a competing visual identity.
 
-When the user begins with an approved complete article, recompute its digest before starting at `/to-spec-beats`. When they begin with later content-driven artifacts, recompute every present artifact digest, require each child to carry the current digest of its immediate parent, and verify that the chain traces to an approved `content/ARTICLE.md`; then resume at the first missing stage. Artifact existence alone is not resumable state. Direct-production inputs bypass this content chain and begin at `/hyperframes`; never reinterpret a locked script as permission to invent an article, thesis, or claims.
+When the user begins with a complete article they confirm as the content master, start at `/to-spec-beats`. When they begin with later content-driven artifacts, recompute every present artifact digest, require each child to carry the current digest of its immediate parent, and read the Gates with the review helper; then resume at the first missing stage, or at the Review Request for a Review Point that has not passed. Artifact existence alone is not resumable state. Direct-production inputs bypass this content chain and begin at `/hyperframes`; never reinterpret a locked script as permission to invent an article, thesis, or claims.
 
 ## Handoff
 
@@ -81,4 +82,4 @@ Presentation and workflow are separate decisions. Collect the presentation inten
 
 ## Done
 
-Content-driven planning is complete when the applicable approved content artifacts, four planning artifacts, and referenced visual evidence agree and satisfy their owners. A content-driven wrapper run is complete when `/to-video` continues the reviewed HyperFrames project with the confirmed voice branch through the selected production workflow, HyperFrames Studio owns the playable timeline review, and any requested publication branch has source-linked outputs recorded in `PUBLISHING.md`. A direct-production run is complete when its `/hyperframes` workflow owns the playable review and this wrapper has recorded any requested publication outputs in `PUBLISHING.md`.
+Content-driven planning is complete when What to Say has passed and the content artifacts, four planning artifacts, and referenced visual evidence agree and satisfy their owners. A content-driven wrapper run is complete when `/to-video` continues the reviewed HyperFrames project with the confirmed voice branch through the selected production workflow, HyperFrames Studio owns the playable timeline review, and any requested publication branch has source-linked outputs recorded in `PUBLISHING.md`. A direct-production run is complete when its `/hyperframes` workflow owns the playable review and this wrapper has recorded any requested publication outputs in `PUBLISHING.md`.

@@ -261,6 +261,22 @@ try {
   await expect(whatToSay.getByRole("button", { name: /^Topic/ }).locator(".state")).toHaveText("Stale", { timeout: 10000 });
   await expect(page.locator(".view h2 .state")).toHaveText("Approval Stale");
 
+  // The agent raises a Review Request with the review helper: it waits in the
+  // Inbox until a Review covers it. What to Say has not passed its Gate.
+  const reviewHelper = resolve("../skills/boring-video/boring-video/scripts/review.mjs");
+  await run(process.execPath, [reviewHelper, "request", "content/ARTICLE.md", "--note", "Tightened as asked."], { cwd: productionPath });
+  const inbox = page.getByRole("region", { name: "Inbox", exact: true });
+  const articleRequest = inbox.getByRole("button", { name: /Review Article/ });
+  await expect(articleRequest).toContainText("Tightened as asked.", { timeout: 10000 });
+  await expect(whatToSay.locator("h3 .gate")).toHaveText("Not passed");
+  await page.screenshot({ path: "test-results/mvp-production-inbox.png" });
+  await articleRequest.click();
+  await expect(page.getByRole("heading", { name: "The article", exact: true })).toBeVisible();
+  await page.locator(".review .toggle").click();
+  await reviewPanel.getByLabel("Review summary", { exact: true }).fill("Better.");
+  await reviewPanel.getByRole("button", { name: "Submit Review", exact: true }).click();
+  await expect(inbox.getByText("Nothing waiting on you.", { exact: true })).toBeVisible();
+
   // Narration recorder: import a Script, edit and reorder Cards, read Card by
   // Card, then reopen the RecordingSession and find the changes persisted.
   await page.goto(`${backend.origin}/record`);
@@ -450,7 +466,7 @@ try {
   await page.screenshot({ path: "test-results/mvp-narration-has-takes.png" });
 
   expect(errors).toEqual([]);
-  console.log("MVP UI smoke passed: first-run setup, preset URL, account options, API-key save/model discovery, default selection, real pi chat, skills context, persisted history, 14 protected built-in skills, 剪辑仔 mode switch and intake, Production mode: Productions folder, start from a Topic with its Brief and agent, live Artifacts by Review Point with Markdown view and Export, a Comment on selected words with its highlight, Thread, agent reply via the review helper and Resolve, the same Threads in the source view and a Comment made there, an Outdated Thread after a rewrite, Draft Comments on two Artifacts submitted as one Review (manifest, Threads), Approve and a Stale Approval after the file changes,narration import/edit/reorder/reopen, stubbed-transport record → Card-bound Take → single-Take playback, and retake → default Selection → explicit re-select → gated export (missing Cards named) → Assembled Audio preview whose exported WAV is byte-identical to the preview (synthetic WAV; real-microphone capture and audio quality remain on-device pending).");
+  console.log("MVP UI smoke passed: first-run setup, preset URL, account options, API-key save/model discovery, default selection, real pi chat, skills context, persisted history, 14 protected built-in skills, 剪辑仔 mode switch and intake, Production mode: Productions folder, start from a Topic with its Brief and agent, live Artifacts by Review Point with Markdown view and Export, a Comment on selected words with its highlight, Thread, agent reply via the review helper and Resolve, the same Threads in the source view and a Comment made there, an Outdated Thread after a rewrite, Draft Comments on two Artifacts submitted as one Review (manifest, Threads), Approve and a Stale Approval after the file changes, a helper-raised Review Request in the Inbox cleared by a Review,narration import/edit/reorder/reopen, stubbed-transport record → Card-bound Take → single-Take playback, and retake → default Selection → explicit re-select → gated export (missing Cards named) → Assembled Audio preview whose exported WAV is byte-identical to the preview (synthetic WAV; real-microphone capture and audio quality remain on-device pending).");
 } finally {
   await browser?.close();
   await backend?.close();

@@ -14,4 +14,4 @@ npx skills add sugarforever/boring-video-studio --skill learn-writing-taste
 
 After reviewing a draft, invoke `$learn-writing-taste` in the chat containing your corrections. It proposes reusable rules with evidence, reasons when stated, and scopes such as language, article prose, or spoken narration. Approve all candidates or selected IDs to save them in `WRITING-TASTE.md` (or an existing authoritative profile) and add an `AGENTS.md` loading pointer.
 
-The article and narration stages read the linked profile for future drafts. Source content and approval metadata remain unchanged. Invoke `$learn-writing-taste prune` to review duplicates, conflicting scopes, and obsolete rules before approving maintenance changes.
+The article and narration stages read the linked profile for future drafts. Source content and review files remain unchanged. Invoke `$learn-writing-taste prune` to review duplicates, conflicting scopes, and obsolete rules before approving maintenance changes.

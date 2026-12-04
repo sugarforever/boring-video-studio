@@ -4,7 +4,7 @@ Use one project from scene implementation through export. `/to-scenes` finishes 
 
 ## Shared project state
 
-Keep a review manifest with project path, revision, selected HyperFrames route, delivery dimensions, and:
+Keep a project review manifest with project path, revision, selected HyperFrames route, delivery dimensions, and the items below. It holds your technical review state only. It is not the Production's `review/manifest.json`, and it never records the user's approval ([Review Points and Gates](review-points.md)).
 
 - planning-source digests and scene-to-composition/frame mapping;
 - composition and asset digests, delivery durations, local shot/cue timings, and parity-check timestamps;
@@ -40,7 +40,7 @@ Use the existing HyperFrames preview capabilities where sufficient; add the miss
 
 Present scene artifacts under the scene artifact contract. Play every scene at delivery size and normal speed, reviewing content suitability/accuracy, visual explanation, metaphor, density, legibility, cue alignment, and readable holds. Play scenes consecutively to judge repetition, continuity, and rhythm before planning final joins. This sequence review covers the scenes; final transition playback belongs to assembly.
 
-Record actual reviewed intervals, source revision, audio/timing basis, content/visual findings, limitations, reviewer, and `pending`, `changes_requested`, `stale`, or `passed` decisions. A pass requires finished scene internals, delivery assets/audio or declared silence, verified local timing, and resolved content/visual findings. Apply the scene artifact contract’s collaboration gate. Keep these technical/content review decisions separate from explicit author approval.
+Record actual reviewed intervals, source revision, audio/timing basis, content/visual findings, limitations, reviewer, and `pending`, `changes_requested`, `stale`, or `passed` decisions. A pass requires finished scene internals, delivery assets/audio or declared silence, verified local timing, and resolved content/visual findings. Apply the scene artifact contract’s collaboration gate. Keep these technical/content review decisions separate from the user's Approval, which only Boring Video Studio records; a passed scene review gate does not pass the Picture Review Point.
 
 The gate passes when every scene and the consecutive sequence have current passed decisions. A visual-only checkpoint leaves the joint review pending. Findings return to the owning content artifact or composition; refresh digests, affected audio/cues, and review decisions before advancing. Evaluate whether a decision remains current from its scene-specific review inputs under the scene artifact contract, rather than from a changed global revision alone.
 

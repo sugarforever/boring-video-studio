@@ -6,7 +6,7 @@ disable-model-invocation: true
 
 # Learn writing taste
 
-Turn the user's article and narration corrections into durable writing rules. The output is a project writing profile and an `AGENTS.md` pointer; the source articles, scripts, and their approval metadata stay untouched.
+Turn the user's article and narration corrections into durable writing rules. The output is a project writing profile and an `AGENTS.md` pointer; the source articles, scripts, and their review files stay untouched.
 
 Adapted from [Emil Kowalski's learn-taste](https://github.com/emilkowalski/skills/tree/main/skills/learn-taste): collect evidence, generalize narrowly, propose rules, then persist approved items.
 

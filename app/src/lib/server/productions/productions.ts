@@ -15,11 +15,13 @@ import {
   type Review,
   type StartingPoint,
   type TextAnchor,
+  type GateState,
+  type ReviewRequest,
   type Thread,
   type Verdict,
 } from "$lib/productions";
 import { locate } from "$lib/anchors";
-import { MANIFEST, newDraftId, newReviewId, readManifest, writeManifest } from "./review";
+import { MANIFEST, gateReady, gateStates, newDraftId, newReviewId, readManifest, readRequests, writeManifest } from "./review";
 import { listArtifacts, loadDeclaration } from "./artifacts";
 import { newThreadId, readThreads, threadPath, writeThread } from "./threads";
 
@@ -126,7 +128,26 @@ const VERDICT_INSTRUCTIONS: Record<Verdict, string> = {
   comment: "Comments only, with no Verdict: reply in each Thread, and revise only where a Comment asks for it.",
 };
 
-function reviewMessage(review: Review, artifacts: ProductionArtifact[], threads: Thread[]) {
+/** One line per Review Point: passed, or what still holds it back. */
+export function gateSummary(gates: GateState[], labels: Record<string, string>) {
+  return gates.map((gate) => {
+    if (gate.passed) return `- ${gate.label}: passed`;
+    const waiting = [
+      ...gate.missing.map((id) => `${labels[id] ?? id} (missing)`),
+      ...gate.artifacts
+        .filter((a) => a.approval !== "current")
+        .map((a) => `${labels[a.id] ?? a.id} (${a.approval === "stale" ? "Approval Stale" : "not approved"})`),
+    ];
+    return `- ${gate.label}: closed${waiting.length ? `, waiting for ${waiting.join(", ")}` : ""}`;
+  });
+}
+
+function reviewMessage(
+  review: Review,
+  artifacts: ProductionArtifact[],
+  threads: Thread[],
+  context: { gates: GateState[]; answers: ReviewRequest[]; labels: Record<string, string> },
+) {
   const count = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
   const lines = [
     `[Review] ${VERDICT_LABELS[review.verdict]}: ${count(threads.length, "Comment")} on ${count(artifacts.length, "Artifact")}`,
@@ -146,7 +167,14 @@ function reviewMessage(review: Review, artifacts: ProductionArtifact[], threads:
         "",
       );
   }
-  lines.push(VERDICT_INSTRUCTIONS[review.verdict]);
+  for (const request of context.answers) lines.push(`This Review answers Review Request ${request.id}.`);
+  lines.push(
+    "",
+    "Gates (move past a Review Point for the first time only when it has passed; Revisions are always allowed):",
+    ...gateSummary(context.gates, context.labels),
+    "",
+    VERDICT_INSTRUCTIONS[review.verdict],
+  );
   if (threads.length)
     lines.push(`Answer in each Thread from this Production's folder: ${reviewHelperCommand()} reply <thread-id> "<your reply>"`);
   lines.push(`The Review is recorded in ${MANIFEST}.`);
@@ -296,6 +324,7 @@ export function openProductions(options: { runtime: ProductionRuntime }) {
     const artifacts = await listArtifacts(production.folder, production.startingPoint, declaration);
     return {
       reviewPoints: declaration.reviewPoints,
+      gates: gateStates(declaration, production.startingPoint, artifacts, manifest),
       artifacts: artifacts.map((artifact) => {
         const reviewed = manifest.reviewed[artifact.id];
         const approval = manifest.approvals[artifact.id];
@@ -496,6 +525,13 @@ export function openProductions(options: { runtime: ProductionRuntime }) {
       return thread;
     },
 
+    /** Everything waiting on the user: Review Requests no submitted Review has answered yet. */
+    async inbox(id: string): Promise<{ requests: ReviewRequest[] }> {
+      const production = await summary(row(id));
+      const manifest = await readManifest(production.folder);
+      return { requests: (await readRequests(production.folder)).filter((request) => !manifest.answered[request.id]) };
+    },
+
     /** The user's pending Review (Draft Comments) and the submitted Reviews, newest last. */
     async review(id: string): Promise<{ drafts: DraftComment[]; reviews: Review[] }> {
       const production = await summary(row(id));
@@ -558,6 +594,7 @@ export function openProductions(options: { runtime: ProductionRuntime }) {
 
       return exclusive(production.folder, async () => {
         const drafts = draftsOf(id);
+        const declaration = await loadDeclaration();
         const { artifacts } = await catalog(production);
         // What the Review covers: the Artifacts the user named, with the
         // version they saw, then any other Artifact a Draft Comment is on.
@@ -584,7 +621,11 @@ export function openProductions(options: { runtime: ProductionRuntime }) {
         const manifest = await readManifest(production.folder);
         const now = new Date().toISOString();
         const threads: Thread[] = [];
+        // Threads keep the order the Draft Comments were written in: each is
+        // created when its Comment was written, strictly after the one before.
+        let last = 0;
         for (const draft of drafts) {
+          last = Math.max(Date.parse(draft.createdAt) || 0, last + 1);
           const thread: Thread = {
             id: newThreadId(),
             artifactId: draft.artifactId,
@@ -592,7 +633,7 @@ export function openProductions(options: { runtime: ProductionRuntime }) {
             status: "open",
             ...(draft.anchor ? { anchor: draft.anchor } : {}),
             version: draft.version,
-            createdAt: now,
+            createdAt: new Date(last).toISOString(),
             comments: [{ author: "user", at: now, body: draft.body }],
           };
           await writeThread(production.folder, thread);
@@ -614,6 +655,22 @@ export function openProductions(options: { runtime: ProductionRuntime }) {
           for (const other of artifacts) if (artifact.inputs.includes(other.declaredId)) inputs[other.id] = other.digest;
           manifest.approvals[artifact.id] = { digest, inputs, approvedAt: now, reviewId: review.id };
         }
+        // A Review Point passes for the first time once all of it is approved as it is now.
+        const gates = gateStates(declaration, production.startingPoint, artifacts, manifest);
+        for (const gate of Object.values(gates))
+          if (!gate.passed && gateReady(gate)) {
+            manifest.gates[gate.id] = { passedAt: now, reviewId: review.id };
+            Object.assign(gate, { passed: true, passedAt: now });
+          }
+        // A Review Request is answered once every Artifact it names has been
+        // reviewed since it was raised, in this Review or earlier ones.
+        const answers = (await readRequests(production.folder)).filter(
+          (request) =>
+            !manifest.answered[request.id] &&
+            request.artifacts.some((a) => covered.has(a.id)) &&
+            request.artifacts.every((a) => (manifest.reviewed[a.id]?.at ?? "") >= request.createdAt),
+        );
+        for (const request of answers) manifest.answered[request.id] = { reviewId: review.id, at: now };
         await writeManifest(production.folder, manifest);
         db.prepare(`DELETE FROM draft_comments WHERE production_id=? AND id IN (${drafts.map(() => "?").join(",") || "NULL"})`).run(
           id,
@@ -623,7 +680,14 @@ export function openProductions(options: { runtime: ProductionRuntime }) {
           await runtime.submit(
             production.conversationId,
             `review-${review.id}`,
-            reviewMessage(review, [...covered.values()].map((c) => c.artifact), threads),
+            reviewMessage(review, [...covered.values()].map((c) => c.artifact), threads, {
+              gates: Object.values(gates),
+              answers,
+              labels: {
+                ...Object.fromEntries(declaration.artifacts.map((d) => [d.id, d.label])),
+                ...Object.fromEntries(artifacts.map((a) => [a.id, a.label])),
+              },
+            }),
           );
         return review;
       });

@@ -14,8 +14,9 @@
   import ArtifactList from "$lib/components/production/ArtifactList.svelte";
   import ArtifactView from "$lib/components/production/ArtifactView.svelte";
   import ReviewPanel from "$lib/components/production/ReviewPanel.svelte";
+  import Inbox from "$lib/components/production/Inbox.svelte";
   import { api } from "$lib/client";
-  import type { DraftComment, ProductionArtifacts, ProductionSummary } from "$lib/productions";
+  import type { DraftComment, ProductionArtifacts, ProductionSummary, ReviewRequest } from "$lib/productions";
   import type { ConversationSnapshot } from "$lib/contracts";
 
   let productions = $state<ProductionSummary[]>([]);
@@ -44,6 +45,8 @@
   const artifact = $derived(catalog?.artifacts.find((a) => a.id === artifactId));
   /** The user's pending Review, across every Artifact of the Production. */
   let drafts = $state<DraftComment[]>([]);
+  /** Review Requests waiting on the user. */
+  let requests = $state<ReviewRequest[]>([]);
 
   async function loadReview() {
     const id = selectedId;
@@ -62,9 +65,13 @@
     const own = generation;
     if (!id) return;
     try {
-      const next: ProductionArtifacts = await api(`/api/productions/${id}/artifacts`);
+      const [next, inbox]: [ProductionArtifacts, { requests: ReviewRequest[] }] = await Promise.all([
+        api(`/api/productions/${id}/artifacts`),
+        api(`/api/productions/${id}/inbox`),
+      ]);
       if (own !== generation || id !== selectedId) return;
       catalog = next;
+      requests = inbox.requests;
       if (!artifactId || !next.artifacts.some((a) => a.id === artifactId)) artifactId = next.artifacts[0]?.id;
     } catch (e) {
       if (own === generation) error = (e as Error).message;
@@ -103,6 +110,7 @@
     catalog = undefined;
     artifactId = undefined;
     drafts = [];
+    requests = [];
     agentOpen = false;
     error = "";
     syncUrl();
@@ -295,7 +303,10 @@
           <p class="muted">Loading the Artifacts…</p>
         {:else}
           <div class="workspace">
-            <ArtifactList {catalog} selected={artifactId} onselect={(id) => (artifactId = id)} />
+            <div class="side">
+              <Inbox {requests} artifacts={catalog.artifacts} onselect={(id) => (artifactId = id)} />
+              <ArtifactList {catalog} selected={artifactId} onselect={(id) => (artifactId = id)} />
+            </div>
             {#if artifact}
               <ArtifactView
                 productionId={selected.id}
@@ -462,6 +473,12 @@
     display: flex;
     align-items: center;
     gap: 12px;
+  }
+  .side {
+    display: grid;
+    gap: 14px;
+    align-content: start;
+    min-width: 0;
   }
   .title-line h1 {
     flex: 1;

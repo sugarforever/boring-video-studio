@@ -80,6 +80,31 @@ export type Approval = {
   reviewId: string;
 };
 
+/** The agent's notice that Artifacts are ready for review, raised with the review helper. */
+export type ReviewRequest = {
+  id: string;
+  /** The Artifacts to review, with their version when the Request was raised. */
+  artifacts: { id: string; path: string; digest: string }[];
+  note?: string;
+  createdAt: string;
+};
+
+/**
+ * Whether the agent may move past a Review Point for the first time: passed
+ * once every Artifact declared for it is present and has a current Approval,
+ * and passed for good after that (Gates never block Revisions).
+ */
+export type GateState = {
+  id: string;
+  label: string;
+  passed: boolean;
+  passedAt?: string;
+  /** The Review Point's Artifacts present now, and where each one's Approval stands. */
+  artifacts: { id: string; path: string; approval: "current" | "stale" | "none" }[];
+  /** Declared Artifacts of the Review Point that do not exist yet. */
+  missing: string[];
+};
+
 export type ArtifactReview = {
   /** Digest of the version the user last submitted a Review on. */
   reviewedVersion?: string;
@@ -87,7 +112,12 @@ export type ArtifactReview = {
   approval?: { at: string; stale: boolean };
 };
 
-export type ProductionArtifacts = { reviewPoints: ReviewPoint[]; artifacts: ProductionArtifact[] };
+export type ProductionArtifacts = {
+  reviewPoints: ReviewPoint[];
+  artifacts: ProductionArtifact[];
+  /** Each Review Point's Gate, by Review Point id. */
+  gates: Record<string, GateState>;
+};
 
 /** Where a text Comment points: the quoted words of the Markdown source, with context. */
 export type TextAnchor = { quote: string; prefix: string; suffix: string };

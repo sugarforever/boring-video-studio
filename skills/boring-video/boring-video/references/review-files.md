@@ -54,14 +54,37 @@ The agent's reply.
   },
   "reviewed": {
     "topic": { "digest": "<SHA-256 reviewed>", "at": "…", "reviewId": "r…" }
+  },
+  "gates": {
+    "what-to-say": { "passedAt": "…", "reviewId": "r…" }
+  },
+  "answered": {
+    "q1a2b3c4d": { "reviewId": "r…", "at": "…" }
   }
 }
 ```
 
 - `verdict` is `approve`, `request_changes` or `comment` (Comment only).
+- `gates` lists each Review Point the user passed for the first time (see [review-points.md](review-points.md)). A passed Gate stays passed.
+- `answered` lists the Review Requests the user's Reviews have answered.
 - An Approval holds only while the Artifact's SHA-256 still equals its `digest`. Once the file changes, the Approval is Stale and the Artifact needs review again.
 - Only the user's Approve creates an Approval. Never write approval fields anywhere: not in this file, and not in an Artifact's front matter.
 - The user's unsent Draft Comments are not in the Production folder. You see a Review only once it is submitted, as one message listing every Comment, the Verdict and the summary.
+
+## Review Requests
+
+A Review Request is the agent's notice that Artifacts are ready for review. Raise one with the review helper, which writes `review/requests/<request-id>.json` (an id like `q1a2b3c4d`):
+
+```json
+{
+  "id": "q1a2b3c4d",
+  "artifacts": [{ "id": "topic", "path": "content/TOPIC.md", "digest": "<SHA-256 when raised>" }],
+  "note": "What changed and what to look at",
+  "createdAt": "2026-12-04T10:00:00.000Z"
+}
+```
+
+It waits in the user's Inbox until each Artifact it names has been reviewed since it was raised. Boring Video Studio then records it under `answered`.
 
 ## The review helper
 
@@ -70,6 +93,9 @@ Run it from the Production folder with Node:
 ```bash
 node <skill>/scripts/review.mjs threads [--json] [--artifact <id or path>] [--status open|resolved]
 node <skill>/scripts/review.mjs reply <thread-id> "<reply>"
+node <skill>/scripts/review.mjs gates [--json]
+node <skill>/scripts/review.mjs request <artifact id or path>... [--note "<note>"]
+node <skill>/scripts/review.mjs request --review-point <id> [--note "<note>"]
 ```
 
-Use `-` as the reply to read it from standard input. Reply in the Thread when you act on a Comment, disagree with it, or need to ask something; revise the Artifact itself for any change the Comment asks for. Never edit Thread files by hand and never change their `status`.
+Use `-` as the reply to read it from standard input. Reply in the Thread when you act on a Comment, disagree with it, or need to ask something; revise the Artifact itself for any change the Comment asks for. Never edit Thread files by hand and never change their `status`. `gates` reports each Review Point as passed or closed, how each of its Artifacts stands (approved, Approval Stale, not approved) and which declared Artifacts are missing. There is no command to approve or resolve: only the user does that.

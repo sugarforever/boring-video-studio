@@ -24,7 +24,15 @@
 <nav class="artifacts" aria-label="Artifacts">
   {#each groups as group (group.id)}
     <section aria-label={group.label}>
-      <h3>{group.label}</h3>
+      <h3>
+        {group.label}
+        {#if catalog.gates?.[group.id]}
+          {@const gate = catalog.gates[group.id]}
+          <span class="gate" class:passed={gate.passed} title={gate.passed ? "The agent may move past this Review Point" : "The agent stops here until you approve all of it"}>
+            {gate.passed ? "Passed" : "Not passed"}
+          </span>
+        {/if}
+      </h3>
       {#if !group.artifacts.length}
         <p class="muted">Nothing yet</p>
       {/if}
@@ -95,6 +103,20 @@
   button:hover,
   button.active {
     background: #efefec !important;
+  }
+  h3 .gate {
+    margin-left: 6px;
+    padding: 0 6px;
+    border-radius: 999px;
+    background: #efefec;
+    color: var(--muted);
+    font-size: 10px;
+    letter-spacing: 0;
+    text-transform: none;
+  }
+  h3 .gate.passed {
+    background: #e6f4ea;
+    color: #1e6b34;
   }
   .label {
     flex: 1;
