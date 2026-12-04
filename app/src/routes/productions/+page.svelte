@@ -13,8 +13,9 @@
   import AgentPanel from "$lib/components/cut/AgentPanel.svelte";
   import ArtifactList from "$lib/components/production/ArtifactList.svelte";
   import ArtifactView from "$lib/components/production/ArtifactView.svelte";
+  import ReviewPanel from "$lib/components/production/ReviewPanel.svelte";
   import { api } from "$lib/client";
-  import type { ProductionArtifacts, ProductionSummary } from "$lib/productions";
+  import type { DraftComment, ProductionArtifacts, ProductionSummary } from "$lib/productions";
   import type { ConversationSnapshot } from "$lib/contracts";
 
   let productions = $state<ProductionSummary[]>([]);
@@ -41,6 +42,20 @@
   let refreshTimer: ReturnType<typeof setTimeout> | undefined;
   let generation = 0;
   const artifact = $derived(catalog?.artifacts.find((a) => a.id === artifactId));
+  /** The user's pending Review, across every Artifact of the Production. */
+  let drafts = $state<DraftComment[]>([]);
+
+  async function loadReview() {
+    const id = selectedId;
+    if (!id) return;
+    const next: { drafts: DraftComment[] } = await api(`/api/productions/${id}/review`);
+    if (id === selectedId) drafts = next.drafts;
+  }
+
+  /** After a Draft Comment is added or discarded, or a Review submitted. */
+  async function reviewChanged() {
+    await Promise.all([loadReview(), refreshArtifacts()]);
+  }
 
   async function refreshArtifacts() {
     const id = selectedId;
@@ -87,10 +102,14 @@
     selectedId = id;
     catalog = undefined;
     artifactId = undefined;
+    drafts = [];
     agentOpen = false;
     error = "";
     syncUrl();
-    if (id) scheduleRefresh(0);
+    if (id) {
+      scheduleRefresh(0);
+      loadReview().catch((e) => (error = (e as Error).message));
+    }
     else clearTimeout(refreshTimer);
   }
 
@@ -257,6 +276,9 @@
       <header class="head">
         <div class="title-line">
           <h1>{selected.title}</h1>
+          {#if selected.conversationId && catalog}
+            <ReviewPanel productionId={selected.id} artifacts={catalog.artifacts} current={artifact} {drafts} onchange={reviewChanged} />
+          {/if}
           <button type="button" class="agent-toggle" onclick={() => (agentOpen = true)} aria-expanded={agentOpen}>
             <MessageSquare size={14} />Agent
           </button>
@@ -275,7 +297,12 @@
           <div class="workspace">
             <ArtifactList {catalog} selected={artifactId} onselect={(id) => (artifactId = id)} />
             {#if artifact}
-              <ArtifactView productionId={selected.id} {artifact} />
+              <ArtifactView
+                productionId={selected.id}
+                {artifact}
+                drafts={drafts.filter((d) => d.artifactId === artifact.id)}
+                onreviewchange={reviewChanged}
+              />
             {:else}
               <p class="muted">The Artifacts the agent writes appear here as it writes them.</p>
             {/if}
@@ -435,6 +462,10 @@
     display: flex;
     align-items: center;
     gap: 12px;
+  }
+  .title-line h1 {
+    flex: 1;
+    min-width: 0;
   }
   .folder {
     margin: 0;

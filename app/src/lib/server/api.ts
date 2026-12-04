@@ -56,6 +56,7 @@ const publicErrors: Record<string, [number, string]> = {
   PRODUCTION_INVALID: [400, "Invalid Production request"],
   PRODUCTION_STALE: [409, "The Artifact changed; reload it and try again"],
   PRODUCTION_DECLARATION: [500, "The skill package's Artifact declaration could not be read"],
+  PRODUCTION_REVIEW_UNREADABLE: [500, "review/manifest.json is not a review manifest; fix or move it to continue"],
   PRODUCTION_NO_MODEL: [409, "Choose a default provider and model in Settings → Providers before starting a Production"],
   BUSY: [409, "Conversation is busy"],
   NOT_QUEUED: [409, "This message has already left the queue"],

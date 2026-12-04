@@ -38,7 +38,10 @@
           onclick={() => onselect(artifact.id)}
         >
           <Icon size={14} aria-hidden="true" />
-          <span>{artifact.label}</span>
+          <span class="label">{artifact.label}</span>
+          {#if artifact.review?.approval}
+            <span class="state" class:stale={artifact.review.approval.stale}>{artifact.review.approval.stale ? "Stale" : "Approved"}</span>
+          {/if}
         </button>
       {/each}
     </section>
@@ -92,5 +95,25 @@
   button:hover,
   button.active {
     background: #efefec !important;
+  }
+  .label {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    text-align: left;
+  }
+  .state {
+    padding: 0 6px;
+    border-radius: 999px;
+    background: #e6f4ea;
+    color: #1e6b34;
+    font-size: 10.5px;
+    font-weight: 600;
+  }
+  .state.stale {
+    background: #fdf1dc;
+    color: #8a5a00;
   }
 </style>

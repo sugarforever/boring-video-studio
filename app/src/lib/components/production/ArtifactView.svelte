@@ -5,13 +5,25 @@
   // exported as its own file.
   import { tick } from "svelte";
   import MarkdownIt from "markdown-it";
-  import { Download, MessageSquarePlus } from "@lucide/svelte";
+  import { Download, MessageSquarePlus, X } from "@lucide/svelte";
   import ThreadCard from "./ThreadCard.svelte";
   import { api } from "$lib/client";
   import { anchorFor, highlight, locate, mapRendered, selectionToSource, type Segment } from "$lib/text-anchors";
-  import type { ProductionArtifact, TextAnchor, Thread } from "$lib/productions";
+  import type { DraftComment, ProductionArtifact, TextAnchor, Thread } from "$lib/productions";
 
-  let { productionId, artifact }: { productionId: string; artifact: ProductionArtifact } = $props();
+  let {
+    productionId,
+    artifact,
+    drafts = [],
+    onreviewchange,
+  }: {
+    productionId: string;
+    artifact: ProductionArtifact;
+    /** Draft Comments on this Artifact in the user's pending Review. */
+    drafts?: DraftComment[];
+    /** A Draft Comment was added or discarded. */
+    onreviewchange?: () => Promise<void>;
+  } = $props();
 
   const md = new MarkdownIt({ html: false, linkify: false });
   // Images would fetch from wherever the agent pointed them; show their text instead.
@@ -53,8 +65,8 @@
   let segments: Segment[] = [];
 
   /** A Comment being written: on selected words, or on the whole Artifact. */
-  let draft = $state<{ anchor?: TextAnchor } | undefined>();
-  let draftBody = $state("");
+  let composer = $state<{ anchor?: TextAnchor } | undefined>();
+  let composerBody = $state("");
   let sending = $state(false);
   /** Where the floating "Comment" button sits, over the current selection. */
   let selection = $state<{ anchor: TextAnchor; top: number; left: number } | undefined>();
@@ -112,7 +124,7 @@
   $effect(() => {
     void artifact.id;
     threads = [];
-    draft = undefined;
+    composer = undefined;
     selection = undefined;
     let timer: ReturnType<typeof setTimeout>;
     let stopped = false;
@@ -127,11 +139,20 @@
     };
   });
 
-  // Draw the document, then the highlights of every Thread whose words are found.
+  // A submitted Review turns Draft Comments into Threads: show them right away.
+  let draftCount = 0;
+  $effect(() => {
+    const count = drafts.length;
+    if (count < draftCount) void loadThreads().catch(() => {});
+    draftCount = count;
+  });
+
+  // Draw the document, then the highlights of every Thread and Draft Comment whose words are found.
   $effect(() => {
     const el = documentEl;
     const source = text;
     const all = threads;
+    const pending = drafts;
     const mode = view;
     if (!el || source === undefined) return;
     el.innerHTML = mode === "source" ? sourceRows(source) : render(source);
@@ -146,7 +167,14 @@
       if (thread.status === "open" || filter !== "open") ranges.push({ id: thread.id, ...at });
     }
     located = found;
+    for (const draft of pending) {
+      const at = draft.anchor && locate(source, draft.anchor);
+      if (at) ranges.push({ id: draft.id, ...at });
+    }
     highlight(segments, ranges);
+    // Marks that only Draft Comments cover show as pending.
+    for (const mark of el.querySelectorAll<HTMLElement>("mark.anchor"))
+      mark.classList.toggle("draft", (mark.dataset.threads ?? "").split(" ").every((id) => id.startsWith("d")));
     // highlight() split text nodes; map again for new selections.
     segments = mapRendered(el, source);
   });
@@ -189,29 +217,35 @@
     document.getElementById(`thread-${id}`)?.scrollIntoView({ behavior: "smooth", block: "nearest" });
   }
 
-  async function startDraft(anchor?: TextAnchor) {
-    draft = anchor ? { anchor } : {};
-    draftBody = "";
+  async function compose(anchor?: TextAnchor) {
+    composer = anchor ? { anchor } : {};
+    composerBody = "";
     selection = undefined;
     window.getSelection()?.removeAllRanges();
     await tick();
-    document.getElementById("comment-draft")?.focus();
+    document.getElementById("comment-composer")?.focus();
   }
 
-  async function send() {
-    if (!draft) return;
+  /** Send the Comment to the agent now, or keep it as a Draft Comment in the pending Review. */
+  async function send(mode: "now" | "review") {
+    if (!composer) return;
     sending = true;
     error = "";
     try {
-      await api(`/api/productions/${productionId}/threads`, {
+      const comment = {
         artifactId: artifact.id,
-        body: draftBody,
-        ...(draft.anchor ? { anchor: draft.anchor } : {}),
-      });
-      draft = undefined;
-      draftBody = "";
-      filter = filter === "resolved" ? "open" : filter;
-      await loadThreads();
+        body: composerBody,
+        ...(composer.anchor ? { anchor: composer.anchor } : {}),
+      };
+      if (mode === "review") await api(`/api/productions/${productionId}/review/drafts`, comment);
+      else await api(`/api/productions/${productionId}/threads`, comment);
+      composer = undefined;
+      composerBody = "";
+      if (mode === "review") await onreviewchange?.();
+      else {
+        filter = filter === "resolved" ? "open" : filter;
+        await loadThreads();
+      }
     } catch (e) {
       error = (e as Error).message;
     } finally {
@@ -228,11 +262,16 @@
 <article class="view" aria-label={artifact.label}>
   <header>
     <div>
-      <h2>{artifact.label}</h2>
+      <h2>
+        {artifact.label}
+        {#if artifact.review?.approval}
+          <span class="state" class:stale={artifact.review.approval.stale}>{artifact.review.approval.stale ? "Approval Stale" : "Approved"}</span>
+        {/if}
+      </h2>
       <p class="muted"><code>{artifact.path}</code></p>
     </div>
     <div class="head-actions">
-      <button type="button" class="ghost" onclick={() => startDraft()}><MessageSquarePlus size={14} />Comment on the whole Artifact</button>
+      <button type="button" class="ghost" onclick={() => compose()}><MessageSquarePlus size={14} />Comment on the whole Artifact</button>
       <a class="export" href={`${fileUrl}?download=1`} download>
         <Download size={14} />Export{artifact.kind === "text" ? " Markdown" : ""}
       </a>
@@ -266,7 +305,7 @@
             class="comment-on-selection"
             style={`top:${selection.top}px;left:${selection.left}px`}
             onmousedown={(event) => event.preventDefault()}
-            onclick={() => startDraft(selection!.anchor)}
+            onclick={() => compose(selection!.anchor)}
           >
             <MessageSquarePlus size={14} />Comment
           </button>
@@ -279,21 +318,22 @@
     </div>
 
     <aside class="threads" aria-label="Threads">
-      {#if draft}
+      {#if composer}
         <form
-          class="draft"
+          class="composer"
           onsubmit={(event) => {
             event.preventDefault();
-            void send();
+            void send("review");
           }}
         >
-          {#if draft.anchor}<blockquote>{draft.anchor.quote}</blockquote>{:else}<p class="muted">On the whole Artifact</p>{/if}
-          <textarea id="comment-draft" bind:value={draftBody} rows="3" placeholder="Your Comment…" aria-label="Comment"></textarea>
-          <div class="draft-actions">
-            <button type="submit" class="primary" disabled={sending || !draftBody.trim()}>Send Comment</button>
-            <button type="button" onclick={() => (draft = undefined)}>Cancel</button>
+          {#if composer.anchor}<blockquote>{composer.anchor.quote}</blockquote>{:else}<p class="muted">On the whole Artifact</p>{/if}
+          <textarea id="comment-composer" bind:value={composerBody} rows="3" placeholder="Your Comment…" aria-label="Comment"></textarea>
+          <div class="composer-actions">
+            <button type="submit" class="primary" disabled={sending || !composerBody.trim()}>Add to Review</button>
+            <button type="button" disabled={sending || !composerBody.trim()} onclick={() => send("now")}>Send Comment</button>
+            <button type="button" onclick={() => (composer = undefined)}>Cancel</button>
           </div>
-          <p class="muted hint">Sent to the agent on its own.</p>
+          <p class="muted hint">Add to Review keeps it until you submit your Review. Send Comment sends it to the agent on its own now.</p>
         </form>
       {/if}
       <div class="filters" role="group" aria-label="Show Threads">
@@ -305,6 +345,28 @@
       {#if !shown.length}
         <p class="muted empty">{threads.length ? "No Threads here." : "Select words in the text to comment on them."}</p>
       {/if}
+      {#each drafts as pendingDraft (pendingDraft.id)}
+        <article class="pending" aria-label={`Draft Comment ${pendingDraft.id}`}>
+          <div class="pending-head">
+            <span class="badge">Pending</span>
+            <button
+              type="button"
+              class="discard"
+              aria-label={`Discard Draft Comment ${pendingDraft.id}`}
+              onclick={async () => {
+                try {
+                  await api(`/api/productions/${productionId}/review/drafts/${pendingDraft.id}`, undefined, "DELETE");
+                  await onreviewchange?.();
+                } catch (e) {
+                  error = (e as Error).message;
+                }
+              }}><X size={13} /></button
+            >
+          </div>
+          {#if pendingDraft.anchor}<blockquote>{pendingDraft.anchor.quote}</blockquote>{:else}<p class="muted whole">On the whole Artifact</p>{/if}
+          <p>{pendingDraft.body}</p>
+        </article>
+      {/each}
       {#each shown as thread (thread.id)}
         <ThreadCard
           {thread}
@@ -468,6 +530,11 @@
   .markdown :global(mark.anchor.overlap) {
     background: rgb(242 160 40 / 0.45);
   }
+  .markdown :global(mark.anchor.draft) {
+    background: transparent;
+    border-bottom: 2px dashed #d9b44a;
+    border-radius: 0;
+  }
   .markdown :global(mark.anchor.focused) {
     background: rgb(242 201 76 / 0.8);
   }
@@ -517,7 +584,64 @@
     margin: 0;
     font-size: 12.5px;
   }
-  .draft {
+  .state {
+    margin-left: 6px;
+    padding: 1px 8px;
+    border-radius: 999px;
+    background: #e6f4ea;
+    color: #1e6b34;
+    font-size: 11.5px;
+    font-weight: 600;
+    vertical-align: middle;
+  }
+  .state.stale {
+    background: #fdf1dc;
+    color: #8a5a00;
+  }
+  .pending {
+    display: grid;
+    gap: 6px;
+    padding: 10px 12px;
+    border: 1px dashed #d9b44a;
+    border-radius: 10px;
+    background: #fffdf5;
+    font-size: 13px;
+  }
+  .pending p {
+    margin: 0;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+  .pending blockquote {
+    margin: 0;
+    padding: 0 8px;
+    border-left: 3px solid #f2c94c;
+    color: var(--muted);
+    white-space: pre-wrap;
+  }
+  .pending .whole {
+    font-size: 12px;
+  }
+  .pending-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  .badge {
+    padding: 1px 8px;
+    border-radius: 999px;
+    background: #f2c94c;
+    color: #3d3000;
+    font-size: 11px;
+    font-weight: 700;
+  }
+  .discard {
+    min-height: 0 !important;
+    padding: 2px !important;
+    border: 0 !important;
+    background: transparent !important;
+  }
+  .composer {
     display: grid;
     gap: 8px;
     padding: 12px;
@@ -525,7 +649,7 @@
     border-radius: 10px;
     background: white;
   }
-  .draft blockquote {
+  .composer blockquote {
     margin: 0;
     padding: 2px 8px;
     border-left: 3px solid #f2c94c;
@@ -533,15 +657,15 @@
     font-size: 13px;
     white-space: pre-wrap;
   }
-  .draft p {
+  .composer p {
     margin: 0;
     font-size: 12px;
   }
-  .draft textarea {
+  .composer textarea {
     width: 100%;
     box-sizing: border-box;
   }
-  .draft-actions {
+  .composer-actions {
     display: flex;
     gap: 6px;
   }

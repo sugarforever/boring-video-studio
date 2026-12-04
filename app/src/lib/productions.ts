@@ -34,6 +34,57 @@ export type ProductionArtifact = {
   reviewPoint: string | null;
   /** SHA-256 of the file: its current version. */
   digest: string;
+  /** Where the user's review of it stands, from the review manifest. */
+  review?: ArtifactReview;
+};
+
+/** What a Review concludes. */
+export type Verdict = "approve" | "request_changes" | "comment";
+
+export const VERDICT_LABELS: Record<Verdict, string> = {
+  approve: "Approve",
+  request_changes: "Request Changes",
+  comment: "Comment only",
+};
+
+/** A Comment waiting in the user's pending Review. Never seen by the agent until submitted. */
+export type DraftComment = {
+  id: string;
+  artifactId: string;
+  path: string;
+  body: string;
+  anchor?: TextAnchor;
+  /** Digest of the Artifact version the Comment was written against. */
+  version: string;
+  createdAt: string;
+};
+
+/** A submitted Review, as the review manifest records it. */
+export type Review = {
+  id: string;
+  verdict: Verdict;
+  summary?: string;
+  /** Each Artifact the Review covered, with the version the user reviewed. */
+  artifacts: { id: string; path: string; digest: string }[];
+  /** The Threads its Draft Comments became. */
+  threads: string[];
+  submittedAt: string;
+};
+
+/** The user's Approve of one Artifact, bound to exactly the version reviewed. */
+export type Approval = {
+  digest: string;
+  /** Digests of the Artifacts it was built from, by Artifact id, at the time of Approval. */
+  inputs: Record<string, string>;
+  approvedAt: string;
+  reviewId: string;
+};
+
+export type ArtifactReview = {
+  /** Digest of the version the user last submitted a Review on. */
+  reviewedVersion?: string;
+  /** Stale when the Artifact changed since it was approved. */
+  approval?: { at: string; stale: boolean };
 };
 
 export type ProductionArtifacts = { reviewPoints: ReviewPoint[]; artifacts: ProductionArtifact[] };

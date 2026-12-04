@@ -6,8 +6,20 @@ import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import { ApiError } from "$lib/server/errors";
 import { resolveInside } from "$lib/server/cut/files";
-import type { ProductionArtifact, ProductionArtifacts, ProductionSummary, StartingPoint, TextAnchor, Thread } from "$lib/productions";
+import {
+  VERDICT_LABELS,
+  type DraftComment,
+  type ProductionArtifact,
+  type ProductionArtifacts,
+  type ProductionSummary,
+  type Review,
+  type StartingPoint,
+  type TextAnchor,
+  type Thread,
+  type Verdict,
+} from "$lib/productions";
 import { locate } from "$lib/anchors";
+import { MANIFEST, newDraftId, newReviewId, readManifest, writeManifest } from "./review";
 import { listArtifacts, loadDeclaration } from "./artifacts";
 import { newThreadId, readThreads, threadPath, writeThread } from "./threads";
 
@@ -106,6 +118,41 @@ function replyMessage(thread: Thread, body: string) {
   ].join("\n");
 }
 
+const VERDICT_INSTRUCTIONS: Record<Verdict, string> = {
+  approve:
+    "The user approved these Artifacts as reviewed. Boring Video Studio recorded the Approval; never write approvals yourself. Apply any small notes below and reply in their Threads.",
+  request_changes:
+    "Revise these Artifacts to address every Comment and the summary, reply in each Thread, then stop for review again.",
+  comment: "Comments only, with no Verdict: reply in each Thread, and revise only where a Comment asks for it.",
+};
+
+function reviewMessage(review: Review, artifacts: ProductionArtifact[], threads: Thread[]) {
+  const count = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+  const lines = [
+    `[Review] ${VERDICT_LABELS[review.verdict]}: ${count(threads.length, "Comment")} on ${count(artifacts.length, "Artifact")}`,
+    "",
+  ];
+  if (review.summary) lines.push("Summary:", quoteBlock(review.summary), "");
+  for (const artifact of artifacts) {
+    lines.push(`## ${artifact.label} (${artifact.path})`, "");
+    const on = threads.filter((t) => t.artifactId === artifact.id);
+    if (!on.length) lines.push("No Comments.", "");
+    for (const thread of on)
+      lines.push(
+        `Thread: ${threadPath(thread.id)}`,
+        thread.anchor ? quoteBlock(thread.anchor.quote) : "On the whole Artifact.",
+        "",
+        thread.comments[0].body,
+        "",
+      );
+  }
+  lines.push(VERDICT_INSTRUCTIONS[review.verdict]);
+  if (threads.length)
+    lines.push(`Answer in each Thread from this Production's folder: ${reviewHelperCommand()} reply <thread-id> "<your reply>"`);
+  lines.push(`The Review is recorded in ${MANIFEST}.`);
+  return lines.join("\n");
+}
+
 function startMessage(title: string) {
   return [
     `$boring-video Production: "${title}"`,
@@ -168,6 +215,37 @@ export function openProductions(options: { runtime: ProductionRuntime }) {
     created_at TEXT NOT NULL
   )`);
   db.exec("CREATE TABLE IF NOT EXISTS production_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
+  // The user's pending Review lives here, outside the Production folder, so the
+  // agent (whose working folder that is) never acts on unsent feedback.
+  db.exec(`CREATE TABLE IF NOT EXISTS draft_comments (
+    id TEXT PRIMARY KEY,
+    production_id TEXT NOT NULL,
+    artifact_id TEXT NOT NULL,
+    path TEXT NOT NULL,
+    body TEXT NOT NULL,
+    anchor TEXT,
+    version TEXT NOT NULL,
+    created_at TEXT NOT NULL
+  )`);
+  type DraftRow = { id: string; artifact_id: string; path: string; body: string; anchor: string | null; version: string; created_at: string };
+  const draftsOf = (productionId: string): DraftComment[] =>
+    (db.prepare("SELECT * FROM draft_comments WHERE production_id=? ORDER BY rowid").all(productionId) as DraftRow[]).map((d) => ({
+      id: d.id,
+      artifactId: d.artifact_id,
+      path: d.path,
+      body: d.body,
+      ...(d.anchor ? { anchor: JSON.parse(d.anchor) as TextAnchor } : {}),
+      version: d.version,
+      createdAt: d.created_at,
+    }));
+
+  // One writer at a time per Production folder for the review manifest.
+  const locks = new Map<string, Promise<unknown>>();
+  function exclusive<T>(folder: string, work: () => Promise<T>): Promise<T> {
+    const next = (locks.get(folder) ?? Promise.resolve()).catch(() => {}).then(work);
+    locks.set(folder, next);
+    return next;
+  }
 
   // conversation_id is empty for a Production found again from its folder
   // after the index was lost; opening it starts a new conversation.
@@ -209,6 +287,51 @@ export function openProductions(options: { runtime: ProductionRuntime }) {
     const found = db.prepare("SELECT * FROM productions WHERE id=?").get(id) as Row | undefined;
     if (!found) throw notFound();
     return found;
+  }
+
+  /** The Artifacts in a Production folder, each with where its review stands. */
+  async function catalog(production: ProductionSummary): Promise<ProductionArtifacts> {
+    const declaration = await loadDeclaration();
+    const manifest = await readManifest(production.folder);
+    const artifacts = await listArtifacts(production.folder, production.startingPoint, declaration);
+    return {
+      reviewPoints: declaration.reviewPoints,
+      artifacts: artifacts.map((artifact) => {
+        const reviewed = manifest.reviewed[artifact.id];
+        const approval = manifest.approvals[artifact.id];
+        return {
+          ...artifact,
+          review: {
+            ...(reviewed ? { reviewedVersion: reviewed.digest } : {}),
+            // Step 1: Stale when the Artifact's own content changed.
+            ...(approval ? { approval: { at: approval.approvedAt, stale: approval.digest !== artifact.digest } } : {}),
+          },
+        };
+      }),
+    };
+  }
+
+  /** Check a Comment (sent alone or kept as a Draft Comment) against the Artifact it points at. */
+  async function checkComment(production: ProductionSummary, input: { artifactId: string; body: string; anchor?: TextAnchor }) {
+    const body = typeof input.body === "string" ? input.body.trim() : "";
+    if (!body) throw invalid("Write the Comment");
+    if (body.length > 20000) throw invalid("Keep the Comment under 20,000 characters");
+    const { artifacts } = await catalog(production);
+    const artifact = artifacts.find((a) => a.id === input.artifactId);
+    if (!artifact) throw new ApiError(404, "PRODUCTION_NOT_FOUND", "Artifact not found");
+    let anchor: TextAnchor | undefined;
+    if (input.anchor !== undefined) {
+      const { quote, prefix = "", suffix = "" } = input.anchor ?? ({} as TextAnchor);
+      if (typeof quote !== "string" || !quote.trim() || quote.length > 5000) throw invalid("Select the words to comment on");
+      if (typeof prefix !== "string" || typeof suffix !== "string" || prefix.length > 500 || suffix.length > 500)
+        throw invalid("Invalid Anchor");
+      if (artifact.kind !== "text") throw invalid("Only text Artifacts take word Anchors");
+      const text = await readFile(join(production.folder, artifact.path), "utf8");
+      if (!locate(text, { quote, prefix, suffix }))
+        throw new ApiError(409, "PRODUCTION_STALE", "Those words are no longer in the Artifact; reload it and select again");
+      anchor = { quote, prefix, suffix };
+    }
+    return { artifact, body, anchor };
   }
 
   return {
@@ -301,12 +424,7 @@ export function openProductions(options: { runtime: ProductionRuntime }) {
 
     /** The Production's Artifacts, as the skill package declares them. */
     async artifacts(id: string): Promise<ProductionArtifacts> {
-      const production = await summary(row(id));
-      const declaration = await loadDeclaration();
-      return {
-        reviewPoints: declaration.reviewPoints,
-        artifacts: await listArtifacts(production.folder, production.startingPoint, declaration),
-      };
+      return catalog(await summary(row(id)));
     },
 
     /** The real path of a file inside the Production folder, for viewing and Export. */
@@ -339,24 +457,7 @@ export function openProductions(options: { runtime: ProductionRuntime }) {
     /** Start a Thread with the user's Comment and send it to the agent on its own. */
     async comment(id: string, input: { artifactId: string; body: string; anchor?: TextAnchor }): Promise<Thread> {
       const production = await summary(row(id));
-      const body = typeof input.body === "string" ? input.body.trim() : "";
-      if (!body) throw invalid("Write the Comment");
-      if (body.length > 20000) throw invalid("Keep the Comment under 20,000 characters");
-      const { artifacts } = await this.artifacts(id);
-      const artifact = artifacts.find((a) => a.id === input.artifactId);
-      if (!artifact) throw new ApiError(404, "PRODUCTION_NOT_FOUND", "Artifact not found");
-      let anchor: TextAnchor | undefined;
-      if (input.anchor !== undefined) {
-        const { quote, prefix = "", suffix = "" } = input.anchor ?? ({} as TextAnchor);
-        if (typeof quote !== "string" || !quote.trim() || quote.length > 5000) throw invalid("Select the words to comment on");
-        if (typeof prefix !== "string" || typeof suffix !== "string" || prefix.length > 500 || suffix.length > 500)
-          throw invalid("Invalid Anchor");
-        if (artifact.kind !== "text") throw invalid("Only text Artifacts take word Anchors");
-        const text = await readFile(join(production.folder, artifact.path), "utf8");
-        if (!locate(text, { quote, prefix, suffix }))
-          throw new ApiError(409, "PRODUCTION_STALE", "Those words are no longer in the Artifact; reload it and select again");
-        anchor = { quote, prefix, suffix };
-      }
+      const { artifact, body, anchor } = await checkComment(production, input);
       const now = new Date().toISOString();
       const thread: Thread = {
         id: newThreadId(),
@@ -393,6 +494,139 @@ export function openProductions(options: { runtime: ProductionRuntime }) {
         await writeThread(production.folder, thread);
       } else throw invalid("Unknown action");
       return thread;
+    },
+
+    /** The user's pending Review (Draft Comments) and the submitted Reviews, newest last. */
+    async review(id: string): Promise<{ drafts: DraftComment[]; reviews: Review[] }> {
+      const production = await summary(row(id));
+      return { drafts: draftsOf(id), reviews: (await readManifest(production.folder)).reviews };
+    },
+
+    /** Keep a Comment in the pending Review. Nothing reaches the agent or the Production folder. */
+    async draft(id: string, input: { artifactId: string; body: string; anchor?: TextAnchor }): Promise<DraftComment> {
+      const production = await summary(row(id));
+      const { artifact, body, anchor } = await checkComment(production, input);
+      const draft: DraftComment = {
+        id: newDraftId(),
+        artifactId: artifact.id,
+        path: artifact.path,
+        body,
+        ...(anchor ? { anchor } : {}),
+        version: artifact.digest,
+        createdAt: new Date().toISOString(),
+      };
+      db.prepare(
+        "INSERT INTO draft_comments(id, production_id, artifact_id, path, body, anchor, version, created_at) VALUES(?,?,?,?,?,?,?,?)",
+      ).run(draft.id, id, draft.artifactId, draft.path, draft.body, anchor ? JSON.stringify(anchor) : null, draft.version, draft.createdAt);
+      return draft;
+    },
+
+    /** Discard one Draft Comment, or the whole pending Review when draftId is omitted. */
+    discard(id: string, draftId?: string) {
+      row(id);
+      if (draftId === undefined) {
+        db.prepare("DELETE FROM draft_comments WHERE production_id=?").run(id);
+        return;
+      }
+      const { changes } = db.prepare("DELETE FROM draft_comments WHERE production_id=? AND id=?").run(id, draftId);
+      if (!changes) throw new ApiError(404, "PRODUCTION_NOT_FOUND", "Draft Comment not found");
+    },
+
+    /**
+     * Submit the pending Review with one Verdict: its Draft Comments become
+     * Threads, the Review is recorded in the review manifest, and the agent gets
+     * one message. Approve records an Approval for each Artifact covered, bound
+     * to the version the user reviewed; nothing else creates an Approval.
+     */
+    async submit(
+      id: string,
+      input: { verdict: unknown; summary?: unknown; artifacts?: unknown },
+    ): Promise<Review> {
+      const production = await summary(row(id));
+      const verdict = input.verdict;
+      if (verdict !== "approve" && verdict !== "request_changes" && verdict !== "comment")
+        throw invalid("Choose a Verdict: Approve, Request Changes or Comment only");
+      if (input.summary !== undefined && typeof input.summary !== "string") throw invalid("Invalid summary");
+      const summaryText = (input.summary as string | undefined)?.trim() ?? "";
+      if (summaryText.length > 20000) throw invalid("Keep the summary under 20,000 characters");
+      const named = input.artifacts ?? [];
+      if (
+        !Array.isArray(named) ||
+        !named.every((a) => typeof a === "object" && a !== null && typeof a.id === "string" && typeof a.digest === "string")
+      )
+        throw invalid("Invalid Artifacts");
+
+      return exclusive(production.folder, async () => {
+        const drafts = draftsOf(id);
+        const { artifacts } = await catalog(production);
+        // What the Review covers: the Artifacts the user named, with the
+        // version they saw, then any other Artifact a Draft Comment is on.
+        const covered = new Map<string, { artifact: ProductionArtifact; digest: string }>();
+        for (const { id: artifactId, digest } of named as { id: string; digest: string }[]) {
+          const artifact = artifacts.find((a) => a.id === artifactId);
+          if (!artifact) throw new ApiError(404, "PRODUCTION_NOT_FOUND", `Artifact not found: ${artifactId}`);
+          covered.set(artifactId, { artifact, digest });
+        }
+        for (const draft of drafts) {
+          if (covered.has(draft.artifactId)) continue;
+          const artifact = artifacts.find((a) => a.id === draft.artifactId);
+          if (!artifact) throw new ApiError(404, "PRODUCTION_NOT_FOUND", `Artifact not found: ${draft.artifactId}`);
+          covered.set(draft.artifactId, { artifact, digest: draft.version });
+        }
+        if (!covered.size) throw invalid("Choose what this Review covers");
+        if (verdict !== "approve" && !drafts.length && !summaryText)
+          throw invalid("Add a Comment or a summary, or Approve");
+        if (verdict === "approve")
+          for (const { artifact, digest } of covered.values())
+            if (digest !== artifact.digest)
+              throw new ApiError(409, "PRODUCTION_STALE", `${artifact.label} changed since you reviewed it; reload it before approving`);
+
+        const manifest = await readManifest(production.folder);
+        const now = new Date().toISOString();
+        const threads: Thread[] = [];
+        for (const draft of drafts) {
+          const thread: Thread = {
+            id: newThreadId(),
+            artifactId: draft.artifactId,
+            path: draft.path,
+            status: "open",
+            ...(draft.anchor ? { anchor: draft.anchor } : {}),
+            version: draft.version,
+            createdAt: now,
+            comments: [{ author: "user", at: now, body: draft.body }],
+          };
+          await writeThread(production.folder, thread);
+          threads.push(thread);
+        }
+        const review: Review = {
+          id: newReviewId(),
+          verdict,
+          ...(summaryText ? { summary: summaryText } : {}),
+          artifacts: [...covered.values()].map(({ artifact, digest }) => ({ id: artifact.id, path: artifact.path, digest })),
+          threads: threads.map((t) => t.id),
+          submittedAt: now,
+        };
+        manifest.reviews.push(review);
+        for (const { artifact, digest } of covered.values()) {
+          manifest.reviewed[artifact.id] = { digest, at: now, reviewId: review.id };
+          if (verdict !== "approve") continue;
+          const inputs: Record<string, string> = {};
+          for (const other of artifacts) if (artifact.inputs.includes(other.declaredId)) inputs[other.id] = other.digest;
+          manifest.approvals[artifact.id] = { digest, inputs, approvedAt: now, reviewId: review.id };
+        }
+        await writeManifest(production.folder, manifest);
+        db.prepare(`DELETE FROM draft_comments WHERE production_id=? AND id IN (${drafts.map(() => "?").join(",") || "NULL"})`).run(
+          id,
+          ...drafts.map((d) => d.id),
+        );
+        if (production.conversationId)
+          await runtime.submit(
+            production.conversationId,
+            `review-${review.id}`,
+            reviewMessage(review, [...covered.values()].map((c) => c.artifact), threads),
+          );
+        return review;
+      });
     },
 
     close() {

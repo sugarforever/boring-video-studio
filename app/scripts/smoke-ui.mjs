@@ -205,6 +205,62 @@ try {
   await expect(outdatedCard.getByText("Outdated", { exact: true })).toBeVisible();
   await expect(outdatedCard.locator("blockquote")).toHaveText("reusable");
 
+  // A pending Review across two Artifacts: Draft Comments stay with the user
+  // until one Review submits them all with one Verdict.
+  await page.getByRole("button", { name: "Open 2", exact: false }).click();
+  const threadFilesBefore = (await readdir(join(productionPath, "review", "threads"))).length;
+  await writeFile(join(productionPath, "content", "ARTICLE.md"), "# The article\n\nSkills are written once and used many times.\n");
+  await whatToSay.getByRole("button", { name: "Article", exact: true }).click({ timeout: 10000 });
+  await expect(page.getByRole("heading", { name: "The article", exact: true })).toBeVisible();
+  await page.locator(".markdown p").evaluate((paragraph) => {
+    const text = paragraph.firstChild;
+    const range = document.createRange();
+    range.setStart(text, "Skills are ".length);
+    range.setEnd(text, "Skills are written once".length);
+    window.getSelection().removeAllRanges();
+    window.getSelection().addRange(range);
+    paragraph.closest(".markdown").dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+  });
+  await page.getByRole("button", { name: "Comment", exact: true }).click();
+  await page.getByLabel("Comment", { exact: true }).fill("Say who writes them.");
+  await page.getByRole("button", { name: "Add to Review", exact: true }).click();
+  await expect(page.getByRole("article", { name: /^Draft Comment d[0-9a-f]{8}$/ })).toContainText("Say who writes them.");
+  await expect(page.locator(".markdown mark.anchor.draft")).toHaveText("written once");
+  await whatToSay.getByRole("button", { name: "Topic", exact: true }).click();
+  await page.getByRole("button", { name: "Comment on the whole Artifact", exact: true }).click();
+  await page.getByLabel("Comment", { exact: true }).fill("Shorter title, please.");
+  await page.getByRole("button", { name: "Add to Review", exact: true }).click();
+  await expect(page.locator(".review .count")).toHaveText("2");
+  // Nothing reached the Production folder yet.
+  expect((await readdir(join(productionPath, "review", "threads"))).length).toBe(threadFilesBefore);
+  await page.locator(".review .toggle").click();
+  const reviewPanel = page.getByRole("region", { name: "Finish your Review", exact: true });
+  await expect(reviewPanel.getByText("Covers Topic, Article", { exact: true })).toBeVisible();
+  await expect(reviewPanel.locator("li")).toHaveCount(2);
+  await reviewPanel.getByLabel("Review summary", { exact: true }).fill("Tighten both.");
+  await reviewPanel.getByLabel("Request Changes", { exact: true }).check();
+  await page.screenshot({ path: "test-results/mvp-production-review.png" });
+  await reviewPanel.getByRole("button", { name: "Submit Review", exact: true }).click();
+  await expect(reviewPanel).toHaveCount(0);
+  await expect(page.locator(".review .count")).toHaveCount(0);
+  await expect(page.getByRole("article", { name: /^Thread t[0-9a-f]{8}$/ }).filter({ hasText: "Shorter title, please." })).toBeVisible();
+  const reviewManifest = JSON.parse(await readFile(join(productionPath, "review", "manifest.json"), "utf8"));
+  expect(reviewManifest.reviews).toHaveLength(1);
+  expect(reviewManifest.reviews[0]).toMatchObject({ verdict: "request_changes", summary: "Tighten both." });
+  expect(reviewManifest.reviews[0].artifacts.map((a) => a.id)).toEqual(["topic", "article"]);
+  expect(reviewManifest.reviews[0].threads).toHaveLength(2);
+  expect((await readdir(join(productionPath, "review", "threads"))).length).toBe(threadFilesBefore + 2);
+
+  // Approve the Topic as shown; when its file changes, the Approval is Stale.
+  await page.locator(".review .toggle").click();
+  await reviewPanel.getByLabel("Approve", { exact: true }).check();
+  await reviewPanel.getByRole("button", { name: "Submit Review", exact: true }).click();
+  await expect(whatToSay.getByRole("button", { name: /^Topic/ }).locator(".state")).toHaveText("Approved");
+  await expect(page.locator(".view h2 .state")).toHaveText("Approved");
+  await writeFile(join(productionPath, "content", "TOPIC.md"), "# Skills beat prompts, again\n\nRevised.\n");
+  await expect(whatToSay.getByRole("button", { name: /^Topic/ }).locator(".state")).toHaveText("Stale", { timeout: 10000 });
+  await expect(page.locator(".view h2 .state")).toHaveText("Approval Stale");
+
   // Narration recorder: import a Script, edit and reorder Cards, read Card by
   // Card, then reopen the RecordingSession and find the changes persisted.
   await page.goto(`${backend.origin}/record`);
@@ -394,7 +450,7 @@ try {
   await page.screenshot({ path: "test-results/mvp-narration-has-takes.png" });
 
   expect(errors).toEqual([]);
-  console.log("MVP UI smoke passed: first-run setup, preset URL, account options, API-key save/model discovery, default selection, real pi chat, skills context, persisted history, 14 protected built-in skills, 剪辑仔 mode switch and intake, Production mode: Productions folder, start from a Topic with its Brief and agent, live Artifacts by Review Point with Markdown view and Export, a Comment on selected words with its highlight, Thread, agent reply via the review helper and Resolve, the same Threads in the source view and a Comment made there, an Outdated Thread after a rewrite,narration import/edit/reorder/reopen, stubbed-transport record → Card-bound Take → single-Take playback, and retake → default Selection → explicit re-select → gated export (missing Cards named) → Assembled Audio preview whose exported WAV is byte-identical to the preview (synthetic WAV; real-microphone capture and audio quality remain on-device pending).");
+  console.log("MVP UI smoke passed: first-run setup, preset URL, account options, API-key save/model discovery, default selection, real pi chat, skills context, persisted history, 14 protected built-in skills, 剪辑仔 mode switch and intake, Production mode: Productions folder, start from a Topic with its Brief and agent, live Artifacts by Review Point with Markdown view and Export, a Comment on selected words with its highlight, Thread, agent reply via the review helper and Resolve, the same Threads in the source view and a Comment made there, an Outdated Thread after a rewrite, Draft Comments on two Artifacts submitted as one Review (manifest, Threads), Approve and a Stale Approval after the file changes,narration import/edit/reorder/reopen, stubbed-transport record → Card-bound Take → single-Take playback, and retake → default Selection → explicit re-select → gated export (missing Cards named) → Assembled Audio preview whose exported WAV is byte-identical to the preview (synthetic WAV; real-microphone capture and audio quality remain on-device pending).");
 } finally {
   await browser?.close();
   await backend?.close();
