@@ -15,6 +15,16 @@ viewer (ADR 0004).
 **Verification (runnable):** `pnpm check`; `pnpm test:ui` (the Production
 review walk-through) passes unchanged.
 
-- [ ] The three parts are separate components.
-- [ ] Artifacts render through a kind → viewer registry.
-- [ ] `pnpm check` and `pnpm test:ui` pass.
+- [x] The three parts are separate components.
+- [x] Artifacts render through a kind → viewer registry.
+- [x] `pnpm check` and `pnpm test:ui` pass.
+
+## Comments
+
+Done. `ArtifactView.svelte` (250 lines) keeps the header, Threads polling and
+sending; `viewers/TextViewer.svelte` renders, highlights and turns selections
+into Anchors; `CommentComposer.svelte` and `ThreadList.svelte` are the
+sidebar. `viewers/index.ts` maps Artifact kinds to viewers through one
+`ViewerProps` interface; kinds without a viewer get `UnsupportedViewer`.
+Markup and labels are unchanged, so the UI smoke's Production walk-through
+passed as is.
