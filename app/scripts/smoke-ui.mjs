@@ -277,6 +277,29 @@ try {
   await reviewPanel.getByRole("button", { name: "Submit Review", exact: true }).click();
   await expect(inbox.getByText("Nothing waiting on you.", { exact: true })).toBeVisible();
 
+  // The agent revises the reviewed Article and answers the Thread on "written
+  // once": the difference from the Reviewed Version comes first, with the
+  // Thread the Revision addressed beside it.
+  const changesPanel = page.getByRole("region", { name: "Changes since your Review", exact: true });
+  await expect(changesPanel).toHaveCount(0);
+  const [articleThread] = JSON.parse(
+    (await run(process.execPath, [reviewHelper, "threads", "--json", "--artifact", "article"], { cwd: productionPath })).stdout,
+  );
+  await writeFile(join(productionPath, "content", "ARTICLE.md"), "# The article\n\nAuthors write skills once; agents use them many times.\n");
+  await run(process.execPath, [reviewHelper, "reply", articleThread.id, "Named the authors."], { cwd: productionPath });
+  await expect(changesPanel).toBeVisible({ timeout: 10000 });
+  await expect(changesPanel.locator(".line.del .text")).toHaveText(["Removed: Skills are written once and used many times."]);
+  await expect(changesPanel.locator(".line.add .text")).toHaveText(["Added: Authors write skills once; agents use them many times."]);
+  const addressed = changesPanel.getByRole("button", { name: /written once/ });
+  await expect(addressed).toContainText("Agent replied", { timeout: 10000 });
+  await expect(addressed).toContainText("Outdated");
+  const panelBox = await changesPanel.boundingBox();
+  const documentBox = await page.locator(".markdown").boundingBox();
+  expect(panelBox.y + panelBox.height).toBeLessThanOrEqual(documentBox.y);
+  await page.screenshot({ path: "test-results/mvp-production-changes.png" });
+  await addressed.click();
+  await expect(page.locator(`#thread-${articleThread.id}`)).toBeInViewport();
+
   // Narration recorder: import a Script, edit and reorder Cards, read Card by
   // Card, then reopen the RecordingSession and find the changes persisted.
   await page.goto(`${backend.origin}/record`);
@@ -466,7 +489,7 @@ try {
   await page.screenshot({ path: "test-results/mvp-narration-has-takes.png" });
 
   expect(errors).toEqual([]);
-  console.log("MVP UI smoke passed: first-run setup, preset URL, account options, API-key save/model discovery, default selection, real pi chat, skills context, persisted history, 14 protected built-in skills, 剪辑仔 mode switch and intake, Production mode: Productions folder, start from a Topic with its Brief and agent, live Artifacts by Review Point with Markdown view and Export, a Comment on selected words with its highlight, Thread, agent reply via the review helper and Resolve, the same Threads in the source view and a Comment made there, an Outdated Thread after a rewrite, Draft Comments on two Artifacts submitted as one Review (manifest, Threads), Approve and a Stale Approval after the file changes, a helper-raised Review Request in the Inbox cleared by a Review,narration import/edit/reorder/reopen, stubbed-transport record → Card-bound Take → single-Take playback, and retake → default Selection → explicit re-select → gated export (missing Cards named) → Assembled Audio preview whose exported WAV is byte-identical to the preview (synthetic WAV; real-microphone capture and audio quality remain on-device pending).");
+  console.log("MVP UI smoke passed: first-run setup, preset URL, account options, API-key save/model discovery, default selection, real pi chat, skills context, persisted history, 14 protected built-in skills, 剪辑仔 mode switch and intake, Production mode: Productions folder, start from a Topic with its Brief and agent, live Artifacts by Review Point with Markdown view and Export, a Comment on selected words with its highlight, Thread, agent reply via the review helper and Resolve, the same Threads in the source view and a Comment made there, an Outdated Thread after a rewrite, Draft Comments on two Artifacts submitted as one Review (manifest, Threads), Approve and a Stale Approval after the file changes, a helper-raised Review Request in the Inbox cleared by a Review, the difference from the Reviewed Version with the Threads a Revision addressed, narration import/edit/reorder/reopen, stubbed-transport record → Card-bound Take → single-Take playback, and retake → default Selection → explicit re-select → gated export (missing Cards named) → Assembled Audio preview whose exported WAV is byte-identical to the preview (synthetic WAV; real-microphone capture and audio quality remain on-device pending).");
 } finally {
   await browser?.close();
   await backend?.close();

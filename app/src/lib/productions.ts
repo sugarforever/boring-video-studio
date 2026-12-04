@@ -1,5 +1,7 @@
 // Shared shapes for the Production mode (docs/contexts/production/GLOSSARY.md).
 
+import type { DiffHunk } from "$lib/diff";
+
 /** Where a Production begins. Article and Existing Footage arrive in later tickets. */
 export type StartingPoint = "topic" | "article";
 
@@ -117,6 +119,22 @@ export type ProductionArtifacts = {
   artifacts: ProductionArtifact[];
   /** Each Review Point's Gate, by Review Point id. */
   gates: Record<string, GateState>;
+};
+
+/**
+ * What changed in an Artifact since the user's Reviewed Version: the line
+ * difference, and the open Threads the Revision addressed (the agent replied
+ * since that Review, or the quoted words are gone).
+ */
+export type ArtifactChanges = {
+  /** Missing when the user never reviewed the Artifact. */
+  reviewedVersion?: { digest: string; at: string; reviewId: string };
+  current?: string;
+  changed: boolean;
+  /** Whether the Reviewed Version's content is kept, so the difference can be shown. */
+  kept?: boolean;
+  hunks: DiffHunk[];
+  addressed: { threadId: string; replied: boolean; outdated: boolean }[];
 };
 
 /** Where a text Comment points: the quoted words of the Markdown source, with context. */

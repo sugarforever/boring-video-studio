@@ -4,8 +4,8 @@
 // skills/boring-video/boring-video/references/review-files.md.
 
 import { mkdir, readFile, readdir, rename, writeFile } from "node:fs/promises";
-import { randomBytes } from "node:crypto";
-import { dirname, join } from "node:path";
+import { createHash, randomBytes } from "node:crypto";
+import { dirname, extname, join } from "node:path";
 import { ApiError } from "$lib/server/errors";
 import type { Approval, GateState, ProductionArtifact, Review, ReviewRequest } from "$lib/productions";
 import type { Declaration } from "./artifacts";
@@ -58,6 +58,36 @@ export async function writeManifest(folder: string, manifest: Manifest) {
   const temporary = `${file}.${randomBytes(4).toString("hex")}.tmp`;
   await writeFile(temporary, `${JSON.stringify(manifest, null, 2)}\n`);
   await rename(temporary, file);
+}
+
+/**
+ * The content of each Reviewed Version of a text Artifact, so the difference
+ * can be shown after the file changes. One file per version, named by its
+ * SHA-256 and the Artifact's extension.
+ */
+export const VERSIONS_FOLDER = "review/versions";
+
+const sha256 = (text: string) => createHash("sha256").update(text).digest("hex");
+const versionFile = (folder: string, digest: string, path: string) =>
+  join(folder, VERSIONS_FOLDER, `${digest}${extname(path) || ".txt"}`);
+
+/** Keep a version's content; it must match its digest. Kept versions never change. */
+export async function keepVersion(folder: string, path: string, digest: string, content: string) {
+  if (!/^[0-9a-f]{64}$/.test(digest) || sha256(content) !== digest) return false;
+  const file = versionFile(folder, digest, path);
+  if (await readFile(file).then(() => true, () => false)) return true;
+  await mkdir(dirname(file), { recursive: true });
+  const temporary = `${file}.${randomBytes(4).toString("hex")}.tmp`;
+  await writeFile(temporary, content);
+  await rename(temporary, file);
+  return true;
+}
+
+/** A kept version's content, or undefined when it was not kept or no longer matches. */
+export async function readVersion(folder: string, path: string, digest: string) {
+  if (!/^[0-9a-f]{64}$/.test(digest)) return undefined;
+  const content = await readFile(versionFile(folder, digest, path), "utf8").catch(() => undefined);
+  return content !== undefined && sha256(content) === digest ? content : undefined;
 }
 
 export const newReviewId = () => `r${randomBytes(4).toString("hex")}`;

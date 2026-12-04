@@ -1,5 +1,5 @@
 import { DatabaseSync } from "node:sqlite";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { chmodSync, mkdirSync } from "node:fs";
 import { mkdir, readFile, readdir, rename, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
@@ -8,6 +8,7 @@ import { ApiError } from "$lib/server/errors";
 import { resolveInside } from "$lib/server/cut/files";
 import {
   VERDICT_LABELS,
+  type ArtifactChanges,
   type DraftComment,
   type ProductionArtifact,
   type ProductionArtifacts,
@@ -21,7 +22,8 @@ import {
   type Verdict,
 } from "$lib/productions";
 import { locate } from "$lib/anchors";
-import { MANIFEST, gateReady, gateStates, newDraftId, newReviewId, readManifest, readRequests, writeManifest } from "./review";
+import { diffHunks } from "$lib/diff";
+import { MANIFEST, gateReady, keepVersion, readVersion, gateStates, newDraftId, newReviewId, readManifest, readRequests, writeManifest } from "./review";
 import { listArtifacts, loadDeclaration } from "./artifacts";
 import { newThreadId, readThreads, threadPath, writeThread } from "./threads";
 
@@ -35,6 +37,8 @@ export type ProductionRuntime = {
   createConversation(workingFolder: string): Promise<{ id: string }>;
   submit(conversationId: string, requestId: string, content: string): Promise<unknown>;
 };
+
+const sha256 = (text: string) => createHash("sha256").update(text).digest("hex");
 
 export type StartInput = { startingPoint: "topic"; topic: string; title?: string };
 
@@ -255,6 +259,19 @@ export function openProductions(options: { runtime: ProductionRuntime }) {
     version TEXT NOT NULL,
     created_at TEXT NOT NULL
   )`);
+  // The version each Draft Comment was written against, so the Reviewed
+  // Version can be kept even if the agent revises the file before submission.
+  db.exec(`CREATE TABLE IF NOT EXISTS draft_versions (
+    production_id TEXT NOT NULL,
+    digest TEXT NOT NULL,
+    content TEXT NOT NULL,
+    PRIMARY KEY (production_id, digest)
+  )`);
+  /** Forget draft versions no Draft Comment points at any more. */
+  const pruneDraftVersions = (productionId: string) =>
+    db
+      .prepare("DELETE FROM draft_versions WHERE production_id=? AND digest NOT IN (SELECT version FROM draft_comments WHERE production_id=?)")
+      .run(productionId, productionId);
   type DraftRow = { id: string; artifact_id: string; path: string; body: string; anchor: string | null; version: string; created_at: string };
   const draftsOf = (productionId: string): DraftComment[] =>
     (db.prepare("SELECT * FROM draft_comments WHERE production_id=? ORDER BY rowid").all(productionId) as DraftRow[]).map((d) => ({
@@ -483,6 +500,39 @@ export function openProductions(options: { runtime: ProductionRuntime }) {
       );
     },
 
+    /**
+     * What changed in an Artifact since the user's Reviewed Version: the line
+     * difference, and the open Threads the Revision addressed.
+     */
+    async changes(id: string, artifactId: string): Promise<ArtifactChanges> {
+      const production = await summary(row(id));
+      const { artifacts } = await catalog(production);
+      const artifact = artifacts.find((a) => a.id === artifactId);
+      if (!artifact) throw new ApiError(404, "PRODUCTION_NOT_FOUND", "Artifact not found");
+      const reviewed = (await readManifest(production.folder)).reviewed[artifact.id];
+      if (!reviewed) return { changed: false, hunks: [], addressed: [] };
+      const changed = reviewed.digest !== artifact.digest;
+      const before = artifact.kind === "text" ? await readVersion(production.folder, artifact.path, reviewed.digest) : undefined;
+      const now = changed && before !== undefined ? await readFile(join(production.folder, artifact.path), "utf8").catch(() => undefined) : undefined;
+      // A Thread is addressed when the agent replied since the Review, or its
+      // words, there in the Reviewed Version, are gone now.
+      const addressed: ArtifactChanges["addressed"] = [];
+      for (const thread of await this.threads(id, artifact.id)) {
+        if (thread.status !== "open") continue;
+        const replied = thread.comments.some((c) => c.author === "agent" && c.at > reviewed.at);
+        const outdated = !!thread.outdated && (before === undefined || !!(thread.anchor && locate(before, thread.anchor)));
+        if (replied || outdated) addressed.push({ threadId: thread.id, replied, outdated });
+      }
+      return {
+        reviewedVersion: reviewed,
+        current: artifact.digest,
+        changed,
+        kept: before !== undefined,
+        hunks: changed && before !== undefined && now !== undefined ? diffHunks(before, now) : [],
+        addressed,
+      };
+    },
+
     /** Start a Thread with the user's Comment and send it to the agent on its own. */
     async comment(id: string, input: { artifactId: string; body: string; anchor?: TextAnchor }): Promise<Thread> {
       const production = await summary(row(id));
@@ -554,6 +604,11 @@ export function openProductions(options: { runtime: ProductionRuntime }) {
       db.prepare(
         "INSERT INTO draft_comments(id, production_id, artifact_id, path, body, anchor, version, created_at) VALUES(?,?,?,?,?,?,?,?)",
       ).run(draft.id, id, draft.artifactId, draft.path, draft.body, anchor ? JSON.stringify(anchor) : null, draft.version, draft.createdAt);
+      if (artifact.kind === "text") {
+        const content = await readFile(join(production.folder, artifact.path), "utf8").catch(() => undefined);
+        if (content !== undefined && sha256(content) === artifact.digest)
+          db.prepare("INSERT OR IGNORE INTO draft_versions(production_id, digest, content) VALUES(?,?,?)").run(id, artifact.digest, content);
+      }
       return draft;
     },
 
@@ -562,10 +617,12 @@ export function openProductions(options: { runtime: ProductionRuntime }) {
       row(id);
       if (draftId === undefined) {
         db.prepare("DELETE FROM draft_comments WHERE production_id=?").run(id);
+        pruneDraftVersions(id);
         return;
       }
       const { changes } = db.prepare("DELETE FROM draft_comments WHERE production_id=? AND id=?").run(id, draftId);
       if (!changes) throw new ApiError(404, "PRODUCTION_NOT_FOUND", "Draft Comment not found");
+      pruneDraftVersions(id);
     },
 
     /**
@@ -671,11 +728,22 @@ export function openProductions(options: { runtime: ProductionRuntime }) {
             request.artifacts.every((a) => (manifest.reviewed[a.id]?.at ?? "") >= request.createdAt),
         );
         for (const request of answers) manifest.answered[request.id] = { reviewId: review.id, at: now };
+        // Keep each text Artifact's Reviewed Version, to show what changes after it.
+        for (const { artifact, digest } of covered.values()) {
+          if (artifact.kind !== "text") continue;
+          const content =
+            digest === artifact.digest
+              ? await readFile(join(production.folder, artifact.path), "utf8").catch(() => undefined)
+              : (db.prepare("SELECT content FROM draft_versions WHERE production_id=? AND digest=?").get(id, digest) as { content: string } | undefined)
+                  ?.content;
+          if (content !== undefined) await keepVersion(production.folder, artifact.path, digest, content);
+        }
         await writeManifest(production.folder, manifest);
         db.prepare(`DELETE FROM draft_comments WHERE production_id=? AND id IN (${drafts.map(() => "?").join(",") || "NULL"})`).run(
           id,
           ...drafts.map((d) => d.id),
         );
+        pruneDraftVersions(id);
         if (production.conversationId)
           await runtime.submit(
             production.conversationId,

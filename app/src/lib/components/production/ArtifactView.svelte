@@ -7,6 +7,7 @@
   import MarkdownIt from "markdown-it";
   import { Download, MessageSquarePlus, X } from "@lucide/svelte";
   import ThreadCard from "./ThreadCard.svelte";
+  import ChangesSinceReview from "./ChangesSinceReview.svelte";
   import { api } from "$lib/client";
   import { anchorFor, highlight, locate, mapRendered, selectionToSource, type Segment } from "$lib/text-anchors";
   import type { DraftComment, ProductionArtifact, TextAnchor, Thread } from "$lib/productions";
@@ -212,7 +213,10 @@
   function onMarkClick(event: MouseEvent) {
     const mark = (event.target as HTMLElement).closest<HTMLElement>("mark.anchor");
     const id = mark?.dataset.threads?.split(" ")[0];
-    if (!id) return;
+    if (id) focusThread(id);
+  }
+
+  function focusThread(id: string) {
     focused = id;
     document.getElementById(`thread-${id}`)?.scrollIntoView({ behavior: "smooth", block: "nearest" });
   }
@@ -282,6 +286,9 @@
   <div class="columns">
     <div class="doc">
       {#if artifact.kind === "text"}
+        {#if artifact.review?.reviewedVersion && artifact.review.reviewedVersion !== artifact.digest}
+          <ChangesSinceReview {productionId} {artifact} {threads} onfocus={focusThread} />
+        {/if}
         <div class="views" role="group" aria-label="View">
           <button type="button" aria-pressed={view === "rendered"} onclick={() => (view = "rendered")}>Rendered</button>
           <button type="button" aria-pressed={view === "source"} onclick={() => (view = "source")}>Source</button>

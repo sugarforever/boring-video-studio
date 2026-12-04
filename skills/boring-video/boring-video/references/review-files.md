@@ -71,6 +71,10 @@ The agent's reply.
 - Only the user's Approve creates an Approval. Never write approval fields anywhere: not in this file, and not in an Artifact's front matter.
 - The user's unsent Draft Comments are not in the Production folder. You see a Review only once it is submitted, as one message listing every Comment, the Verdict and the summary.
 
+## Reviewed Versions
+
+`review/versions/<SHA-256><extension>` keeps the content of each text Artifact as the user reviewed it, named by that version's SHA-256 (the `digest` under `reviewed`). Boring Video Studio writes each file once, when a Review is submitted, and shows the user what changed since it before the Artifact itself. Leave these files alone; read one to see the version the user's last Review was about.
+
 ## Review Requests
 
 A Review Request is the agent's notice that Artifacts are ready for review. Raise one with the review helper, which writes `review/requests/<request-id>.json` (an id like `q1a2b3c4d`):
