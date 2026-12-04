@@ -3,7 +3,7 @@ import { cp, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/pr
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { readProject } from "../src/lib/server/cut/project";
-import { resolveInside } from "../src/lib/server/cut/files";
+import { resolveInside } from "../src/lib/server/shared/files";
 import { clock, renderViews, span, VIEW_FILES, wavSeconds } from "../src/lib/server/cut/views";
 
 const fixture = join(import.meta.dirname, "fixtures", "cut-project");
@@ -115,9 +115,9 @@ test("file resolution refuses traversal and symlinks that escape the project", a
   const root = await project();
   expect(await resolveInside(root, "compositions/s01.html")).toMatch(/compositions\/s01\.html$/);
   for (const bad of ["../x", "/etc/passwd", "a//b", "compositions/", "", "a\\b"])
-    await expect(resolveInside(root, bad)).rejects.toMatchObject({ code: "CUT_NOT_FOUND" });
+    await expect(resolveInside(root, bad)).rejects.toMatchObject({ code: "FILE_NOT_FOUND" });
   await symlink("/etc/hosts", join(root, "escape.txt"));
-  await expect(resolveInside(root, "escape.txt")).rejects.toMatchObject({ code: "CUT_NOT_FOUND" });
+  await expect(resolveInside(root, "escape.txt")).rejects.toMatchObject({ code: "FILE_NOT_FOUND" });
 });
 
 test("the app renders the views byte for byte as the skill's cut_project.py render does", async () => {

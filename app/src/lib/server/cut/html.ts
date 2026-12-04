@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { posix } from "node:path";
 import { resolveStarts, toNumber } from "$lib/cut/preview-runtime.js";
-import { resolveInside } from "./files";
+import { resolveInside } from "$lib/server/shared/files";
 
 // Server-side reading of HyperFrames HTML, without a DOM: a start-tag scanner
 // for conformance checks and digests, and the transform that prepares an entry

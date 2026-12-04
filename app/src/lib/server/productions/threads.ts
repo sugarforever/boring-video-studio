@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
-import { mkdir, readFile, readdir, rename, writeFile } from "node:fs/promises";
+import { mkdir, readFile, readdir } from "node:fs/promises";
 import { join } from "node:path";
+import { writeAtomic } from "$lib/server/shared/atomic";
 import type { TextAnchor, Thread, ThreadComment } from "$lib/productions";
 
 // Thread files (ADR 0002): one Markdown file per Thread under review/threads/
@@ -139,6 +140,5 @@ export async function readThreads(folder: string): Promise<Thread[]> {
 export async function writeThread(folder: string, thread: Thread) {
   const file = join(folder, threadPath(thread.id));
   await mkdir(join(folder, THREADS_FOLDER), { recursive: true });
-  await writeFile(`${file}.tmp`, formatThread(thread));
-  await rename(`${file}.tmp`, file);
+  await writeAtomic(file, formatThread(thread));
 }

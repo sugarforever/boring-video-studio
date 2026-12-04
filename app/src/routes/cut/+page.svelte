@@ -13,7 +13,7 @@
   import ThemePanel from "$lib/components/cut/ThemePanel.svelte";
   import ScenesPanel from "$lib/components/cut/ScenesPanel.svelte";
   import VideoPanel from "$lib/components/cut/VideoPanel.svelte";
-  import AgentPanel from "$lib/components/cut/AgentPanel.svelte";
+  import AgentPanel from "$lib/components/agent/AgentPanel.svelte";
   import { api } from "$lib/client";
   import { STAGES, type AspectRatio, type CutSessionDetail, type CutSessionSummary } from "$lib/cut/manifest";
   import type { ConversationSnapshot } from "$lib/contracts";

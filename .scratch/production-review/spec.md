@@ -303,7 +303,8 @@ tickets are cut for step 1 first.
 
 - Only the agent revises Artifacts; the user comments and decides. This
   supersedes the "直接改文" (edit text directly) proposal in
-  `app/src/lib/prototypes/REVIEW-UX.md`.
+  the review UX prototype (`app/src/lib/prototypes/REVIEW-UX.md`, removed in
+  `.scratch/modular-refactor` ticket 04; see git history).
 - Feedback sent while the agent is working is queued; a Stop button is always
   available.
 - Delivery with unapproved or Stale Artifacts needs the user's confirmation and

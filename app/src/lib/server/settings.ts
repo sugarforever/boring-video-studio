@@ -7,24 +7,16 @@ import {
   customProtocols,
   type AuthMode,
 } from "./providers";
-import { DatabaseSync } from "node:sqlite";
-import { mkdirSync, chmodSync } from "node:fs";
-import { resolve, join } from "node:path";
+import { openDatabase } from "./shared/sqlite";
 import { ApiError } from "./errors";
 import type { ProviderSelection, PublicProvider } from "../contracts";
 import type { ChatEndpointConfig } from "./runtime/session";
 export type EmbeddingConfig = ChatEndpointConfig;
 export function appDatabase() {
-  const directory = resolve(process.env.DATA_DIR || "data");
-  mkdirSync(directory, { recursive: true, mode: 0o700 });
-  chmodSync(directory, 0o700);
-  const file = join(directory, "app.sqlite");
-  const db = new DatabaseSync(file);
-  chmodSync(file, 0o600);
-  db.exec(
-    "PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; CREATE TABLE IF NOT EXISTS settings (kind TEXT PRIMARY KEY, value TEXT NOT NULL)",
+  return openDatabase(
+    "app.sqlite",
+    "CREATE TABLE IF NOT EXISTS settings (kind TEXT PRIMARY KEY, value TEXT NOT NULL)",
   );
-  return db;
 }
 function validateEndpoint(endpoint: ChatEndpointConfig): ChatEndpointConfig {
   try {

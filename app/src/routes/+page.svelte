@@ -1,7 +1,4 @@
 <script lang="ts">
-  import { dev } from "$app/environment";
-  import { page } from "$app/stores";
-  import ArtifactReviewPrototype from "$lib/prototypes/ArtifactReviewPrototype.svelte";
   import ConversationTurn from "$lib/components/ConversationTurn.svelte";
   import { conversationTurns } from "$lib/tool-activity";
   import ChatNavigation from "$lib/components/shell/ChatNavigation.svelte";
@@ -13,7 +10,7 @@
   import ModelSelector from "$lib/components/ModelSelector.svelte";
   import { onMount, tick } from "svelte";
   import { goto, pushState, replaceState } from "$app/navigation";
-  import MarkdownIt from "markdown-it";
+  import { renderMarkdown } from "$lib/markdown";
   import { api } from "$lib/client";
   import type { ConversationSnapshot } from "$lib/contracts";
   let conversations: any[] = [];
@@ -34,34 +31,7 @@
   let generation = 0;
   // Local stream delivery order also survives process-local server revision resets.
   let streamUpdates = 0;
-  const md = new MarkdownIt({ html: false, linkify: false });
-  md.renderer.rules.image = (tokens, idx) =>
-    md.utils.escapeHtml(tokens[idx].content);
-  function render(content: string, allowed: Set<string>) {
-    const tokens = md.parse(content, {});
-    for (const token of tokens) {
-      const children = token.children;
-      if (!children) continue;
-      const remove: number[] = [];
-      for (let i = 0; i < children.length; i++) {
-        const t = children[i];
-        if (t.type !== "link_open") continue;
-        const href = String(t.attrGet("href") ?? "");
-        if (/^https?:\/\//i.test(href)) {
-          t.attrSet("rel", "noopener noreferrer");
-          continue;
-        }
-        if (allowed.has(href)) continue;
-        remove.push(i);
-        const end = children.findIndex(
-          (v, j) => j > i && v.type === "link_close",
-        );
-        if (end >= 0) remove.push(end);
-      }
-      token.children = children.filter((_, i) => !remove.includes(i));
-    }
-    return md.renderer.render(tokens, md.options, {});
-  }
+  const render = (content: string, allowed: Set<string>) => renderMarkdown(content, { allowedLinks: allowed });
   $: busy = snapshot?.status === "running" || snapshot?.status === "cancelling";
   $: configured = providers.some(provider => provider.id !== "legacy" || provider.modelId !== "local");
   $: turns = conversationTurns(snapshot?.entries.filter(e => e.content || e.kind === "tool") ?? [], busy);
@@ -268,8 +238,6 @@
     }
   }
   onMount(() => {
-    // Throwaway review UX: no real conversations, mutations or model calls.
-    if (dev && $page.url.searchParams.get("prototype") === "review") return;
     const initial = generation;
     const offline = () => {
       stream?.close();
@@ -335,9 +303,6 @@
     }
   }}
 />
-{#if dev && $page.url.searchParams.get("prototype") === "review"}
-  <ArtifactReviewPrototype />
-{:else}
 <div class="shell">
   <ChatNavigation
     {conversations}
@@ -519,4 +484,3 @@
     {#if source.page}<p class="muted">Page {source.page}</p>{/if}
     <p style="white-space:pre-wrap">{source.text}</p>
   </aside>{/if}
-{/if}

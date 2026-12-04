@@ -1,4 +1,5 @@
-import { DatabaseSync } from "node:sqlite";
+import { openDatabase } from "../shared/sqlite";
+import { processSingleton } from "../shared/singleton";
 import { mkdirSync, chmodSync } from "node:fs";
 import { writeFile, readFile, unlink, readdir } from "node:fs/promises";
 import { resolve, join } from "node:path";
@@ -58,9 +59,7 @@ export function openKnowledge(options: {
     file = join(directory, "app.sqlite");
   mkdirSync(uploads, { recursive: true, mode: 0o700 });
   chmodSync(uploads, 0o700);
-  const db = new DatabaseSync(file);
-  chmodSync(file, 0o600);
-  db.exec(`PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000;
+  const db = openDatabase(file, `PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000;
     CREATE TABLE IF NOT EXISTS knowledge_collections (
       id TEXT PRIMARY KEY,name TEXT NOT NULL,fingerprint TEXT,generation TEXT NOT NULL,dimensions INTEGER,reindex_generation TEXT);
     CREATE TABLE IF NOT EXISTS knowledge_documents (
@@ -571,14 +570,13 @@ export function openKnowledge(options: {
   };
   return service;
 }
-const state = globalThis as typeof globalThis & {
-  __chatOllamaKnowledge?: ReturnType<typeof openKnowledge>;
-};
 export function knowledge() {
-  return (state.__chatOllamaKnowledge ??= openKnowledge({
-    directory: resolve(process.env.DATA_DIR || "data"),
-    loadConfig: loadEmbeddingConfig,
-  }));
+  return processSingleton("__chatOllamaKnowledge", () =>
+    openKnowledge({
+      directory: resolve(process.env.DATA_DIR || "data"),
+      loadConfig: loadEmbeddingConfig,
+    }),
+  );
 }
 export const ingestDocument = (id: string) => knowledge().ingestDocument(id);
 export const searchKnowledgeBases = (

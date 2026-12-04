@@ -1,11 +1,13 @@
-import { DatabaseSync } from "node:sqlite";
 import { createHash, randomUUID } from "node:crypto";
-import { chmodSync, mkdirSync } from "node:fs";
-import { mkdir, readFile, readdir, rename, stat, writeFile } from "node:fs/promises";
+import { mkdir, readFile, readdir, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { ApiError } from "$lib/server/errors";
-import { resolveInside } from "$lib/server/cut/files";
+import { writeAtomic } from "$lib/server/shared/atomic";
+import { agentRuntime } from "$lib/server/shared/agent-runtime";
+import { openDatabase } from "$lib/server/shared/sqlite";
+import { processSingleton } from "$lib/server/shared/singleton";
+import { resolveInside } from "$lib/server/shared/files";
 import {
   VERDICT_LABELS,
   type ArticleImport,
@@ -214,51 +216,16 @@ function startMessage(title: string) {
   ].join("\n");
 }
 
-async function writeAtomic(path: string, text: string) {
-  await writeFile(`${path}.tmp`, text);
-  await rename(`${path}.tmp`, path);
-}
-
 export type Productions = ReturnType<typeof openProductions>;
-
-const processState = globalThis as typeof globalThis & { __productions?: Productions };
 
 /** The process-wide store, driving the real Pi runtime. */
 export function productions(): Productions {
-  return (processState.__productions ??= openProductions({ runtime: defaultRuntime() }));
-}
-
-function defaultRuntime(): ProductionRuntime {
-  return {
-    async createConversation(workingFolder) {
-      const [{ startup }, { loadProviders }] = await Promise.all([import("../startup"), import("../settings")]);
-      const settings = loadProviders();
-      const provider = settings.providers.find((p) => p.id === settings.defaultProviderId);
-      if (!provider?.modelId)
-        throw new ApiError(409, "PRODUCTION_NO_MODEL", "Choose a default provider and model in Settings → Providers");
-      return (await startup()).createConversation({
-        providerId: provider.id,
-        modelId: provider.modelId,
-        knowledgeBaseIds: [],
-        mcpServerIds: [],
-        workingFolder,
-      });
-    },
-    async submit(conversationId, requestId, content) {
-      const { startup } = await import("../startup");
-      return (await (await startup()).getSession(conversationId)).submit(requestId, content);
-    },
-  };
+  return processSingleton("__productions", () => openProductions({ runtime: agentRuntime("PRODUCTION_NO_MODEL") }));
 }
 
 export function openProductions(options: { runtime: ProductionRuntime }) {
   const { runtime } = options;
-  const directory = resolve(process.env.DATA_DIR || "data");
-  mkdirSync(directory, { recursive: true, mode: 0o700 });
-  const file = join(directory, "productions.sqlite");
-  const db = new DatabaseSync(file);
-  chmodSync(file, 0o600);
-  db.exec("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL");
+  const db = openDatabase("productions.sqlite");
   db.exec(`CREATE TABLE IF NOT EXISTS productions (
     id TEXT PRIMARY KEY,
     folder TEXT NOT NULL UNIQUE,

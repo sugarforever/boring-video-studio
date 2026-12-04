@@ -4,7 +4,7 @@
   // source. Other kinds get their viewers in later steps. Every Artifact can be
   // exported as its own file.
   import { tick } from "svelte";
-  import MarkdownIt from "markdown-it";
+  import { escapeHtml, renderMarkdown } from "$lib/markdown";
   import { Download, MessageSquarePlus, X } from "@lucide/svelte";
   import ThreadCard from "./ThreadCard.svelte";
   import ChangesSinceReview from "./ChangesSinceReview.svelte";
@@ -25,31 +25,6 @@
     /** A Draft Comment was added or discarded. */
     onreviewchange?: () => Promise<void>;
   } = $props();
-
-  const md = new MarkdownIt({ html: false, linkify: false });
-  // Images would fetch from wherever the agent pointed them; show their text instead.
-  md.renderer.rules.image = (tokens, idx) => md.utils.escapeHtml(tokens[idx].content);
-  /** Only web links stay clickable; anything else renders as text. */
-  function render(content: string) {
-    const tokens = md.parse(content, {});
-    for (const token of tokens) {
-      if (!token.children) continue;
-      const drop = new Set<number>();
-      token.children.forEach((child, index) => {
-        if (child.type !== "link_open") return;
-        if (/^https?:\/\//i.test(String(child.attrGet("href") ?? ""))) {
-          child.attrSet("rel", "noopener noreferrer");
-          child.attrSet("target", "_blank");
-          return;
-        }
-        drop.add(index);
-        const end = token.children!.findIndex((c, j) => j > index && c.type === "link_close");
-        if (end >= 0) drop.add(end);
-      });
-      token.children = token.children.filter((_, index) => !drop.has(index));
-    }
-    return md.renderer.render(tokens, md.options, {});
-  }
 
   const fileUrl = $derived(
     `/api/productions/${productionId}/files/${artifact.path.split("/").map(encodeURIComponent).join("/")}`,
@@ -90,7 +65,7 @@
     return source
       .replace(/\n$/, "")
       .split("\n")
-      .map((line, index) => `<div class="line" data-line="${index + 1}">${md.utils.escapeHtml(line)}</div>`)
+      .map((line, index) => `<div class="line" data-line="${index + 1}">${escapeHtml(line)}</div>`)
       .join("");
   }
 
@@ -156,7 +131,7 @@
     const pending = drafts;
     const mode = view;
     if (!el || source === undefined) return;
-    el.innerHTML = mode === "source" ? sourceRows(source) : render(source);
+    el.innerHTML = mode === "source" ? sourceRows(source) : renderMarkdown(source, { newTab: true });
     segments = mapRendered(el, source);
     const ranges: { id: string; start: number; end: number }[] = [];
     const found = new Set<string>();

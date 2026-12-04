@@ -10,7 +10,7 @@
   import { base } from "$app/paths";
   import { Plus, Settings, FolderOpen, MessageSquare, X } from "@lucide/svelte";
   import ModeSwitcher from "$lib/components/shell/ModeSwitcher.svelte";
-  import AgentPanel from "$lib/components/cut/AgentPanel.svelte";
+  import AgentPanel from "$lib/components/agent/AgentPanel.svelte";
   import ArtifactList from "$lib/components/production/ArtifactList.svelte";
   import ArtifactView from "$lib/components/production/ArtifactView.svelte";
   import ReviewPanel from "$lib/components/production/ReviewPanel.svelte";

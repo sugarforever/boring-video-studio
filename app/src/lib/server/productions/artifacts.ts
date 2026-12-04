@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { readFile, readdir } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { ApiError } from "$lib/server/errors";
-import { resolveInside } from "$lib/server/cut/files";
+import { resolveInside } from "$lib/server/shared/files";
 import type { ArtifactKind, ProductionArtifact, ReviewPoint, StartingPoint } from "$lib/productions";
 
 // The Artifact catalog: which files in a Production folder are Artifacts, read

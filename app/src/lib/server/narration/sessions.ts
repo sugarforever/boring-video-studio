@@ -1,8 +1,7 @@
-import { DatabaseSync } from "node:sqlite";
 import { randomUUID, createHash } from "node:crypto";
-import { mkdirSync, chmodSync, existsSync } from "node:fs";
+import { mkdirSync, existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
-import { resolve, join, extname, basename } from "node:path";
+import { join, extname, basename } from "node:path";
 import {
   CaptureError,
   NARRATION_AUDIO_FORMAT,
@@ -12,6 +11,8 @@ import {
   type CaptureTransport,
 } from "./capture";
 import { swiftCaptureTransport } from "./swift-capture";
+import { dataDirectory, openDatabase } from "../shared/sqlite";
+import { processSingleton } from "../shared/singleton";
 import { fakeCaptureTransport } from "./fake-capture";
 
 // Re-exported so callers and tests resolve the capture contract through the
@@ -132,16 +133,10 @@ export function splitScript(script: string): string[] {
 
 export type RecordingSessions = ReturnType<typeof openRecordingSessions>;
 
-// SvelteKit routes and the custom Node entrypoint are separate bundles; keep a
-// single long-lived narration store on the process global so both resolve it.
-const processState = globalThis as typeof globalThis & {
-  __narrationSessions?: RecordingSessions;
-};
-
 export function recordingSessions(): RecordingSessions {
-  return (processState.__narrationSessions ??= openRecordingSessions({
-    transport: defaultTransport(),
-  }));
+  return processSingleton("__narrationSessions", () =>
+    openRecordingSessions({ transport: defaultTransport() }),
+  );
 }
 
 // The default capture transport for a running backend. Selected lazily so that
@@ -159,15 +154,11 @@ export function openRecordingSessions(
   options: { transport?: CaptureTransport } = {},
 ) {
   const transport = options.transport;
-  const directory = resolve(process.env.DATA_DIR || "data");
-  mkdirSync(directory, { recursive: true, mode: 0o700 });
-  chmodSync(directory, 0o700);
+  const directory = dataDirectory();
   // A RecordingSession's data lives in its own database file, separate from the
   // Pi conversation history kept in app.sqlite.
   const file = join(directory, "narration.sqlite");
-  const db = new DatabaseSync(file);
-  chmodSync(file, 0o600);
-  db.exec("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL");
+  const db = openDatabase(file);
   db.exec(`CREATE TABLE IF NOT EXISTS recording_sessions (
     id TEXT PRIMARY KEY,
     title TEXT NOT NULL,

@@ -1,7 +1,7 @@
 import { basename, extname } from "node:path";
 import { api } from "$lib/server/api";
 import { productions } from "$lib/server/productions/productions";
-import { serveFile } from "$lib/server/cut/files";
+import { serveFile } from "$lib/server/shared/files";
 
 // Files in a Production folder, for viewing an Artifact and for its Export
 // (`?download=1`). Only files inside the folder are served. HTML and SVG are

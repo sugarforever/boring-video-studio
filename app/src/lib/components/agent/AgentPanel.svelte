@@ -2,7 +2,7 @@
   // The conversation with the agent behind a 剪辑仔 project or a Production. It reuses
   // the chat's turn rendering and model selection, streams the run live, and
   // tells the page whenever the run moves so previews refresh.
-  import MarkdownIt from "markdown-it";
+  import { renderMarkdown } from "$lib/markdown";
   import { ArrowUp, Square, LoaderCircle } from "@lucide/svelte";
   import ConversationTurn from "$lib/components/ConversationTurn.svelte";
   import ModelSelector from "$lib/components/ModelSelector.svelte";
@@ -29,29 +29,6 @@
   let error = $state("");
   let connected = $state(false);
   let transcript = $state<HTMLDivElement>();
-
-  const md = new MarkdownIt({ html: false, linkify: false });
-  md.renderer.rules.image = (tokens, idx) => md.utils.escapeHtml(tokens[idx].content);
-  // Only web links stay clickable; anything else renders as text.
-  function render(content: string) {
-    const tokens = md.parse(content, {});
-    for (const token of tokens) {
-      if (!token.children) continue;
-      const drop = new Set<number>();
-      token.children.forEach((child, index) => {
-        if (child.type !== "link_open") return;
-        if (/^https?:\/\//i.test(String(child.attrGet("href") ?? ""))) {
-          child.attrSet("rel", "noopener noreferrer");
-          return;
-        }
-        drop.add(index);
-        const end = token.children!.findIndex((c, j) => j > index && c.type === "link_close");
-        if (end >= 0) drop.add(end);
-      });
-      token.children = token.children.filter((_, index) => !drop.has(index));
-    }
-    return md.renderer.render(tokens, md.options, {});
-  }
 
   const busy = $derived(snapshot?.status === "running" || snapshot?.status === "cancelling");
   const turns = $derived(
@@ -151,7 +128,7 @@
   <div class="transcript" bind:this={transcript} role="log" aria-label={`${name} conversation`}>
     {#if !snapshot && !error}<p class="muted">Loading…</p>{/if}
     {#each turns as turn (turn.id)}
-      <ConversationTurn {turn} render={(content) => render(content)} validSources={noSources} />
+      <ConversationTurn {turn} render={(content) => renderMarkdown(content)} validSources={noSources} />
     {/each}
   </div>
   {#if error}<p class="error" role="alert">{error}</p>{/if}

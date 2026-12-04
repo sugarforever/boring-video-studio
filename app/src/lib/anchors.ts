@@ -2,7 +2,8 @@
 // Pure functions shared by the server, which reports where each Thread sits in
 // the current Artifact, and the viewer, which draws it there.
 
-import type { TextAnchor } from "$lib/productions";
+/** Where a text Comment points: the quoted words of the Markdown source, with context. */
+export type TextAnchor = { quote: string; prefix: string; suffix: string };
 
 const CONTEXT = 40;
 

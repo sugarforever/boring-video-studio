@@ -18,8 +18,7 @@
     "helper:build": "node scripts/build-helper.mjs",
     "skills:bundle": "node scripts/bundle-skills.mjs",
     "predev": "pnpm skills:bundle",
-    "test:ui": "pnpm build && node scripts/smoke-ui.mjs",
-    "prototype:review": "node scripts/prototype-review.mjs"
+    "test:ui": "pnpm build && node scripts/smoke-ui.mjs"
   },
   "dependencies": {
     "@earendil-works/chord": "1.5.2",

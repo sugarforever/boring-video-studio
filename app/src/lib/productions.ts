@@ -1,6 +1,7 @@
 // Shared shapes for the Production mode (docs/contexts/production/GLOSSARY.md).
 
 import type { DiffHunk } from "$lib/diff";
+import type { TextAnchor } from "$lib/anchors";
 
 /** Where a Production begins. */
 export type StartingPoint = "topic" | "article";
@@ -137,8 +138,7 @@ export type ArtifactChanges = {
   addressed: { threadId: string; replied: boolean; outdated: boolean }[];
 };
 
-/** Where a text Comment points: the quoted words of the Markdown source, with context. */
-export type TextAnchor = { quote: string; prefix: string; suffix: string };
+export type { TextAnchor } from "$lib/anchors";
 
 export type ThreadComment = { author: "user" | "agent"; at: string; body: string };
 

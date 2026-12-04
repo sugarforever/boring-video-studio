@@ -3,10 +3,11 @@
 // app is its only writer; agents read it. Format:
 // skills/boring-video/boring-video/references/review-files.md.
 
-import { mkdir, readFile, readdir, rename, writeFile } from "node:fs/promises";
+import { mkdir, readFile, readdir } from "node:fs/promises";
 import { createHash, randomBytes } from "node:crypto";
 import { dirname, extname, join } from "node:path";
 import { ApiError } from "$lib/server/errors";
+import { writeAtomic } from "$lib/server/shared/atomic";
 import type { Approval, GateState, ProductionArtifact, Review, ReviewRequest } from "$lib/productions";
 import type { Declaration } from "./artifacts";
 
@@ -55,9 +56,7 @@ export async function readManifest(folder: string): Promise<Manifest> {
 export async function writeManifest(folder: string, manifest: Manifest) {
   const file = join(folder, MANIFEST);
   await mkdir(dirname(file), { recursive: true });
-  const temporary = `${file}.${randomBytes(4).toString("hex")}.tmp`;
-  await writeFile(temporary, `${JSON.stringify(manifest, null, 2)}\n`);
-  await rename(temporary, file);
+  await writeAtomic(file, `${JSON.stringify(manifest, null, 2)}\n`);
 }
 
 /**
@@ -77,9 +76,7 @@ export async function keepVersion(folder: string, path: string, digest: string, 
   const file = versionFile(folder, digest, path);
   if (await readFile(file).then(() => true, () => false)) return true;
   await mkdir(dirname(file), { recursive: true });
-  const temporary = `${file}.${randomBytes(4).toString("hex")}.tmp`;
-  await writeFile(temporary, content);
-  await rename(temporary, file);
+  await writeAtomic(file, content);
   return true;
 }
 

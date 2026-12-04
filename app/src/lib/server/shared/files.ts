@@ -2,15 +2,15 @@ import { createReadStream } from "node:fs";
 import { realpath, stat } from "node:fs/promises";
 import { extname, isAbsolute, join, sep } from "node:path";
 import { Readable } from "node:stream";
-import { ApiError } from "$lib/server/errors";
+import { ApiError } from "../errors";
 
-// Serving files from a cut's project folder and its source footage: path
-// containment (no traversal, no symlink escape), content types and byte ranges
-// so <video> can seek.
+// Serving files from a feature's folder (a cut project, a Production, source
+// footage): path containment (no traversal, no symlink escape), content types
+// and byte ranges so <video> can seek.
 
-/** Resolve `relative` to a real file inside `root`, or throw CUT_NOT_FOUND. */
+/** Resolve `relative` to a real file inside `root`, or throw FILE_NOT_FOUND. */
 export async function resolveInside(root: string, relative: string): Promise<string> {
-  const refuse = () => new ApiError(404, "CUT_NOT_FOUND", "File not found");
+  const refuse = () => new ApiError(404, "FILE_NOT_FOUND", "File not found");
   if (
     typeof relative !== "string" ||
     !relative ||
@@ -79,7 +79,7 @@ export const isMediaPath = (path: string) => MEDIA.test(contentType(path));
 /** A file response that honours a single `Range: bytes=` request. */
 export async function serveFile(request: Request, path: string, headers: Record<string, string> = {}) {
   const info = await stat(path).catch(() => undefined);
-  if (!info?.isFile()) throw new ApiError(404, "CUT_NOT_FOUND", "File not found");
+  if (!info?.isFile()) throw new ApiError(404, "FILE_NOT_FOUND", "File not found");
   const size = info.size;
   const base: Record<string, string> = {
     "content-type": contentType(path),
