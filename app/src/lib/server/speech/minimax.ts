@@ -1,8 +1,9 @@
-import { access, constants, open, rename, rm } from "node:fs/promises";
+import { access, constants } from "node:fs/promises";
 import { join, resolve, sep } from "node:path";
-import { randomBytes } from "node:crypto";
+import { writeFilesTogether } from "../shared/atomic";
 import { ApiError } from "../errors";
 import { speechModels } from "./catalog";
+import { redactor, speechInvalid as invalid, speechProviderError as providerError } from "./errors";
 import { splitText, toSrt, type Cue } from "./text";
 import type { Synthesis, SynthesisRequest, SynthesisResult, Voice, VoiceKind } from "./voices";
 
@@ -31,8 +32,6 @@ const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
 
 type Options = { providerId: string; baseUrl: string; apiKey: string; maxCharacters?: number };
 
-const providerError = (message: string) => new ApiError(502, "SPEECH_PROVIDER", message);
-const invalid = (message: string) => new ApiError(400, "SPEECH_INVALID", message);
 
 function checkUrl(url: string) {
   const parsed = new URL(url);
@@ -46,8 +45,7 @@ export function minimaxSynthesis(options: Options): Synthesis {
   const { providerId, apiKey } = options;
   const baseUrl = options.baseUrl.replace(/\/+$/, "");
   const maxCharacters = options.maxCharacters ?? MAX_CHARACTERS;
-  // A vendor message could echo what it was sent; never pass the key on.
-  const redact = (text: string) => (apiKey ? text.split(apiKey).join("[redacted]") : text);
+  const redact = redactor(apiKey);
 
   async function call(path: string, body: unknown): Promise<any> {
     let response: Response;
@@ -206,7 +204,7 @@ export function minimaxSynthesis(options: Options): Synthesis {
       durationMs: offset,
       parts,
     };
-    await writeAll([
+    await writeFilesTogether([
       [paths.audio, Buffer.concat(audio)],
       [paths.subtitles, toSrt(cues)],
       [paths.metadata, `${JSON.stringify(metadata, null, 2)}\n`],
@@ -223,25 +221,4 @@ function withoutId3(bytes: Buffer): Buffer {
   const size = ((bytes[6] & 0x7f) << 21) | ((bytes[7] & 0x7f) << 14) | ((bytes[8] & 0x7f) << 7) | (bytes[9] & 0x7f);
   const footer = bytes[5] & 0x10 ? 10 : 0;
   return bytes.subarray(10 + size + footer);
-}
-
-/** Write each file beside its final path, then move them all in; nothing is left half-written. */
-async function writeAll(files: [string, string | Buffer][]) {
-  const suffix = `.${randomBytes(6).toString("hex")}.partial`;
-  const written: string[] = [];
-  try {
-    for (const [path, content] of files) {
-      const handle = await open(path + suffix, "wx");
-      written.push(path + suffix);
-      try {
-        await handle.writeFile(content);
-      } finally {
-        await handle.close();
-      }
-    }
-    for (const [path] of files) await rename(path + suffix, path);
-  } catch (error) {
-    await Promise.all(written.map((path) => rm(path, { force: true })));
-    throw error;
-  }
 }

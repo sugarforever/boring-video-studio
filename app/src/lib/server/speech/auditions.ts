@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { ApiError } from "../errors";
 import { dataDirectory } from "../shared/sqlite";
+import { speechInvalid } from "./errors";
 import { synthesisFor } from "./synthesis";
 
 // An Audition: one sample sentence in a Voice, synthesized only when the user
@@ -21,9 +22,9 @@ export async function audition(request: AuditionRequest): Promise<{ id: string; 
   const { providerId, modelId, voiceId } = request ?? {};
   const text = typeof request?.text === "string" ? request.text.trim() : "";
   if (![providerId, modelId, voiceId].every((v) => typeof v === "string" && v))
-    throw new ApiError(400, "SPEECH_INVALID", "Choose a Provider, Speech Model and Voice");
+    throw speechInvalid("Choose a Provider, Speech Model and Voice");
   if (!text || text.length > AUDITION_MAX_CHARACTERS)
-    throw new ApiError(400, "SPEECH_INVALID", `An Audition is one sentence of at most ${AUDITION_MAX_CHARACTERS} characters`);
+    throw speechInvalid(`An Audition is one sentence of at most ${AUDITION_MAX_CHARACTERS} characters`);
   const id = createHash("sha256")
     .update(JSON.stringify([providerId, voiceId, modelId, text]))
     .digest("hex")

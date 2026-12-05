@@ -4,20 +4,14 @@ import type { McpConfig } from "./client";
 import { openRecord, sealRecord } from "../shared/secrets";
 // A server's environment and headers are sealed at rest, value by value
 // (ADR-0005); a value that does not open is dropped.
-export function sealMcpConfigs(configs: McpConfig[], scope: string): McpConfig[] {
-  return configs.map((c) =>
+const mapSecrets = (configs: McpConfig[], scope: string, map: typeof sealRecord): McpConfig[] =>
+  configs.map((c) =>
     c.transport === "stdio"
-      ? { ...c, ...(c.env ? { env: sealRecord(c.env, `${scope}:${c.id}:env`) } : {}) }
-      : { ...c, ...(c.headers ? { headers: sealRecord(c.headers, `${scope}:${c.id}:headers`) } : {}) },
+      ? { ...c, ...(c.env ? { env: map(c.env, `${scope}:${c.id}:env`) } : {}) }
+      : { ...c, ...(c.headers ? { headers: map(c.headers, `${scope}:${c.id}:headers`) } : {}) },
   );
-}
-export function openMcpConfigs(configs: McpConfig[], scope: string): McpConfig[] {
-  return configs.map((c) =>
-    c.transport === "stdio"
-      ? { ...c, ...(c.env ? { env: openRecord(c.env, `${scope}:${c.id}:env`) } : {}) }
-      : { ...c, ...(c.headers ? { headers: openRecord(c.headers, `${scope}:${c.id}:headers`) } : {}) },
-  );
-}
+export const sealMcpConfigs = (configs: McpConfig[], scope: string) => mapSecrets(configs, scope, sealRecord);
+export const openMcpConfigs = (configs: McpConfig[], scope: string) => mapSecrets(configs, scope, openRecord);
 export function loadMcpServers(): McpConfig[] {
   const db = appDatabase();
   try {

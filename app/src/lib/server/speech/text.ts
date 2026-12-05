@@ -68,11 +68,9 @@ function timestamp(ms: number) {
   return `${pad(Math.floor(total / 3600000))}:${pad(Math.floor(total / 60000) % 60)}:${pad(Math.floor(total / 1000) % 60)},${pad(total % 1000, 3)}`;
 }
 
-/** SRT for cues in milliseconds, numbered from 1. */
+/** SRT for cues in milliseconds, numbered from 1, as record-narration's `srt()` writes it. */
 export function toSrt(cues: Cue[]): string {
-  return cues
-    .map((cue, i) => `${i + 1}\n${timestamp(cue.start)} --> ${timestamp(cue.end)}\n${cue.text}\n\n`)
-    .join("");
+  return cues.map((cue, i) => `${i + 1}\n${timestamp(cue.start)} --> ${timestamp(cue.end)}\n${cue.text.trim()}\n`).join("\n");
 }
 
 /** Whether a text is at most one sentence: an Audition, not a Narration. */

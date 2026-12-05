@@ -1,12 +1,12 @@
-import { ApiError } from "../errors";
-import { appDatabase, loadProviders, providerCapabilities, providerKey } from "../settings";
+import { appDatabase, loadProviders, providerKey } from "../settings";
 import {
   LOCAL_TRANSCRIPTION_NAME,
-  localTranscription,
+  localTranscriptionModels,
   speechModels,
   type SpeechCapability,
   type SpeechModel,
 } from "./catalog";
+import { speechInvalid as invalid } from "./errors";
 
 // The default Synthesis and Transcription Speech Models, a Preference kept in
 // the settings table (.scratch/speech-models/spec.md, Solution 4). A default
@@ -29,8 +29,7 @@ const LOCAL_DEFAULT: TranscriptionDefault = { providerId: null, modelId: "small"
 
 function choices(capability: SpeechCapability): SpeechChoice[] {
   const offered = loadProviders()
-    .providers.filter((p) => providerCapabilities(p).includes(capability))
-    .map((p) => ({
+    .providers.map((p) => ({
       providerId: p.id as string | null,
       providerName: p.name,
       connected: providerKey(p).source !== "none",
@@ -38,11 +37,12 @@ function choices(capability: SpeechCapability): SpeechChoice[] {
     }))
     .filter((choice) => choice.models.length);
   return capability === "transcription"
-    ? [{ providerId: null, providerName: LOCAL_TRANSCRIPTION_NAME, connected: true, models: localTranscription }, ...offered]
+    ? [{ providerId: null, providerName: LOCAL_TRANSCRIPTION_NAME, connected: true, models: localTranscriptionModels }, ...offered]
     : offered;
 }
 
-const offers = (list: SpeechChoice[], providerId: unknown, modelId: unknown) =>
+/** Whether one of the choices is this Provider's Speech Model. */
+export const offers = (list: SpeechChoice[], providerId: unknown, modelId: unknown) =>
   list.some((c) => c.providerId === providerId && c.models.some((m) => m.id === modelId));
 
 function load(): Saved {
@@ -75,14 +75,15 @@ export function publicSpeechSettings() {
   };
 }
 
-const invalid = (message: string) => new ApiError(400, "INVALID_INPUT", message);
 const isText = (value: unknown, max = 200): value is string =>
   typeof value === "string" && value.length <= max;
 
-function parseSynthesis(value: unknown): SynthesisDefault | null {
+/** A Synthesis Speech Model and Voice, checked against what the user's Providers offer. */
+export function parseSynthesis(value: unknown): SynthesisDefault | null {
   if (value === null) return null;
   const v = value as Record<string, unknown>;
-  if (!v || typeof v !== "object" || !isText(v.voiceId) || !offers(choices("synthesis"), v.providerId, v.modelId))
+  // A Voice id is recorded in a Production's Brief between backticks.
+  if (!v || typeof v !== "object" || !isText(v.voiceId) || v.voiceId.includes("`") || !offers(choices("synthesis"), v.providerId, v.modelId))
     throw invalid("Choose a Synthesis Speech Model one of your Providers offers");
   return { providerId: v.providerId as string, modelId: v.modelId as string, voiceId: v.voiceId.trim() };
 }

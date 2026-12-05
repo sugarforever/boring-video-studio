@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { ApiError } from "$lib/server/errors";
 import { preferenceSpeech, readBriefSpeech, writeBriefSpeech, type BriefSynthesis } from "$lib/server/speech/brief";
-import { publicSpeechSettings } from "$lib/server/speech/settings";
+import { offers, parseSynthesis, publicSpeechSettings } from "$lib/server/speech/settings";
 import { sentenceEnds } from "$lib/server/speech/text";
 import { AUDITION_MAX_CHARACTERS } from "$lib/server/speech/auditions";
 import type { Declaration } from "./artifacts";
@@ -35,12 +35,12 @@ async function firstNarrationSentence(folder: string, declaration: Declaration):
 /** The Voice the Production uses, whether its Provider still offers it, and what the picker needs. */
 export async function productionVoice(folder: string, declaration: Declaration) {
   const settings = publicSpeechSettings();
-  const offered = (c: { providerId: string; modelId: string }) =>
-    settings.choices.synthesis.some((o) => o.providerId === c.providerId && o.models.some((m) => m.id === c.modelId));
   const recorded = (await readBriefSpeech(folder))?.synthesis ?? null;
   return {
     /** The Voice the Brief records; none when it records none (then the Preference applies). */
-    synthesis: recorded ? { ...recorded, available: offered(recorded) } : null,
+    synthesis: recorded
+      ? { ...recorded, available: offers(settings.choices.synthesis, recorded.providerId, recorded.modelId) }
+      : null,
     preference: settings.synthesis,
     choices: settings.choices.synthesis,
     sample: await firstNarrationSentence(folder, declaration),
@@ -56,13 +56,9 @@ export async function chooseProductionVoice(folder: string, declaration: Declara
     if (!preference) throw invalid("Choose a Voice in Settings › Speech first");
     synthesis = preference;
   } else {
-    const { providerId, modelId, voiceId } = body;
-    const offered = publicSpeechSettings().choices.synthesis.some(
-      (o) => o.providerId === providerId && o.models.some((m) => m.id === modelId),
-    );
-    if (!offered || typeof voiceId !== "string" || !voiceId.trim() || voiceId.length > 200 || voiceId.includes("`"))
-      throw invalid("Choose a Voice from a Synthesis Speech Model one of your Providers offers");
-    synthesis = { providerId: providerId as string, modelId: modelId as string, voiceId: voiceId.trim(), chosenIn: "production" };
+    const chosen = parseSynthesis(body);
+    if (!chosen?.voiceId) throw invalid("Choose a Voice from a Synthesis Speech Model one of your Providers offers");
+    synthesis = { ...chosen, chosenIn: "production" };
   }
   const current = await readBriefSpeech(folder);
   await writeBriefSpeech(folder, {

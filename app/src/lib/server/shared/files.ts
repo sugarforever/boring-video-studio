@@ -8,18 +8,22 @@ import { ApiError } from "../errors";
 // footage): path containment (no traversal, no symlink escape), content types
 // and byte ranges so <video> can seek.
 
+/** A relative `/`-separated path that cannot climb out of the folder it names a file in. */
+export function isSafeRelative(relative: unknown): relative is string {
+  return (
+    typeof relative === "string" &&
+    !!relative &&
+    !isAbsolute(relative) &&
+    !relative.includes("\\") &&
+    !relative.includes("\0") &&
+    !relative.split("/").some((part) => part === ".." || part === "." || part === "")
+  );
+}
+
 /** Resolve `relative` to a real file inside `root`, or throw FILE_NOT_FOUND. */
 export async function resolveInside(root: string, relative: string): Promise<string> {
   const refuse = () => new ApiError(404, "FILE_NOT_FOUND", "File not found");
-  if (
-    typeof relative !== "string" ||
-    !relative ||
-    isAbsolute(relative) ||
-    relative.includes("\\") ||
-    relative.includes("\0") ||
-    relative.split("/").some((part) => part === ".." || part === "")
-  )
-    throw refuse();
+  if (!isSafeRelative(relative)) throw refuse();
   let realRoot: string;
   let real: string;
   try {

@@ -2,10 +2,11 @@ import { Type } from "@sinclair/typebox";
 import { mkdir, readFile, realpath, stat } from "node:fs/promises";
 import { basename, dirname, extname, join, relative, sep } from "node:path";
 import { MANIFEST } from "$review";
+import { isSafeRelative, resolveInside } from "../shared/files";
 import type { RuntimeTool } from "../mcp/tools";
 import { AUDITION_MAX_CHARACTERS } from "./auditions";
 import { readBriefSpeech, type BriefSpeech } from "./brief";
-import { publicSpeechSettings } from "./settings";
+import { offers, publicSpeechSettings } from "./settings";
 import { providerVoices, synthesisFor } from "./synthesis";
 import { isOneSentence } from "./text";
 import { transcriptionFor } from "./transcription";
@@ -38,10 +39,8 @@ type Synthesis = { providerId: string; modelId: string; voiceId: string };
  */
 async function chosenSyntheses(workspace: string): Promise<Synthesis[]> {
   const settings = publicSpeechSettings();
-  const offered = (c: Synthesis) =>
-    settings.choices.synthesis.some((o) => o.providerId === c.providerId && o.models.some((m) => m.id === c.modelId));
   const brief = (await production(workspace))?.synthesis;
-  if (brief && !offered(brief))
+  if (brief && !offers(settings.choices.synthesis, brief.providerId, brief.modelId))
     throw new ToolRefusal(
       "The Provider of this Production's Voice is unavailable. Ask the user to choose another Voice for the Production in Boring Video Studio.",
     );
@@ -66,10 +65,7 @@ async function chosenTranscription(workspace: string) {
   const settings = publicSpeechSettings();
   const brief = (await production(workspace))?.transcription;
   const choice = brief ?? settings.transcription;
-  const offered = settings.choices.transcription.some(
-    (o) => o.providerId === choice.providerId && o.models.some((m) => m.id === choice.modelId),
-  );
-  if (!offered)
+  if (!offers(settings.choices.transcription, choice.providerId, choice.modelId))
     throw new ToolRefusal(
       `The Provider of the chosen Transcription Speech Model is unavailable. Ask the user to choose another in ${SETTINGS}.`,
     );
@@ -95,15 +91,7 @@ async function waitingForApproval(workspace: string): Promise<string | undefined
 
 /** A relative path, checked before it touches the disk. */
 function relativePath(value: unknown, name: string, example: string): string {
-  if (
-    typeof value !== "string" ||
-    !value ||
-    value.startsWith("/") ||
-    value.includes("\\") ||
-    value.includes("\0") ||
-    value.split("/").some((part) => part === ".." || part === "." || part === "")
-  )
-    throw new ToolRefusal(`${name} must be a path relative to the working folder, such as ${example}`);
+  if (!isSafeRelative(value)) throw new ToolRefusal(`${name} must be a path relative to the working folder, such as ${example}`);
   return value;
 }
 
@@ -126,12 +114,9 @@ async function folderInside(workspace: string, folder: string, refuse: () => Err
 
 /** An existing file inside the working folder (symlinks resolved). */
 async function fileInside(workspace: string, value: unknown, name: string, example: string) {
-  const path = relativePath(value, name, example);
-  const root = await realpath(workspace);
-  const real = await realpath(join(root, path)).catch(() => undefined);
-  if (!real || !(real.startsWith(root + sep)) || !(await isFile(real)))
+  return resolveInside(workspace, relativePath(value, name, example)).catch(() => {
     throw new ToolRefusal(`${name} must be a file inside the working folder, such as ${example}`);
-  return real;
+  });
 }
 
 const text = (value: unknown) => ({ output: [{ type: "text" as const, text: JSON.stringify(value) }] });

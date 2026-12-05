@@ -1,22 +1,13 @@
 import { createHash } from "node:crypto";
-import { ApiError } from "../errors";
-import { loadProviders, providerCapabilities, providerKey } from "../settings";
-import { speechModels } from "./catalog";
 import { minimaxSynthesis, synthesisBaseUrl } from "./minimax";
+import { speechProvider } from "./provider";
 import type { Synthesis, Voice } from "./voices";
 
 // The Synthesis adapter for a saved Provider, with its Credential, and its
 // Voices cached until refreshed (.scratch/speech-models/spec.md, Solution 3).
 
-const unavailable = (message: string) => new ApiError(409, "SPEECH_UNAVAILABLE", message);
-
 function resolve(providerId: string) {
-  const provider = loadProviders().providers.find((p) => p.id === providerId);
-  if (!provider) throw unavailable("This Provider no longer exists; choose another in Settings › Speech");
-  if (!providerCapabilities(provider).includes("synthesis") || !speechModels(provider.service, "synthesis").length)
-    throw unavailable(`${provider.name} does not offer Synthesis`);
-  const { key } = providerKey(provider);
-  if (!key) throw unavailable(`Connect ${provider.name} in Settings › Providers first`);
+  const { provider, key } = speechProvider(providerId, "synthesis");
   // Tests and the UI suite point every MiniMax Provider at a fixture server.
   const baseUrl = process.env.BORING_VIDEO_MINIMAX_BASE_URL || synthesisBaseUrl(provider.service!);
   return { baseUrl, apiKey: key };

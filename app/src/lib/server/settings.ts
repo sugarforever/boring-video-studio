@@ -150,6 +150,12 @@ export function providerKey(provider: Provider): {
   }
   return { key: "", source: "none" };
 }
+/** A built-in Provider's key from its vendor's environment variable, when that is where it comes from. */
+function environmentKey(provider: Provider): { apiKey?: string } {
+  if (provider.authMode !== "api_key") return {};
+  const { key, source } = providerKey(provider);
+  return source === "environment" ? { apiKey: key } : {};
+}
 export function loadProviders(): Providers {
   const db = appDatabase();
   try {
@@ -219,10 +225,7 @@ export function resolveChatEndpoint(
             : {}),
         }
       : {}),
-    ...(provider.authMode === "api_key" &&
-    providerKey(provider).source === "environment"
-      ? { apiKey: providerKey(provider).key }
-      : {}),
+    ...environmentKey(provider),
     modelId: selection.modelId,
     model: captureModel(
       provider.service,

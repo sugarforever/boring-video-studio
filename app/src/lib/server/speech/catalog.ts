@@ -33,7 +33,7 @@ const byService: Record<string, Partial<Record<SpeechCapability, SpeechModel[]>>
 };
 
 /** faster-whisper on this computer: needs no Provider and is always offered. */
-export const localTranscription: SpeechModel[] = [
+export const localTranscriptionModels: SpeechModel[] = [
   { id: "small", name: "faster-whisper small", wordTimings: true },
   { id: "medium", name: "faster-whisper medium", wordTimings: true },
   { id: "large-v3", name: "faster-whisper large-v3", wordTimings: true },

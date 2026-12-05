@@ -5,7 +5,8 @@ import { join } from "node:path";
 import { minimaxFixture } from "./fixtures/minimax-server";
 import { minimaxSynthesis, synthesisBaseUrl } from "../src/lib/server/speech/minimax";
 import { providerVoices, synthesisFor } from "../src/lib/server/speech/synthesis";
-import { publicSettings, saveSettings } from "../src/lib/server/settings";
+import { saveSettings } from "../src/lib/server/settings";
+import { builtinProvider } from "./fixtures/providers";
 
 // The Synthesis interface and its MiniMax adapter, against a fixture standing
 // in for MiniMax (.scratch/speech-models/issues/05-minimax-synthesis-adapter.md).
@@ -84,7 +85,7 @@ test("one request's text comes back as audio and an SRT built from MiniMax's tim
   });
   expect(await readFile(result.audio, "utf8")).toBe("[Hello there. General Kenobi!]");
   expect(await readFile(result.subtitles, "utf8")).toBe(
-    "1\n00:00:00,000 --> 00:00:01,200\nHello there.\n\n2\n00:00:01,200 --> 00:00:02,800\nGeneral Kenobi!\n\n",
+    "1\n00:00:00,000 --> 00:00:01,200\nHello there.\n\n2\n00:00:01,200 --> 00:00:02,800\nGeneral Kenobi!\n",
   );
 });
 
@@ -107,7 +108,6 @@ test("a long text is split at paragraph and sentence boundaries, and joins into 
       "1\n00:00:00,000 --> 00:00:00,800\nOne two.\n",
       "2\n00:00:00,800 --> 00:00:02,000\nThree four.\n",
       "3\n00:00:02,000 --> 00:00:03,500\nFive six seven.\n",
-      "",
     ].join("\n"),
   );
 
@@ -165,11 +165,10 @@ test("a Provider's Voices are cached until refreshed, and only Synthesis Provide
   const server = await fixture();
   vi.stubEnv("DATA_DIR", await directory());
   vi.stubEnv("BORING_VIDEO_MINIMAX_BASE_URL", server.baseUrl);
-  const chat = (service: string) => (publicSettings() as any).catalog.find((p: any) => p.id === service).models[0].id;
   saveSettings({
     providers: [
-      { id: "mm", name: "MiniMax", service: "minimax", authMode: "api_key", modelId: chat("minimax"), apiKey: KEY },
-      { id: "a", name: "Claude", service: "anthropic", authMode: "api_key", modelId: chat("anthropic"), apiKey: "k" },
+      builtinProvider("mm", "minimax", { name: "MiniMax", apiKey: KEY }),
+      builtinProvider("a", "anthropic", { name: "Claude", apiKey: "k" }),
     ],
     defaultProviderId: "mm",
   });

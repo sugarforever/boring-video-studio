@@ -1,4 +1,5 @@
 import { builtinProviders } from "@earendil-works/pi-ai/providers/all";
+import { speechModels } from "./speech/catalog";
 import type { Api, Model } from "@earendil-works/pi-ai";
 import type { Provider } from "@earendil-works/pi-ai/models";
 import { ApiError } from "./errors";
@@ -11,16 +12,12 @@ export const customProtocols = [
 ] as const;
 export type CustomProtocol = (typeof customProtocols)[number];
 // What a Provider offers (docs/contexts/providers/GLOSSARY.md). Every built-in
-// Provider chats; the speech Capabilities are those the app has adapters for.
+// Provider chats; it has a speech Capability when the speech catalog has
+// Speech Models for its service.
 export const capabilities = ["chat", "synthesis", "transcription"] as const;
 export type Capability = (typeof capabilities)[number];
-const speechCapabilities: Record<string, Capability[]> = {
-  minimax: ["synthesis"],
-  "minimax-cn": ["synthesis"],
-  groq: ["transcription"],
-};
 export function catalogCapabilities(service: string): Capability[] {
-  return ["chat", ...(speechCapabilities[service] ?? [])];
+  return ["chat", ...(["synthesis", "transcription"] as const).filter((c) => speechModels(service, c).length)];
 }
 // Factories retain each provider's mixed-protocol dispatch, model metadata and auth semantics.
 export function nativeProvider(service: string): Provider {

@@ -1,10 +1,11 @@
 import { execFile } from "node:child_process";
-import { access, mkdir, open, readFile, rename, rm, stat } from "node:fs/promises";
-import { randomBytes } from "node:crypto";
+import { access, mkdir, readFile, stat } from "node:fs/promises";
 import { basename, extname, join, resolve } from "node:path";
-import { ApiError } from "../errors";
-import { loadProviders, providerCapabilities, providerKey } from "../settings";
-import { localTranscription as localModels, speechModels } from "./catalog";
+import { localTranscriptionModels } from "./catalog";
+import { redactor, speechInvalid as invalid, speechProviderError as providerError } from "./errors";
+import { speechProvider } from "./provider";
+import { writeFilesTogether } from "../shared/atomic";
+import { toSrt } from "./text";
 
 // Transcription: recorded speech to a transcript with word timings, written in
 // record-narration's shape whichever Speech Model ran
@@ -36,8 +37,6 @@ export interface Transcription {
 
 export const TRANSCRIPT_FILE = "transcript.raw.json";
 export const SUBTITLES_FILE = "subtitles.raw.srt";
-const invalid = (message: string) => new ApiError(400, "SPEECH_INVALID", message);
-const providerError = (message: string) => new ApiError(502, "SPEECH_PROVIDER", message);
 
 /** Refuse to replace an earlier transcript: record-narration keeps each in its own folder. */
 async function prepareOutput(output: string) {
@@ -47,21 +46,9 @@ async function prepareOutput(output: string) {
       throw invalid(`${name} already exists in ${output}; use a new folder to keep the earlier transcript`);
 }
 
-// --- SRT, as process_audio.py's srt() writes it ------------------------------
-
-function timestamp(seconds: number) {
-  let ms = Math.round(seconds * 1000);
-  const hours = Math.floor(ms / 3600000);
-  ms -= hours * 3600000;
-  const minutes = Math.floor(ms / 60000);
-  ms -= minutes * 60000;
-  const secs = Math.floor(ms / 1000);
-  ms -= secs * 1000;
-  const pad = (n: number, w = 2) => String(n).padStart(w, "0");
-  return `${pad(hours)}:${pad(minutes)}:${pad(secs)},${pad(ms, 3)}`;
-}
+/** The raw subtitles, as process_audio.py's srt() writes them. */
 export function transcriptSrt(segments: TranscriptSegment[]): string {
-  return segments.map((s, i) => `${i + 1}\n${timestamp(s.start)} --> ${timestamp(s.end)}\n${s.text.trim()}\n`).join("\n");
+  return toSrt(segments.map((s) => ({ start: s.start * 1000, end: s.end * 1000, text: s.text })));
 }
 
 // --- Groq ---------------------------------------------------------------------
@@ -109,7 +96,7 @@ function cleanSegments(segments: { start: number; end: number; text: string }[])
 
 export function groqTranscription(options: { baseUrl: string; apiKey: string; modelId: string }): Transcription {
   const baseUrl = options.baseUrl.replace(/\/+$/, "");
-  const redact = (text: string) => (options.apiKey ? text.split(options.apiKey).join("[redacted]") : text);
+  const redact = redactor(options.apiKey);
   return {
     async transcribe({ audio, output, language }) {
       const path = resolve(audio);
@@ -165,28 +152,18 @@ export function groqTranscription(options: { baseUrl: string; apiKey: string; mo
 }
 
 async function write(output: string, transcript: Transcript): Promise<TranscriptionResult> {
-  const files: [string, string][] = [
+  await writeFilesTogether([
     [join(output, TRANSCRIPT_FILE), `${JSON.stringify(transcript, null, 2)}\n`],
     [join(output, SUBTITLES_FILE), transcriptSrt(transcript.segments)],
-  ];
-  const suffix = `.${randomBytes(6).toString("hex")}.partial`;
-  try {
-    for (const [path, content] of files) {
-      const handle = await open(path + suffix, "wx");
-      try {
-        await handle.writeFile(content);
-      } finally {
-        await handle.close();
-      }
-    }
-    for (const [path] of files) await rename(path + suffix, path);
-  } catch (error) {
-    await Promise.all(files.map(([path]) => rm(path + suffix, { force: true })));
-    throw error;
-  }
+  ]);
+  return summary(output, transcript);
+}
+
+/** What a transcription wrote, for the tool's answer. */
+function summary(output: string, transcript: Transcript): TranscriptionResult {
   return {
-    transcript: files[0][0],
-    subtitles: files[1][0],
+    transcript: join(output, TRANSCRIPT_FILE),
+    subtitles: join(output, SUBTITLES_FILE),
     language: transcript.language,
     words: transcript.words.length,
     segments: transcript.segments.length,
@@ -238,20 +215,9 @@ export function localTranscription(options: { modelId: string; run?: Runner; pyt
       ]);
       if (result.code !== 0) {
         const detail = /Error: ([\s\S]*)$/.exec(result.stderr.trim())?.[1]?.trim() || result.stderr.trim();
-        throw new ApiError(
-          502,
-          "SPEECH_PROVIDER",
-          detail ? `Local transcription failed: ${detail}` : `Local transcription failed (exit ${result.code})`,
-        );
+        throw providerError(detail ? `Local transcription failed: ${detail}` : `Local transcription failed (exit ${result.code})`);
       }
-      const transcript = JSON.parse(await readFile(join(output, TRANSCRIPT_FILE), "utf8")) as Transcript;
-      return {
-        transcript: join(output, TRANSCRIPT_FILE),
-        subtitles: join(output, SUBTITLES_FILE),
-        language: transcript.language,
-        words: transcript.words.length,
-        segments: transcript.segments.length,
-      };
+      return summary(output, JSON.parse(await readFile(join(output, TRANSCRIPT_FILE), "utf8")) as Transcript);
     },
   };
 }
@@ -263,18 +229,10 @@ const GROQ_BASE_URL = "https://api.groq.com";
 /** The adapter for a Transcription choice: a saved Provider's model, or `providerId: null` for this computer. */
 export function transcriptionFor(choice: { providerId: string | null; modelId: string }): Transcription {
   if (choice.providerId === null) {
-    if (!localModels.some((m) => m.id === choice.modelId)) throw invalid("Choose a faster-whisper model");
+    if (!localTranscriptionModels.some((m) => m.id === choice.modelId)) throw invalid("Choose a faster-whisper model");
     return localTranscription({ modelId: choice.modelId });
   }
-  const provider = loadProviders().providers.find((p) => p.id === choice.providerId);
-  if (!provider) throw new ApiError(409, "SPEECH_UNAVAILABLE", "This Provider no longer exists; choose another in Settings › Speech");
-  if (
-    !providerCapabilities(provider).includes("transcription") ||
-    !speechModels(provider.service, "transcription").some((m) => m.id === choice.modelId)
-  )
-    throw new ApiError(409, "SPEECH_UNAVAILABLE", `${provider.name} does not offer ${choice.modelId}`);
-  const { key } = providerKey(provider);
-  if (!key) throw new ApiError(409, "SPEECH_UNAVAILABLE", `Connect ${provider.name} in Settings › Providers first`);
+  const { key } = speechProvider(choice.providerId, "transcription", choice.modelId);
   // Tests and the UI suite point Groq at a fixture server.
   return groqTranscription({ baseUrl: process.env.BORING_VIDEO_GROQ_BASE_URL || GROQ_BASE_URL, apiKey: key, modelId: choice.modelId });
 }
