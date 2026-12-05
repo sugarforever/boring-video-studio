@@ -1,7 +1,9 @@
 'use strict';
 const $ = id => document.getElementById(id);
 const UI = window.RecorderUI;
-let sessionTakes = [], handed = null;
+let sessionTakes = [], handed = null, segmentState = null, activeSegment = null;
+let mode = localStorage.getItem('narration-mode') || 'segments';
+$('mode').value = mode;
 const key = `recorder-token:${location.host}`;
 const token = location.hash.slice(1) || sessionStorage.getItem(key) || '';
 sessionStorage.setItem(key, token);
@@ -60,7 +62,11 @@ function controls() {
   $('cameraBehind').disabled = !$('cameraEnabled').checked;
   waveform.setOptions({interact: !busy && !active});
   $('playSelection').disabled = busy || active || !activeRegion;
-  $('finish').disabled = busy || active || !selected;
+  $('finish').disabled = busy || active || (mode === 'whole' ? !selected : !segmentState?.segments.filter(s => !s.archived).every(s => s.selected));
+  $('mode').disabled = busy || active;
+  document.querySelectorAll('#segmentNav button, #segmentManager button').forEach(b => b.disabled = b.dataset.edit ? busy : busy || active);
+  // Draft text may be edited while recording; the take keeps its start snapshot.
+  $('finish').textContent = mode === 'segments' ? '按段落顺序交接所选录音' : '使用选中版本，交给 Codex';
   document.querySelectorAll('#takes button').forEach(button => { button.disabled = busy || active || button.dataset.unavailable === 'true'; });
 }
 async function preview(take) {
@@ -92,11 +98,17 @@ async function preview(take) {
 }
 async function refresh() {
   const state = await api('/api/state');
-  if ($('scriptInner').dataset.source !== state.script) {
-    UI.renderScript(state.script);
-    $('scriptInner').dataset.source = state.script;
+  segmentState = state;
+  const live = state.segments.filter(s => !s.archived);
+  if (!live.some(s => s.id === activeSegment)) activeSegment = live[0]?.id;
+  const segment = live.find(s => s.id === activeSegment);
+  const display = mode === 'segments' ? segment?.text || '' : state.script;
+  if ($('scriptInner').dataset.source !== display) {
+    UI.renderScript(display);
+    $('scriptInner').dataset.source = display;
   }
-  selected = state.selected;
+  renderSegments(state);
+  selected = mode === 'segments' ? segment?.selected : state.selected;
   handed = state.status === 'ready' ? selected : null;
   sessionTakes = state.takes.map((take, index) => ({...take, n: index + 1,
     duration: take.id === takeId ? elapsed : undefined}));
@@ -107,11 +119,15 @@ async function refresh() {
         await api(`/api/takes/${take.id}/finalize`, {chunks: take.chunks});
         await refresh(); savedPhase();
         message('已恢复保存部分。中断录音请试听确认，尾部可能缺失。');
-      } else { await preview(take); savedPhase(); UI.clearNotice(); }
+      } else {
+        if (mode === 'segments') await api('/api/segments/select', {segment: activeSegment, take: take.id});
+        await preview(take); savedPhase(); UI.clearNotice();
+        if (mode === 'segments') { segmentState = await api('/api/state'); renderSegments(segmentState); }
+      }
     } catch (error) { message(error.message); }
     finally { busy = false; controls(); }
   };
-  UI.renderTakes(sessionTakes, {selected, handed, locked: busy || !!(recorder && recorder.state !== 'inactive'),
+  UI.renderTakes(sessionTakes.filter(t => mode === 'whole' ? !t.segment : t.segment === activeSegment), {selected, handed, locked: busy || !!(recorder && recorder.state !== 'inactive'),
     onPick: handle(false), onRecover: handle(true), onAbandon: async take => {
       busy = true; controls();
       try {
@@ -236,7 +252,7 @@ $('record').addEventListener('click', async () => {
     const settings = stream.getAudioTracks()[0].getSettings();
     const capture = Object.fromEntries(['sampleRate', 'channelCount', 'echoCancellation', 'noiseSuppression', 'autoGainControl'].filter(key => key in settings).map(key => [key, settings[key]]));
     if (camera) Object.assign(capture, Object.fromEntries(['width', 'height', 'frameRate'].map(key => [key, stream.getVideoTracks()[0].getSettings()[key]])));
-    const take = await api('/api/takes', {mime, capture, script: $('scriptInner').dataset.source}); takeId = take.id; startingTake = take.id;
+    const take = await api('/api/takes', {mime, capture, script: segmentState.script, ...(mode === 'segments' ? {segment: activeSegment, revision: segmentState.revision} : {})}); takeId = take.id; startingTake = take.id;
     chunks = []; nextUpload = 0; elapsed = 0; started = performance.now(); uploadQueue = Promise.resolve();
     recorder.addEventListener('dataavailable', event => {
       if (!event.data.size) return;
@@ -308,7 +324,7 @@ async function saveRecording() {
 $('retrySave').addEventListener('click', () => { phase('saving'); UI.clearNotice(); saveRecording(); });
 $('finish').addEventListener('click', async () => {
   busy = true; controls();
-  try { await api('/api/ready', {take: selected}); UI.closeMenu(); UI.showNotice({kind: 'ok', title: '已交接', detail: '回到 Codex 聊天，发送「录好了，继续处理」。', copy: true, dismissable: true}); }
+  try { await api(mode === 'segments' ? '/api/segments/ready' : '/api/ready', mode === 'segments' ? {revision: segmentState.revision} : {take: selected}); UI.closeMenu(); UI.showNotice({kind: 'ok', title: '已交接', detail: '回到 Codex 聊天，发送「录好了，继续处理」。', copy: true, dismissable: true}); }
   catch (error) { message(error.message); }
   finally { busy = false; controls(); }
 });
@@ -354,7 +370,7 @@ setInterval(async () => {
   checkingDraft = true;
   try {
     const state = await api('/api/state');
-    if (!busy && (!recorder || recorder.state === 'inactive') && $('scriptInner').dataset.source !== state.script) {
+    if (!busy && (!recorder || recorder.state === 'inactive') && (segmentState?.revision !== state.revision || segmentState?.script !== state.script)) {
       await refresh();
       $('script').scrollTop = 0;
       savedPhase(); controls();
@@ -362,3 +378,54 @@ setInterval(async () => {
   } catch (_) { /* Keep the current draft visible during a service restart. */ }
   finally { checkingDraft = false; }
 }, 2000);
+
+$('mode').addEventListener('change', async () => {
+  mode = $('mode').value; localStorage.setItem('narration-mode', mode);
+  await refresh(); savedPhase();
+});
+function renderSegments(state) {
+  const live = state.segments.filter(s => !s.archived);
+  const nav = $('segmentNav'); nav.hidden = mode !== 'segments';
+  nav.replaceChildren();
+  if (mode !== 'segments') { $('segmentManager').replaceChildren(); return; }
+  const current = live.find(s => s.id === activeSegment);
+  const title = document.createElement('span');
+  const take = state.takes.find(t => t.id === current?.selected);
+  title.textContent = `第 ${live.indexOf(current) + 1} / ${live.length} 段 · ${take ? take.text !== current.text ? '稿件已修改 · 录音仍对应旧稿' : '已有所选录音' : '待录制'}`;
+  nav.append(title);
+  for (const [label, offset] of [['上一段', -1], ['下一段', 1]]) {
+    const b = document.createElement('button'); b.className = 'btn btn-sm'; b.textContent = label;
+    b.onclick = async () => { const next = live[live.indexOf(current) + offset]; if(next) {activeSegment = next.id; await refresh(); savedPhase(); $('script').scrollTop = 0;} };
+    nav.append(b);
+  }
+  const box = $('segmentManager'); box.replaceChildren();
+  const hint = document.createElement('p'); hint.className = 'hint';
+  hint.textContent = '每段独立保存。编辑保留片段身份和原录音；删除的片段进入归档。录音中可保存文稿修改，当前录音保留开始时的文本。'; box.append(hint);
+  const persist = async segments => {
+    try { await api('/api/segments', {revision: state.revision, segments}); await refresh(); }
+    catch(e) { message(e.message); }
+  };
+  const payload = () => live.map(s => ({id: s.id, text: s.text}));
+  for (const [i, segment] of live.entries()) {
+    const row = document.createElement('div'); row.className = 'segment-row';
+    const heading = document.createElement('strong');
+    const chosen = state.takes.find(t => t.id === segment.selected);
+    const partial = state.takes.filter(t => t.segment === segment.id && !t.complete && !t.abandoned).length;
+    heading.textContent = `${partial ? '有未完成录音可恢复 · ' : ''}${i + 1}. ${chosen ? chosen.text === segment.text ? '已录制' : '稿件已修改，保留旧录音' : '待录制'} · ${state.takes.filter(t => t.segment === segment.id).length} 个版本`; row.append(heading);
+    const text = document.createElement('textarea'); text.value = segment.text; text.rows = 3; text.setAttribute('aria-label', `第 ${i+1} 段文稿`); row.append(text);
+    const action = (label, fn, edit = false) => {const b = document.createElement('button'); b.className='btn btn-sm'; b.textContent=label; if(edit)b.dataset.edit='true'; b.onclick=fn; row.append(b);};
+    action('保存文稿', () => {const list=payload(); list[i].text=text.value; persist(list);}, true);
+    action('录制 / 版本', async () => {activeSegment=segment.id; await refresh(); savedPhase(); UI.closeMenu();});
+    action('试听 / 版本', async () => {activeSegment=segment.id; await refresh(); savedPhase(); $('takesSec').scrollIntoView({block:'start'});});
+    action('上移', () => {if(i){const list=payload(); [list[i-1],list[i]]=[list[i],list[i-1]]; persist(list);}});
+    action('下移', () => {if(i<live.length-1){const list=payload(); [list[i+1],list[i]]=[list[i],list[i+1]]; persist(list);}});
+    action('插入一段', () => {const list=payload(); list.splice(i+1,0,{text:'新段落'}); persist(list);});
+    action('归档', () => persist(payload().filter(s => s.id !== segment.id)));
+    if(chosen && chosen.text !== segment.text) { const snapshot=document.createElement('p'); snapshot.className='hint'; snapshot.textContent=`所选录音的原稿：${chosen.text}`; row.append(snapshot); }
+    box.append(row);
+  }
+  for (const segment of state.segments.filter(s=>s.archived)) {
+    const row=document.createElement('div'); row.className='segment-row'; row.textContent=`已归档：${segment.text} `;
+    const restore=document.createElement('button'); restore.className='btn btn-sm'; restore.textContent='恢复片段及版本'; restore.onclick=()=>persist([...payload(),{id:segment.id,text:segment.text}]); row.append(restore); box.append(row);
+  }
+}

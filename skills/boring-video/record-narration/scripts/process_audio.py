@@ -225,6 +225,51 @@ def print_subtitle_review(data):
           f"{review['status']} (see subtitle_review in transcript JSON)", flush=True)
 
 
+def prepare_session(session, output, suppress_background=False, background_threshold_db=-35.0):
+    """Validate submission, decode each independent container, then normalize once."""
+    import wave
+    session, output = Path(session), Path(output)
+    handoff = json.loads((session / 'handoff.json').read_text(encoding='utf-8'))
+    state = json.loads((session / 'session.json').read_text(encoding='utf-8'))
+    if state['status'] != 'ready':
+        raise ValueError('请先在录音页面完成交接')
+    if handoff.get('mode') != 'segments':
+        if state['selected'] != handoff['take']:
+            raise ValueError('交接版本不一致')
+        return prepare(handoff['audio'], output, suppress_background, background_threshold_db)
+    live = [s for s in state['segments'] if not s['archived']]
+    items = handoff['segments']
+    if (handoff['revision'] != state['revision'] or not items or
+            [(s['id'], s['selected']) for s in live] != [(s['segment'], s['take']) for s in items]):
+        raise ValueError('分段交接已过期，请重新交接')
+    provenance, frames = [], 0
+    with tempfile.TemporaryDirectory(prefix='narration-join-') as tmp:
+        joined = Path(tmp) / 'joined.wav'
+        with wave.open(str(joined), 'wb') as destination:
+            destination.setparams((1, 2, 48000, 0, 'NONE', 'not compressed'))
+            for i, item in enumerate(items):
+                take = next(t for t in state['takes'] if t['id'] == item['take'])
+                if (not take['complete'] or take.get('segment') != item['segment'] or
+                        Path(item['audio']).resolve() != (session / take['audio']).resolve() or
+                        item['recorded_text'] != take['text']):
+                    raise ValueError('分段交接与录音快照不一致')
+                decoded = Path(tmp) / f'{i}.wav'
+                subprocess.run(['ffmpeg', '-v', 'error', '-y', '-i', item['audio'],
+                                '-ac', '1', '-ar', '48000', '-c:a', 'pcm_s16le', str(decoded)], check=True)
+                with wave.open(str(decoded), 'rb') as source:
+                    count = source.getnframes()
+                    if count <= 0:
+                        raise ValueError('空录音片段')
+                    provenance.append({**item, 'start': frames / 48000, 'end': (frames + count) / 48000})
+                    while block := source.readframes(48000):
+                        destination.writeframesraw(block)
+                    frames += count
+        target = prepare(joined, output, suppress_background, background_threshold_db)
+    write_json(output / 'segments.json', {'text_source': 'recorded_text', 'segments': provenance})
+    (output / 'script.recorded.txt').write_text('\n\n'.join(s['recorded_text'] for s in items), encoding='utf-8')
+    return target
+
+
 def prepare(source, output, suppress_background=False, background_threshold_db=-35.0):
     source, output = Path(source).resolve(), Path(output).resolve()
     if suppress_background and (not math.isfinite(background_threshold_db) or not -80 <= background_threshold_db <= -15):
@@ -402,14 +447,9 @@ def main():
     try:
         if args.command == 'prepare':
             if args.session:
-                handoff = json.loads((args.session / 'handoff.json').read_text(encoding='utf-8'))
-                audio = Path(handoff['audio'])
-                state = json.loads((args.session / 'session.json').read_text(encoding='utf-8'))
-                if state['status'] != 'ready' or state['selected'] != handoff['take']:
-                    raise ValueError('请先在录音页面选定版本并点击交给 Codex')
+                target = prepare_session(args.session, args.output, args.suppress_background, args.background_threshold_db)
             else:
-                audio = args.audio
-            target = prepare(audio, args.output, args.suppress_background, args.background_threshold_db)
+                target = prepare(args.audio, args.output, args.suppress_background, args.background_threshold_db)
             print(f'Normalized audio: {target}', flush=True)
             if args.suppress_background:
                 print('Background suppression: listening review pending; compare saved before/suppressed WAVs.', flush=True)

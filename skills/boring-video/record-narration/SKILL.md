@@ -11,11 +11,13 @@ For webcam preview or capture, a handoff containing `video`, or camera export, r
 
 ## 1. Establish the session
 
-Resolve the script and project directory from the request. For a new recording, choose `<project>/narration/recording-YYYYMMDD-HHMMSS`. For a continuation, including draft revisions and repeated recording, reuse the previously supplied session path. The session's `script.txt` is the current draft; each take retains its own script snapshot. Set the recording’s reference script once: for a submitted session take, use its script path in `handoff.json`; for directly imported audio, use the supplied matching script, or the backup take’s snapshot as defined in [recovery.md](references/recovery.md). Use that reference for retake review, correction and delivery.
+Resolve the script and project directory from the request. For a new recording, choose `<project>/narration/recording-YYYYMMDD-HHMMSS`. For a continuation, including draft revisions and repeated recording, reuse the previously supplied session path. The session's `script.txt` is the current draft; each take retains its own script snapshot. For segmented submissions, use the assembled reference defined in [segments.md](references/segments.md). For continuous recordings, set the recording’s reference script once: for a submitted session take, use its script path in `handoff.json`; for directly imported audio, use the supplied matching script, or the backup take’s snapshot as defined in [recovery.md](references/recovery.md). Use that reference for retake review, correction and delivery.
 
 **Ready to proceed:** the script and session path are known, and a continuation uses the existing session rather than a replacement.
 
 ## 2. Open the recorder and let the user record
+
+For individual segments, draft editing, version management or segmented handoff, read [segments.md](references/segments.md). It defines the segmented branch and its submission/processing criteria; the whole-take criteria below apply to continuous recordings.
 
 Start a long-running process and retain its process handle:
 
@@ -30,7 +32,7 @@ Rerunning this command for the same session reuses its running service and URL w
 
 Give the user the printed browser URL, including its token fragment, and the session path. For preview-only requests, finish at the camera reference’s **Preview ready** gate; the recording and submission steps below apply when recording is requested.
 
-Ask them to choose a microphone, start recording, stop and listen, then select a take and click “使用选中版本，交给 Codex”. They can pause/resume or record another whole take. After saving, they can drag across the waveform and play that selection to inspect short retries. Microphone permission and recording controls belong to the user.
+Ask them to choose a microphone, start recording, stop and listen, then select a take and click “使用选中版本，交给 Codex”. The default mode records individual segments; the menu also offers whole-script recording. They can pause/resume or record another version. After saving, they can drag across the waveform and play that selection to inspect short retries. Microphone permission and recording controls belong to the user.
 
 Leave the service running and yield the chat while they record. Explain that they must return and say “录好了，继续处理”; the page saves a handoff file but does not send a chat message. If opening, saving or recording fails, read [recovery.md](references/recovery.md).
 
@@ -67,7 +69,7 @@ For audio outside the working folder, use the script as above.
 
 For transcript-based decisions, acoustic cuts and local review previews, follow [agent-edit.md](references/agent-edit.md).
 
-Before subtitle correction, follow [retakes.md](references/retakes.md), even when transcription is fluent. Preserve raw recognition as evidence.
+Before subtitle correction, follow [retakes.md](references/retakes.md), even when transcription is fluent. Preserve raw recognition as evidence. For segmented submissions, apply the same review to the assembled audio.
 
 **Supported edits exported:** cuts have an edit report and a fresh transcript; without cuts, reuse step 3's artifacts. The audio-review ledger accounts for candidates, user reports and remaining gaps; `REVIEW.md` summarizes its status. Correct only the final audio's transcript.
 

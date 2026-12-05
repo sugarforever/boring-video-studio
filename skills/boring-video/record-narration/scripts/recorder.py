@@ -43,6 +43,89 @@ class Store:
             self.save()
         else:
             self.data = json.loads(self.manifest.read_text(encoding='utf-8'))
+        self.ensure_segments()
+
+    def invalidate(self):
+        self.data['status'] = 'idle'
+        self.data.pop('audio', None)
+        (self.root / 'handoff.json').unlink(missing_ok=True)
+
+    def ensure_segments(self):
+        if 'segments' not in self.data:
+            text = (self.root / 'script.txt').read_text(encoding='utf-8')
+            self.data['segments'] = [self.new_segment(line) for line in text.splitlines() if line.strip()]
+            self.data['revision'] = 0
+            self.save()
+
+    @staticmethod
+    def new_segment(text):
+        return {'id': uuid.uuid4().hex, 'text': text.strip(), 'selected': None, 'archived': False}
+
+    def edit_segments(self, revision, segments):
+        with self.lock:
+            self.ensure_segments()
+            if revision != self.data['revision']:
+                raise FileExistsError('片段已更新，请刷新后重试')
+            if not isinstance(segments, list) or not segments:
+                raise ValueError('至少保留一段')
+            old = {s['id']: s for s in self.data['segments']}
+            result, seen = [], set()
+            for item in segments:
+                text, sid = item['text'], item.get('id')
+                if not isinstance(text, str) or not text.strip() or sid in seen:
+                    raise ValueError('片段内容或标识无效')
+                if sid:
+                    if sid not in old:
+                        raise ValueError('未知片段')
+                    seen.add(sid)
+                    segment = {**old[sid], 'text': text.strip(), 'archived': False}
+                else:
+                    segment = self.new_segment(text)
+                result.append(segment)
+            result.extend({**s, 'archived': True} for s in old.values() if s['id'] not in seen)
+            self.data['segments'] = result
+            self.data['revision'] += 1
+            self.invalidate()
+            atomic(self.root / 'script.txt', ('\n\n'.join(s['text'] for s in result if not s['archived'])).encode())
+            self.save()
+            return self.state()
+
+    def select_segment(self, sid, take_id):
+        with self.lock:
+            segment = next(s for s in self.data['segments'] if s['id'] == sid)
+            take = self.take(take_id)
+            if not take['complete'] or take.get('segment') != sid:
+                raise ValueError('请选择本段的完整录音')
+            segment['selected'] = take_id
+            self.invalidate()
+            self.save()
+            return {'selected': take_id}
+
+    def ready_segments(self, revision):
+        with self.lock:
+            self.ensure_segments()
+            if revision != self.data['revision']:
+                raise FileExistsError('片段已更新，请刷新后重试')
+            items = []
+            for segment in self.data['segments']:
+                if segment['archived']:
+                    continue
+                take = self.take(segment['selected'])
+                if not take['complete'] or take.get('segment') != segment['id']:
+                    raise ValueError('每段都需要选择完整录音')
+                items.append({'segment': segment['id'], 'take': take['id'],
+                              'audio': str(self.root / take['audio']),
+                              'script': str(self.root / 'takes' / take['id'] / 'script.txt'),
+                              'recorded_text': take['text'], 'current_text': segment['text'],
+                              'text_changed': take['text'] != segment['text']})
+            if not items:
+                raise ValueError('没有可交接片段')
+            atomic(self.root / 'handoff.json', json.dumps({'mode': 'segments', 'revision': revision,
+                   'text_source': 'recorded_text', 'segments': items}, ensure_ascii=False, indent=2).encode())
+            self.data['status'] = 'ready'
+            self.data['mode'] = 'segments'
+            self.save()
+            return {'status': 'ready'}
 
     def update_script(self, text):
         if not isinstance(text, str) or not text.strip():
@@ -58,6 +141,10 @@ class Store:
                 target = self.root / 'takes' / take['id'] / 'script.txt'
                 if not target.exists():
                     atomic(target, old.encode('utf-8'))
+            self.ensure_segments()
+            self.data['segments'] = [self.new_segment(line) for line in text.splitlines() if line.strip()] + [
+                {**s, 'archived': True} for s in self.data['segments']]
+            self.data['revision'] += 1
             atomic(self.root / 'script.txt', text.encode('utf-8'))
             self.data.update(status='idle', selected=None)
             self.data.pop('audio', None)
@@ -80,7 +167,7 @@ class Store:
     def take(self, take_id):
         return next(t for t in self.data['takes'] if t['id'] == take_id)
 
-    def create(self, mime, capture=None, expected_script=None):
+    def create(self, mime, capture=None, expected_script=None, segment_id=None, revision=None):
         if capture is not None and not isinstance(capture, dict):
             raise ValueError('无效的录音设备设置')
         base = mime.split(';')[0]
@@ -90,9 +177,17 @@ class Store:
             current_script = (self.root / 'script.txt').read_text(encoding='utf-8')
             if expected_script != current_script:
                 raise FileExistsError('口播稿已更新，请确认新稿后重新开始录音')
+            segment = None
+            if segment_id:
+                segment = next(s for s in self.data['segments'] if s['id'] == segment_id and not s['archived'])
+                if revision != self.data['revision']:
+                    raise FileExistsError('片段已更新，请刷新后重试')
+                current_script = segment['text']
             take = {'id': uuid.uuid4().hex, 'mime': mime, 'complete': False,
                     'capture': {key: value for key, value in (capture or {}).items()
                                 if key in ('sampleRate', 'channelCount', 'echoCancellation', 'noiseSuppression', 'autoGainControl', 'width', 'height', 'frameRate')}}
+            if segment:
+                take.update(segment=segment_id, text=current_script)
             (self.root / 'takes' / take['id']).mkdir(parents=True)
             atomic(self.root / 'takes' / take['id'] / 'script.txt',
                    current_script.encode('utf-8'))
@@ -152,6 +247,8 @@ class Store:
             take.update(complete=True, audio=str(target.relative_to(self.root)))
             if take['mime'].startswith('video/'):
                 take['video'] = take['audio']
+            if take.get('segment'):
+                next(s for s in self.data['segments'] if s['id'] == take['segment'])['selected'] = take_id
             self.data['selected'] = take_id
             self.data['status'] = 'recorded'
             self.save()
@@ -239,8 +336,14 @@ def make_server(store, port=8765):
                 body = json.loads(raw)
                 if path == '/api/script':
                     return self.respond(store.update_script(body['text']))
+                if path == '/api/segments':
+                    return self.respond(store.edit_segments(body['revision'], body['segments']))
+                if path == '/api/segments/select':
+                    return self.respond(store.select_segment(body['segment'], body['take']))
+                if path == '/api/segments/ready':
+                    return self.respond(store.ready_segments(body['revision']))
                 if path == '/api/takes':
-                    return self.respond(store.create(body['mime'], body.get('capture'), body.get('script')))
+                    return self.respond(store.create(body['mime'], body.get('capture'), body.get('script'), body.get('segment'), body.get('revision')))
                 if path == '/api/ready':
                     return self.respond(store.ready(body['take']))
                 match = re.fullmatch(r'/api/takes/([a-f0-9]{32})/abandon', path)

@@ -28,6 +28,8 @@ const assert = require('node:assert/strict');
     browser = await chromium.launch({channel: 'chrome', headless: true,
       args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream']});
     const page = await browser.newPage({viewport: {width: 1400, height: 1000}});
+    // These flows cover whole-script takes; segments.cjs covers the default segment mode.
+    await page.addInitScript(() => localStorage.getItem('narration-mode') || localStorage.setItem('narration-mode', 'whole'));
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
     page.on('dialog', dialog => dialog.accept());

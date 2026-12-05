@@ -197,3 +197,8 @@ body[data-camera-behind="true"][data-reading-focus="false"] .para { background: 
 .capture-tools input[type="checkbox"] { accent-color: var(--ink); }
 .capture-tools .icon-btn { width: 36px; height: 36px; border-radius: 8px; }
 @media (max-width: 640px) { .capture-tools { gap: 8px; } .device-pair { flex: 1 1 100%; } .device-select { flex: 1; width: auto; min-width: 0; } }
+
+.segment-nav {display:flex;align-items:center;gap:12px;flex-wrap:wrap;font:14px system-ui;color:#777269;margin:24px auto;max-width:900px;padding:0 24px}
+.segment-row {padding:18px 0;border-bottom:1px solid #dedad2;font-size:14px;line-height:1.7}
+.segment-row textarea {display:block;box-sizing:border-box;width:100%;margin:12px 0;padding:12px;background:transparent;color:inherit;border:1px solid #ccc6ba;border-radius:6px;font:inherit;resize:vertical}
+.segment-row button {margin:3px}
