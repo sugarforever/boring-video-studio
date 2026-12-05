@@ -4,9 +4,10 @@
   import Button from "$lib/components/ui/button/button.svelte";
   import VoicePicker from "$lib/components/VoicePicker.svelte";
   import NativeSelect from "$lib/components/ui/native-select/native-select.svelte";
+  import SpeechModelSelect, { modelKey as key, parseModelKey as parse } from "$lib/components/SpeechModelSelect.svelte";
   import SaveIndicator from "$lib/components/common/SaveIndicator.svelte";
   import { api } from "$lib/client";
-  import type { PublicSpeechChoice, PublicSpeechSettings } from "$lib/contracts";
+  import type { PublicSpeechSettings } from "$lib/contracts";
 
   // Settings › Speech: the default Synthesis and Transcription Speech Models
   // (.scratch/speech-models/issues/04-speech-catalog-and-settings.md), and the
@@ -24,14 +25,6 @@
     ["pt", "Portuguese"],
     ["ru", "Russian"],
   ];
-  // Options carry provider and model in one value; this separator cannot appear in either.
-  const SEP = "␟";
-  const LOCAL = "";
-  const key = (providerId: string | null, modelId: string) => `${providerId ?? LOCAL}${SEP}${modelId}`;
-  const parse = (value: string) => {
-    const [provider, modelId] = value.split(SEP);
-    return { providerId: provider === LOCAL ? null : provider, modelId };
-  };
 
   let speech = $state<PublicSpeechSettings>();
   let error = $state("");
@@ -70,11 +63,6 @@
   const saveSynthesis = () =>
     synthesisModel ? save({ synthesis: { ...parse(synthesisModel), voiceId } }) : undefined;
   const saveTranscription = () => save({ transcription: { ...parse(transcriptionModel), language } });
-
-  const label = (choice: PublicSpeechChoice) =>
-    choice.connected ? choice.providerName : `${choice.providerName} (not connected)`;
-  const unavailable = (saved: { providerId: string | null; modelId: string; available: boolean } | null) =>
-    saved && !saved.available ? key(saved.providerId, saved.modelId) : "";
 </script>
 
 <section class="speech">
@@ -101,24 +89,13 @@
       {/if}
       {#if speech.choices.synthesis.length || speech.synthesis}
         <label
-          >Speech Model<NativeSelect
-            class="w-full"
-            aria-label="Synthesis Speech Model"
+          >Speech Model<SpeechModelSelect
+            label="Synthesis Speech Model"
+            choices={speech.choices.synthesis}
+            saved={speech.synthesis}
             bind:value={synthesisModel}
             onchange={saveSynthesis}
-          >
-            {#if !speech.synthesis}<option value="" disabled>Choose a Speech Model</option>{/if}
-            {#if unavailable(speech.synthesis)}<option value={unavailable(speech.synthesis)} disabled
-                >{speech.synthesis?.modelId} (unavailable)</option
-              >{/if}
-            {#each speech.choices.synthesis as choice}
-              <optgroup label={label(choice)}>
-                {#each choice.models as model}<option value={key(choice.providerId, model.id)}
-                    >{model.name}</option
-                  >{/each}
-              </optgroup>
-            {/each}
-          </NativeSelect></label
+          /></label
         >
         {#if speech.synthesis && !speech.synthesis.available}
           <p class="warning" role="status">
@@ -143,23 +120,13 @@
     <div class="card" aria-labelledby="transcription-heading">
       <h3 id="transcription-heading">Transcription</h3>
       <label
-        >Speech Model<NativeSelect
-          class="w-full"
-          aria-label="Transcription Speech Model"
+        >Speech Model<SpeechModelSelect
+          label="Transcription Speech Model"
+          choices={speech.choices.transcription}
+          saved={speech.transcription}
           bind:value={transcriptionModel}
           onchange={saveTranscription}
-        >
-          {#if unavailable(speech.transcription)}<option value={unavailable(speech.transcription)} disabled
-              >{speech.transcription.modelId} (unavailable)</option
-            >{/if}
-          {#each speech.choices.transcription as choice}
-            <optgroup label={label(choice)}>
-              {#each choice.models as model}<option value={key(choice.providerId, model.id)}
-                  >{model.name}</option
-                >{/each}
-            </optgroup>
-          {/each}
-        </NativeSelect></label
+        /></label
       >
       {#if !speech.transcription.available}
         <p class="warning" role="status">

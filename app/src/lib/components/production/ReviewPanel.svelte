@@ -3,6 +3,7 @@
   // one Verdict. Submitting turns the drafts into Threads, records the Review,
   // and sends the agent one message. Only Approve records an Approval.
   import { ClipboardCheck, X } from "@lucide/svelte";
+  import HeaderPopover from "./HeaderPopover.svelte";
   import { api } from "$lib/client";
   import { VERDICT_LABELS, type DraftComment, type ProductionArtifact, type Verdict } from "$lib/productions";
 
@@ -66,16 +67,8 @@
   const discardAll = () => run(() => api(`/api/productions/${productionId}/review/drafts`, undefined, "DELETE"));
 </script>
 
-<div class="review">
-  <button type="button" class="toggle" class:pending={drafts.length > 0} aria-expanded={open} onclick={() => (open = !open)}>
-    <ClipboardCheck size={14} />Review{#if drafts.length}<span class="count" aria-label={`${drafts.length} Draft Comments`}>{drafts.length}</span>{/if}
-  </button>
-  {#if open}
-    <section class="panel" aria-label="Finish your Review">
-      <header>
-        <h2>Finish your Review</h2>
-        <button type="button" class="close" aria-label="Close" onclick={() => (open = false)}><X size={14} /></button>
-      </header>
+<HeaderPopover bind:open icon={ClipboardCheck} label="Review" title="Finish your Review" highlight={drafts.length > 0}>
+  {#snippet badge()}{#if drafts.length}<span class="count" aria-label={`${drafts.length} Draft Comments`}>{drafts.length}</span>{/if}{/snippet}
       <p class="muted covers">Covers {covered.map((a) => a.label).join(", ") || "nothing yet"}</p>
       {#each groups as group (group.artifact.id)}
         <div class="group">
@@ -113,26 +106,9 @@
         {/if}
       </div>
       <p class="muted hint">The agent sees nothing until you submit. Approve records your Approval of exactly these versions.</p>
-    </section>
-  {/if}
-</div>
+</HeaderPopover>
 
 <style>
-  .review {
-    position: relative;
-  }
-  .toggle {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    min-height: 0;
-    padding: 5px 12px;
-    font-size: 12.5px;
-    border-radius: 8px;
-  }
-  .toggle.pending {
-    border-color: #d9b44a;
-  }
   .count {
     min-width: 18px;
     padding: 0 5px;
@@ -143,37 +119,11 @@
     font-weight: 700;
     text-align: center;
   }
-  .panel {
-    position: absolute;
-    right: 0;
-    top: calc(100% + 6px);
-    z-index: 20;
-    display: grid;
-    gap: 10px;
-    width: min(420px, 80vw);
-    max-height: 70vh;
-    overflow: auto;
-    padding: 14px;
-    border: 1px solid var(--border);
-    border-radius: 12px;
-    background: white;
-    box-shadow: 0 12px 32px rgb(0 0 0 / 0.14);
-  }
-  header {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-  }
-  h2 {
-    margin: 0;
-    font-size: 14px;
-  }
   h3 {
     margin: 0 0 4px;
     font-size: 12px;
     color: var(--muted);
   }
-  .close,
   .discard {
     min-height: 0;
     padding: 3px;

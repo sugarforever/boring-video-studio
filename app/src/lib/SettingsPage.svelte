@@ -114,7 +114,7 @@
       p.authMode !== "oauth" &&
       p.authMode !== "ambient" &&
       // Model discovery lists chat models; a speech-only Provider has none.
-      (p.capabilities ?? ["chat"]).includes("chat") &&
+      canChat(p) &&
       (!p.service ||
         p.service === "custom" ||
         settings?.catalog.find((v: any) => v.id === p.service)?.apiSetup)
@@ -318,6 +318,9 @@
         ? { capabilities: p.capabilities }
         : {}),
     };
+  }
+  function canChat(p: any) {
+    return (p.capabilities ?? ["chat"]).includes("chat");
   }
   // A custom Provider's Capabilities are the user's to tick; at least one stays.
   const capabilityLabels = [
@@ -707,7 +710,7 @@
                               : "Endpoint"}</span
                     ><span aria-hidden="true">›</span></a
                   >
-                  {#if (p.capabilities ?? ["chat"]).includes("chat")}<Button
+                  {#if canChat(p)}<Button
                     variant="ghost"
                     size="sm"
                     class="default-provider-action"
