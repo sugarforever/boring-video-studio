@@ -1,6 +1,6 @@
 # Review files
 
-A Production keeps the user's feedback as files in its own folder, so any agent can continue the work with every Comment visible. Boring Video Studio writes them; agents read them and reply with [the review helper](../scripts/review.mjs). Vocabulary: `docs/contexts/production/GLOSSARY.md` in the Boring Video Studio repository.
+A Production keeps the user's feedback as files in its own folder, so any agent can continue the work with every Comment visible. Boring Video Studio writes them; agents read them and reply with [the review helper](../scripts/review.mjs). Both go through one module, [review-core.mjs](../scripts/review-core.mjs), so they read every file the same way. Vocabulary: `docs/contexts/production/GLOSSARY.md` in the Boring Video Studio repository.
 
 ## Threads
 

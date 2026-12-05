@@ -10,9 +10,10 @@ import { ApiError } from "$lib/server/errors";
 import { writeAtomic } from "$lib/server/shared/atomic";
 import type { Approval, GateState, ProductionArtifact, Review, ReviewRequest } from "$lib/productions";
 import type { Declaration } from "./artifacts";
+import * as core from "$review";
 
-export const MANIFEST = "review/manifest.json";
-const SCHEMA = "boring-video/review@1";
+export const MANIFEST = core.MANIFEST;
+const SCHEMA = core.MANIFEST_SCHEMA;
 
 export type Manifest = {
   schema: typeof SCHEMA;
@@ -91,7 +92,7 @@ export const newReviewId = () => `r${randomBytes(4).toString("hex")}`;
 export const newDraftId = () => `d${randomBytes(4).toString("hex")}`;
 
 /** Review Requests are written by the agent through the review helper, one file each. */
-export const REQUESTS_FOLDER = "review/requests";
+export const REQUESTS_FOLDER = core.REQUESTS_FOLDER;
 
 /** Every well-formed Review Request in the Production, oldest first. */
 export async function readRequests(folder: string): Promise<ReviewRequest[]> {
@@ -122,8 +123,8 @@ export async function readRequests(folder: string): Promise<ReviewRequest[]> {
 }
 
 /**
- * Each Review Point's Gate. The skill package's review helper computes the same
- * thing from the same files for agents (scripts/review.mjs).
+ * Each Review Point's Gate, by Review Point id. The skill package's review
+ * helper computes it from the same files with the same code (review-core.mjs).
  */
 export function gateStates(
   declaration: Declaration,
@@ -131,29 +132,8 @@ export function gateStates(
   artifacts: ProductionArtifact[],
   manifest: Manifest,
 ): Record<string, GateState> {
-  const gates: Record<string, GateState> = {};
-  for (const point of declaration.reviewPoints) {
-    const declared = declaration.artifacts.filter(
-      (d) => d.reviewPoint === point.id && (!startingPoint || d.startingPoints.includes(startingPoint as never)),
-    );
-    const present = artifacts.filter((a) => a.reviewPoint === point.id);
-    const passed = manifest.gates[point.id];
-    gates[point.id] = {
-      id: point.id,
-      label: point.label,
-      passed: !!passed,
-      ...(passed ? { passedAt: passed.passedAt } : {}),
-      artifacts: present.map((a) => {
-        const approval = manifest.approvals[a.id];
-        return { id: a.id, path: a.path, approval: !approval ? "none" : approval.digest === a.digest ? "current" : "stale" };
-      }),
-      missing: declared.filter((d) => !present.some((a) => a.declaredId === d.id)).map((d) => d.id),
-    };
-  }
-  return gates;
+  return Object.fromEntries(core.gateStates(declaration, startingPoint, artifacts, manifest).map((gate) => [gate.id, gate]));
 }
 
 /** Whether a Review Point may be passed now: every declared Artifact present and approved as it is. */
-export function gateReady(gate: GateState) {
-  return !gate.missing.length && gate.artifacts.length > 0 && gate.artifacts.every((a) => a.approval === "current");
-}
+export const gateReady: (gate: GateState) => boolean = core.gateReady;

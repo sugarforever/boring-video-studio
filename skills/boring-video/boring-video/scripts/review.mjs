@@ -14,16 +14,23 @@
 // or approve command. File format: references/review-files.md.
 // Exit codes: 0 done, 1 failed, 2 usage.
 
-import { createHash, randomBytes } from "node:crypto";
-import { mkdir, readFile, readdir, rename, writeFile } from "node:fs/promises";
+import { randomBytes } from "node:crypto";
+import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import {
+  MANIFEST,
+  REQUESTS_FOLDER,
+  formatComment,
+  gateStates,
+  listArtifacts,
+  parseThread,
+  readDeclaration,
+  readThreads,
+  threadPath,
+} from "./review-core.mjs";
 
-const THREADS_FOLDER = "review/threads";
-const REQUESTS_FOLDER = "review/requests";
-const MANIFEST = "review/manifest.json";
 const DECLARATION = join(dirname(fileURLToPath(import.meta.url)), "..", "references", "artifacts.json");
-const MARKER = /^<!-- comment by=(user|agent) at=(\S+) -->$/;
 
 const usage = `Usage:
   review.mjs threads [--json] [--artifact <id or path>] [--status open|resolved] [--folder <dir>]
@@ -37,70 +44,6 @@ function fail(message, code = 1) {
   process.exit(code);
 }
 
-const escapeBody = (body) =>
-  body
-    .split("\n")
-    .map((line) => (/^\\*<!-- comment /.test(line) ? `\\${line}` : line))
-    .join("\n");
-const unescapeBody = (body) =>
-  body
-    .split("\n")
-    .map((line) => (/^\\+<!-- comment /.test(line) ? line.slice(1) : line))
-    .join("\n");
-
-/** Split a Thread file into its front matter (raw lines kept) and parsed Thread. */
-function parse(text) {
-  const lines = text.replace(/\r\n/g, "\n").split("\n");
-  if (lines[0] !== "---") return;
-  const end = lines.indexOf("---", 1);
-  if (end < 0) return;
-  const front = {};
-  for (const line of lines.slice(1, end)) {
-    const split = line.indexOf(": ");
-    if (split < 0) continue;
-    try {
-      front[line.slice(0, split)] = JSON.parse(line.slice(split + 2));
-    } catch {
-      return;
-    }
-  }
-  if (!["id", "artifact", "path", "status", "version", "created"].every((key) => typeof front[key] === "string")) return;
-  const comments = [];
-  let current;
-  const flush = () => current && comments.push({ author: current.author, at: current.at, body: unescapeBody(current.lines.join("\n").trim()) });
-  for (const line of lines.slice(end + 1)) {
-    const marker = MARKER.exec(line);
-    if (marker) {
-      flush();
-      current = { author: marker[1], at: marker[2], lines: [] };
-    } else current?.lines.push(line);
-  }
-  flush();
-  return {
-    id: front.id,
-    artifactId: front.artifact,
-    path: front.path,
-    status: front.status,
-    ...(typeof front.quote === "string"
-      ? { anchor: { quote: front.quote, prefix: front.prefix ?? "", suffix: front.suffix ?? "" } }
-      : {}),
-    version: front.version,
-    createdAt: front.created,
-    comments,
-  };
-}
-
-async function threads(folder) {
-  const directory = join(folder, THREADS_FOLDER);
-  const names = await readdir(directory).catch(() => []);
-  const result = [];
-  for (const name of names.filter((n) => /^t[0-9a-f]{8}\.md$/.test(n))) {
-    const thread = parse(await readFile(join(directory, name), "utf8").catch(() => ""));
-    if (thread && `${thread.id}.md` === name) result.push(thread);
-  }
-  return result.sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
-}
-
 function show(thread) {
   const lines = [`${thread.id}  [${thread.status}]  ${thread.path}`];
   lines.push(thread.anchor ? thread.anchor.quote.split("\n").map((l) => `  > ${l}`).join("\n") : "  (the whole Artifact)");
@@ -111,85 +54,26 @@ function show(thread) {
   return lines.join("\n");
 }
 
-/** Each file matching a declared path, with what its `*` matched (as Boring Video Studio matches them). */
-async function expand(folder, pattern) {
-  const segments = pattern.split("/");
-  let found = [{ path: "", captured: [] }];
-  for (const [index, segment] of segments.entries()) {
-    const last = index === segments.length - 1;
-    const next = [];
-    for (const prefix of found) {
-      if (!segment.includes("*")) {
-        next.push({ path: prefix.path ? `${prefix.path}/${segment}` : segment, captured: prefix.captured });
-        continue;
-      }
-      const matcher = new RegExp(`^${segment.split("*").map((part) => part.replace(/[.+?^${}()|[\]\\]/g, "\\$&")).join("([^/]+)")}$`);
-      const entries = await readdir(join(folder, prefix.path), { withFileTypes: true }).catch(() => []);
-      for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
-        if (last ? !entry.isFile() : !entry.isDirectory()) continue;
-        const match = matcher.exec(entry.name);
-        if (match) next.push({ path: prefix.path ? `${prefix.path}/${entry.name}` : entry.name, captured: [...prefix.captured, ...match.slice(1)] });
-      }
-    }
-    found = next;
-  }
-  return found;
-}
-
 /** The Production's Artifacts as the skill package declares them, with their current digests. */
 async function catalog(folder) {
-  const declaration = JSON.parse(await readFile(DECLARATION, "utf8"));
+  const declaration = await readDeclaration(DECLARATION).catch((error) => fail(`Artifact declaration: ${error.message}`));
   const production = JSON.parse(await readFile(join(folder, "production.json"), "utf8").catch(() => "{}"));
   const startingPoint = typeof production.startingPoint === "string" ? production.startingPoint : undefined;
-  const declared = declaration.artifacts.filter((d) => !startingPoint || d.startingPoints.includes(startingPoint));
-  const artifacts = [];
-  for (const d of declared)
-    for (const match of await expand(folder, d.path)) {
-      const bytes = await readFile(join(folder, match.path)).catch(() => undefined);
-      if (!bytes) continue;
-      const suffix = match.captured.join("/");
-      artifacts.push({
-        id: suffix ? `${d.id}:${suffix}` : d.id,
-        declaredId: d.id,
-        label: suffix ? `${d.label} ${suffix}` : d.label,
-        path: match.path,
-        reviewPoint: d.reviewPoint,
-        digest: createHash("sha256").update(bytes).digest("hex"),
-      });
-    }
-  return { reviewPoints: declaration.reviewPoints, declared, artifacts };
+  return { declaration, startingPoint, artifacts: await listArtifacts(folder, declaration, startingPoint) };
 }
 
-async function manifest(folder) {
+/** The Approvals and passed Gates the app recorded in the review manifest. */
+async function gateRecord(folder) {
   const text = await readFile(join(folder, MANIFEST), "utf8").catch(() => undefined);
-  if (text === undefined) return { approvals: {}, gates: {}, answered: {} };
+  if (text === undefined) return { approvals: {}, gates: {} };
   const value = JSON.parse(text);
-  return { approvals: value.approvals ?? {}, gates: value.gates ?? {}, answered: value.answered ?? {} };
+  return { approvals: value.approvals ?? {}, gates: value.gates ?? {} };
 }
 
-/**
- * Each Review Point's Gate, as Boring Video Studio reports it: passed once the
- * user approved every Artifact declared for it (recorded in the manifest, and
- * never closed again), with where each present Artifact's Approval stands.
- */
+/** Each Review Point's Gate, as Boring Video Studio reports it. */
 async function gates(folder) {
-  const { reviewPoints, declared, artifacts } = await catalog(folder);
-  const record = await manifest(folder);
-  return reviewPoints.map((point) => {
-    const present = artifacts.filter((a) => a.reviewPoint === point.id);
-    const passed = record.gates[point.id];
-    return {
-      id: point.id,
-      label: point.label,
-      passed: !!passed,
-      ...(passed ? { passedAt: passed.passedAt } : {}),
-      artifacts: present.map((a) => {
-        const approval = record.approvals[a.id];
-        return { id: a.id, path: a.path, approval: !approval ? "none" : approval.digest === a.digest ? "current" : "stale" };
-      }),
-      missing: declared.filter((d) => d.reviewPoint === point.id && !present.some((a) => a.declaredId === d.id)).map((d) => d.id),
-    };
-  });
+  const { declaration, startingPoint, artifacts } = await catalog(folder);
+  return gateStates(declaration, startingPoint, artifacts, await gateRecord(folder));
 }
 
 function showGates(list) {
@@ -235,7 +119,7 @@ if (command === "threads") {
   const status = option("--status");
   if (args.length !== 1) fail(usage, 2);
   if (status && status !== "open" && status !== "resolved") fail(usage, 2);
-  const selected = (await threads(folder)).filter(
+  const selected = (await readThreads(folder)).filter(
     (t) => (!artifact || t.artifactId === artifact || t.path === artifact) && (!status || t.status === status),
   );
   process.stdout.write(json ? `${JSON.stringify(selected, null, 2)}\n` : `${selected.map(show).join("\n\n") || "No Threads."}\n`);
@@ -245,10 +129,10 @@ if (command === "threads") {
   const body = (words.length === 1 && words[0] === "-" ? await readStdin() : words.join(" ")).trim();
   if (!body) fail("The reply is empty.", 2);
   if (!/^t[0-9a-f]{8}$/.test(id)) fail(`No Thread ${id}.`);
-  const file = join(folder, THREADS_FOLDER, `${id}.md`);
+  const file = join(folder, threadPath(id));
   const text = await readFile(file, "utf8").catch(() => undefined);
-  if (text === undefined || !parse(text)) fail(`No Thread ${id}.`);
-  const reply = `<!-- comment by=agent at=${new Date().toISOString()} -->\n${escapeBody(body)}\n`;
+  if (text === undefined || !parseThread(text)) fail(`No Thread ${id}.`);
+  const reply = formatComment({ author: "agent", at: new Date().toISOString(), body });
   const next = `${text.replace(/\n*$/, "\n")}\n${reply}`;
   const temporary = `${file}.${randomBytes(4).toString("hex")}.tmp`;
   await writeFile(temporary, next);
@@ -264,10 +148,10 @@ if (command === "threads") {
   const point = option("--review-point");
   const named = args.slice(1);
   if (point ? named.length : !named.length) fail(usage, 2);
-  const { reviewPoints, artifacts } = await catalog(folder).catch((error) => fail(`Cannot read the Production: ${error.message}`));
+  const { declaration, artifacts } = await catalog(folder).catch((error) => fail(`Cannot read the Production: ${error.message}`));
   let chosen;
   if (point) {
-    if (!reviewPoints.some((p) => p.id === point)) fail(`No Review Point ${point}.`);
+    if (!declaration.reviewPoints.some((p) => p.id === point)) fail(`No Review Point ${point}.`);
     chosen = artifacts.filter((a) => a.reviewPoint === point);
     if (!chosen.length) fail(`Nothing to review in ${point} yet.`);
   } else {
