@@ -10,7 +10,9 @@ After creating or changing an artifact:
 2. Present the Markdown through the host's native file view. In Codex, open the exact `.md` file with `open_in_codex`; otherwise provide a clickable absolute-path link supported by the host.
 3. Use the source or diff review surface for line comments. Apply accepted feedback to the same Markdown file and present the refreshed file or diff.
 
-Presentation does not record approval. Only the approval rule in the artifact-owning skill changes approval metadata or advances a gate.
+In a Boring Video Studio Production, the user reads the file in the app, comments on its words in Threads, and approves it there. Answer each Thread with the review helper and revise the same file ([review files](review-files.md)).
+
+Presentation does not record approval. Only the user's Approve does, in the review manifest; never write approval metadata. Raise a Review Request when a Review Point's Artifacts are ready ([Review Points and Gates](review-points.md)).
 
 ## Rendered evidence
 
@@ -21,7 +23,7 @@ When a planning decision needs pixels or media, keep the decision in Markdown an
 - identify the project revision and scene, frame, state, or timestamp that produced the evidence;
 - refresh stale evidence after a source or design change.
 
-For scene playback and approval, follow [the shared scene review gate](hyperframes-review-project.md#scene-review-gate); the Markdown presentation criterion below does not replace it.
+For scene playback and its technical review, follow [the shared scene review gate](hyperframes-review-project.md#scene-review-gate); the Markdown presentation criterion below does not replace it.
 
 ## Completion criterion
 

@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import { extname } from "node:path";
 import { api } from "$lib/server/api";
 import { cutSessions } from "$lib/server/cut/sessions";
-import { serveFile } from "$lib/server/cut/files";
+import { serveFile } from "$lib/server/shared/files";
 import { collectCompositions, previewDocument, previewPolicy } from "$lib/server/cut/html";
 
 // Files in a cut's project folder. HTML is prepared for the preview runtime and

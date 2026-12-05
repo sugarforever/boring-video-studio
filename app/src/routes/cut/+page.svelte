@@ -7,16 +7,15 @@
   import { page } from "$app/state";
   import { replaceState } from "$app/navigation";
   import { base } from "$app/paths";
-  import { Plus, Settings, CircleCheck, TriangleAlert, Play, MessageSquare, X } from "@lucide/svelte";
-  import ModeSwitcher from "$lib/components/shell/ModeSwitcher.svelte";
+  import { CircleCheck, TriangleAlert, Play, MessageSquare } from "@lucide/svelte";
+  import WorkspaceShell from "$lib/components/shell/WorkspaceShell.svelte";
   import CutIntake from "$lib/components/cut/CutIntake.svelte";
   import ThemePanel from "$lib/components/cut/ThemePanel.svelte";
   import ScenesPanel from "$lib/components/cut/ScenesPanel.svelte";
   import VideoPanel from "$lib/components/cut/VideoPanel.svelte";
-  import AgentPanel from "$lib/components/cut/AgentPanel.svelte";
   import { api } from "$lib/client";
+  import { AgentPolling } from "$lib/agent-polling.svelte";
   import { STAGES, type AspectRatio, type CutSessionDetail, type CutSessionSummary } from "$lib/cut/manifest";
-  import type { ConversationSnapshot } from "$lib/contracts";
 
   type Tab = "theme" | "scenes" | "video";
   const TABS: { id: Tab; label: string; hint: string }[] = [
@@ -41,11 +40,12 @@
   let selectedScene = $state<string>();
   let error = $state("");
   let loading = $state(true);
-  let agentBusy = $state(false);
   /** In a narrow window the assistant is a drawer. */
   let agentOpen = $state(false);
   let generation = 0;
-  let refreshTimer: ReturnType<typeof setTimeout> | undefined;
+  // Refresh soon after the agent moves; poll while it works, slowly otherwise.
+  const polling = new AgentPolling(refresh, { busy: 3000, idle: 12000, afterMove: 700, afterFinish: 100 });
+  const agentBusy = $derived(polling.busy);
 
   const project = $derived(detail?.project);
   const errors = $derived(detail?.issues.filter((issue) => issue.level === "error") ?? []);
@@ -68,7 +68,7 @@
   }
 
   async function loadList() {
-    projects = await api("/api/cut/sessions");
+    projects = await api<CutSessionSummary[]>("/api/cut/sessions");
   }
 
   async function refresh() {
@@ -76,7 +76,7 @@
     const own = generation;
     if (!id) return;
     try {
-      const next: CutSessionDetail = await api(`/api/cut/sessions/${id}`);
+      const next = await api<CutSessionDetail>(`/api/cut/sessions/${id}`);
       if (own !== generation || id !== selectedId) return;
       detail = next;
       error = "";
@@ -85,30 +85,22 @@
     }
   }
 
-  // Refresh soon after the agent moves; poll while it works, slowly otherwise.
-  function scheduleRefresh(delay: number) {
-    clearTimeout(refreshTimer);
-    refreshTimer = setTimeout(async () => {
-      await refresh();
-      scheduleRefresh(agentBusy ? 3000 : 12000);
-    }, delay);
-  }
-
   async function open(id: string | undefined) {
     generation++;
     selectedId = id;
     detail = undefined;
     selectedScene = undefined;
-    agentBusy = false;
+    polling.busy = false;
+    polling.stop();
     syncUrl();
     if (id) {
       await refresh();
-      scheduleRefresh(3000);
-    } else clearTimeout(refreshTimer);
+      polling.start(3000);
+    }
   }
 
   async function create(input: { title: string; brief: string; aspectRatio: AspectRatio; length: string; sources: string[] }) {
-    const created: CutSessionDetail = await api("/api/cut/sessions", input);
+    const created = await api<CutSessionDetail>("/api/cut/sessions", input);
     await loadList();
     await open(created.id);
     detail = created;
@@ -116,14 +108,7 @@
 
   async function act(body: Record<string, unknown>) {
     if (!selectedId) return;
-    detail = await api(`/api/cut/sessions/${selectedId}`, body);
-  }
-
-  function onactivity(snapshot: ConversationSnapshot) {
-    const busy = snapshot.status === "running" || snapshot.status === "cancelling";
-    const finished = agentBusy && !busy;
-    agentBusy = busy;
-    scheduleRefresh(finished ? 100 : 700);
+    detail = await api<CutSessionDetail>(`/api/cut/sessions/${selectedId}`, body);
   }
 
   async function askToFix() {
@@ -152,44 +137,27 @@
     })();
     return () => {
       generation++;
-      clearTimeout(refreshTimer);
+      polling.stop();
     };
   });
 </script>
 
 <svelte:head><title>剪辑仔 · Boring Video Studio</title></svelte:head>
 
-<div class="cut-shell" class:with-agent={!!detail}>
-  <aside class="rail">
-    <div class="rail-head">
-      <a href="/" class="brand">
-        <img src={`${base}/studio.svg`} alt="" width="26" height="26" />
-        <span>Boring Video<span class="brand-subtitle">STUDIO</span></span>
-      </a>
-    </div>
-    <div class="rail-modes"><ModeSwitcher /></div>
-    <button type="button" class="new" onclick={() => open(undefined)} aria-pressed={!selectedId}><Plus size={15} />New cut</button>
-    <nav aria-label="Cut projects" class="projects">
-      {#if loading}<p class="muted">Loading…</p>{:else if !projects.length}<p class="muted">Your cuts appear here.</p>{/if}
-      {#each [...projects].reverse() as item (item.id)}
-        <a
-          href={`?project=${item.id}`}
-          class:active={item.id === selectedId}
-          aria-current={item.id === selectedId ? "page" : undefined}
-          onclick={(event) => {
-            event.preventDefault();
-            void open(item.id);
-          }}
-        >
-          <span>{item.title}</span>
-          <span class="muted">{new Date(item.createdAt).toLocaleDateString()}</span>
-        </a>
-      {/each}
-    </nav>
-    <div class="rail-foot"><a href="/settings/providers"><Settings size={15} />Models & sign-in</a></div>
-  </aside>
-
-  <main>
+<WorkspaceShell
+  newLabel="New cut"
+  onnew={() => open(undefined)}
+  listLabel="Cut projects"
+  emptyText="Your cuts appear here."
+  {loading}
+  items={[...projects].reverse()}
+  {selectedId}
+  hrefFor={(id) => `?project=${id}`}
+  onselect={(id) => void open(id)}
+  agent={detail ? { conversationId: detail.conversationId, name: "剪辑仔", closeLabel: "Hide 剪辑仔", onactivity: (snapshot) => polling.activity(snapshot) } : undefined}
+  bind:agentOpen
+  container="cut-main / inline-size"
+>
     {#if error}<p class="error page-error" role="alert">{error}</p>{/if}
     {#if !selectedId}
       <CutIntake oncreate={create} disabled={loading} />
@@ -279,106 +247,13 @@
         {/if}
       </section>
     {/if}
-  </main>
-
-  {#if detail}
-    <div class="agent-slot" class:open={agentOpen}>
-      <button type="button" class="agent-close" onclick={() => (agentOpen = false)} aria-label="Hide 剪辑仔"><X size={16} /></button>
-      {#key detail.conversationId}
-        <AgentPanel conversationId={detail.conversationId} {onactivity} />
-      {/key}
-    </div>
-  {/if}
-</div>
+</WorkspaceShell>
 
 <style>
-  .cut-shell {
-    display: grid;
-    grid-template-columns: 232px minmax(0, 1fr);
-    height: 100dvh;
-  }
-  .cut-shell.with-agent {
-    grid-template-columns: 232px minmax(0, 1fr) minmax(300px, 360px);
-  }
-  .rail {
-    display: flex;
-    flex-direction: column;
-    min-height: 0;
-    background: var(--sidebar);
-    border-right: 1px solid var(--border);
-  }
-  .rail-head {
-    height: 56px;
-    display: flex;
-    align-items: center;
-    padding: 0 16px;
-  }
-  .rail-modes {
-    padding: 0 10px 10px;
-  }
-  .new {
-    margin: 0 10px 8px;
-    justify-content: flex-start !important;
-  }
-  .projects {
-    flex: 1;
-    overflow: auto;
-    padding: 0 8px;
-  }
-  .projects p {
-    padding: 8px;
-  }
-  .projects a {
-    display: grid;
-    gap: 2px;
-    padding: 8px 10px;
-    border-radius: 8px;
-    color: var(--text);
-    text-decoration: none;
-  }
-  .projects a span:first-child {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .projects a:hover,
-  .projects a.active {
-    background: #efefec;
-  }
-  .rail-foot {
-    border-top: 1px solid var(--border);
-    padding: 8px;
-  }
-  .rail-foot a {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    padding: 8px 10px;
-    color: var(--muted);
-    text-decoration: none;
-    border-radius: 8px;
-  }
-  .rail-foot a:hover {
-    background: #efefec;
-  }
-  main {
-    min-width: 0;
-    min-height: 0;
-    overflow: auto;
-    /* Panels lay out by the width they get, not the window's. */
-    container: cut-main / inline-size;
-  }
-  .agent-slot {
-    display: contents;
-  }
   .head-buttons {
     display: flex;
     gap: 8px;
     margin-left: auto;
-  }
-  .agent-toggle,
-  .agent-close {
-    display: none !important;
   }
   .busy-dot {
     width: 7px;
@@ -503,17 +378,17 @@
     gap: 4px;
   }
   .tabs button {
-    border: 0 !important;
-    border-bottom: 2px solid transparent !important;
-    border-radius: 0 !important;
-    background: none !important;
-    padding: 8px 10px !important;
-    color: var(--muted) !important;
-    gap: 6px !important;
+    border: 0;
+    border-bottom: 2px solid transparent;
+    border-radius: 0;
+    background: none;
+    padding: 8px 10px;
+    color: var(--muted);
+    gap: 6px;
   }
   .tabs button.active {
-    color: var(--text) !important;
-    border-bottom-color: var(--text) !important;
+    color: var(--text);
+    border-bottom-color: var(--text);
   }
   .hint {
     font-size: 11px;
@@ -530,8 +405,8 @@
     gap: 6px;
     align-items: center;
     margin-bottom: 6px;
-    min-height: 30px !important;
-    padding: 4px 12px !important;
+    min-height: 30px;
+    padding: 4px 12px;
     font-size: 12.5px;
   }
   .continue:disabled {
@@ -539,51 +414,5 @@
   }
   .tab-body {
     padding: 20px 24px 48px;
-  }
-  @media (max-width: 1100px) {
-    .cut-shell.with-agent {
-      grid-template-columns: 200px minmax(0, 1fr) 300px;
-    }
-  }
-  /* Narrow windows: the assistant becomes a drawer over the preview. */
-  @media (max-width: 1000px) {
-    .cut-shell.with-agent {
-      grid-template-columns: 200px minmax(0, 1fr);
-    }
-    .agent-toggle {
-      display: inline-flex !important;
-    }
-    .agent-slot {
-      display: none;
-      position: fixed;
-      inset: 0 0 0 auto;
-      width: min(380px, 100vw);
-      z-index: 20;
-      box-shadow: -12px 0 32px rgb(0 0 0 / 0.16);
-    }
-    .agent-slot.open {
-      display: block;
-    }
-    .agent-close {
-      display: inline-flex !important;
-      position: absolute;
-      top: 10px;
-      right: 10px;
-      z-index: 1;
-      width: 30px;
-      min-height: 30px !important;
-      padding: 0 !important;
-      align-items: center;
-      justify-content: center;
-    }
-  }
-  @media (max-width: 640px) {
-    .cut-shell,
-    .cut-shell.with-agent {
-      grid-template-columns: minmax(0, 1fr);
-    }
-    .rail {
-      display: none;
-    }
   }
 </style>

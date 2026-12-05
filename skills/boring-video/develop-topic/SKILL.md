@@ -1,11 +1,11 @@
 ---
 name: develop-topic
-description: Use when a content-driven video has a candidate topic but still needs research, experiments, a defensible thesis, or user-approved scope before an article or video beats can be written.
+description: Use when a content-driven video has a candidate topic but still needs research, experiments, a defensible thesis, or a settled scope before an article or video beats can be written.
 ---
 
 # Develop topic
 
-Turn a candidate topic into an approved content contract. The work is ready for writing only when the argument, evidence, and boundaries no longer need to be invented downstream.
+Turn a candidate topic into a content contract. The work is ready for writing only when the argument, evidence, and boundaries no longer need to be invented downstream.
 
 ## Scope
 
@@ -34,7 +34,6 @@ Write `content/TOPIC.md`:
 
 ```markdown
 ---
-status: draft
 audience: ...
 core_question: ...
 thesis: ...
@@ -69,24 +68,12 @@ voice:
 
 Resolve voice sources in this order: explicit user direction, project or brand guidance, an available writing-style skill matching the language and content type, visible user preferences, writing samples, then a clear explanatory default. Record the sources actually used and persist requested but unavailable sources under `voice.unavailable`; do not assume unavailable memory or a hidden profile.
 
-## Approval gate
+## Review
 
-Present the working title, thesis, scope, argument, key evidence, boundaries, and material open questions for review. A title may keep changing, but audience, thesis, scope, argument, evidence, and conclusion boundaries are locked decisions.
+`TOPIC.md` belongs to the **What to Say** Review Point with the Article and the Narration; the user reviews them together ([Review Points and Gates](../boring-video/references/review-points.md)). A title may keep changing, but audience, thesis, scope, argument, evidence, and conclusion boundaries are locked decisions: make them explicit enough that the user can judge them from the file.
 
-Only explicit user approval changes the frontmatter to:
-
-```yaml
-status: approved
-approved_at: YYYY-MM-DD
-approved_digest: sha256:<digest>
-```
-
-The digest is SHA-256 of the complete file after removing only the `approved_digest:` line. Recompute it before trusting approval. A mismatch makes the approval stale and returns the file to `draft`. After a verified non-material title or copy edit, the digest may be refreshed without renewed approval; propagate the new digest to every dependent artifact.
-
-Until then, keep all writing inside `RESEARCH.md`, experiment reports, and the draft `TOPIC.md`. Do not create `ARTICLE.md` or `BEATS.md`; a request to move quickly or permission to choose a thesis does not substitute for approval of the resulting contract.
-
-A later material change to a locked decision returns `TOPIC.md` to `draft` and makes downstream article approval stale. Copy edits, examples, and title changes that preserve meaning do not revoke approval.
+Write no approval fields. Continue to `/to-article` once the contract is complete; do not stop for approval here unless the user asks to review the Topic first. When the user's Comments change a locked decision, revise `TOPIC.md` and carry the change through the Article and Narration before raising the next Review Request.
 
 Before presenting `content/TOPIC.md` or any later revision, follow [`../boring-video/references/markdown-review.md`](../boring-video/references/markdown-review.md). Keep the canonical Markdown path as the current version and apply review feedback there.
 
-The topic is complete when `TOPIC.md` is approved, every material claim points to sufficient evidence, remaining open questions are non-blocking and visible, an article writer can draft without inventing facts, experiments, author position, argument, or scope, and the Markdown review completion criterion is satisfied.
+The topic is complete when `TOPIC.md` states every locked decision, every material claim points to sufficient evidence, remaining open questions are non-blocking and visible, an article writer can draft without inventing facts, experiments, author position, argument, or scope, and the Markdown review completion criterion is satisfied.

@@ -36,13 +36,15 @@
 body {
   margin: 0;
 }
-button,
+:where(button),
 input,
 textarea,
 select {
   font: inherit;
 }
-button:not([data-slot]),
+/* Base button styles have no specificity (:where), so any component's class
+   restyles a button without !important. */
+:where(button:not([data-slot])),
 input:not([data-slot]),
 textarea:not([data-slot]),
 select:not([data-slot]) {
@@ -65,7 +67,7 @@ select:not([data-slot]) {
   white-space: nowrap;
   border: 0;
 }
-button:not([data-slot]),
+:where(button:not([data-slot])),
 .button {
   display: inline-flex;
   align-items: center;
@@ -82,7 +84,7 @@ button:not([data-slot]),
   font-size: 14px;
   line-height: 1.4;
 }
-button:not([data-slot]):hover,
+:where(button:not([data-slot])):hover,
 .button:hover {
   background: var(--sidebar);
 }
@@ -845,7 +847,7 @@ pre {
     gap: 4px;
   }
   [data-slot="button"],
-  button:not([data-slot]),
+  :where(button:not([data-slot])),
   .button,
   .settings-navigation a,
   .conversation-list a {

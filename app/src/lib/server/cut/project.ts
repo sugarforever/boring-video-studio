@@ -8,7 +8,7 @@ import {
   type CutProject,
 } from "$lib/cut/manifest";
 import { collectCompositions, outlineEntry, type EntryOutline } from "./html";
-import { resolveInside } from "./files";
+import { resolveInside } from "$lib/server/shared/files";
 import { renderViews, wavSeconds } from "./views";
 
 // Reads a cut's project folder: validates cut-project.json against the

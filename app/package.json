@@ -8,7 +8,7 @@
   "scripts": {
     "test": "pnpm skills:bundle && vitest run",
     "check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
-    "build": "pnpm skills:bundle && vite build && esbuild src/lib/server/startup.ts --bundle --platform=node --format=esm --packages=external --tsconfig=tsconfig.json --outfile=build/startup.js",
+    "build": "node scripts/build.mjs",
     "dev": "vite dev",
     "start": "node server.mjs",
     "desktop:dev": "pnpm build && node scripts/build-helper.mjs && node desktop/dev.mjs",
@@ -18,8 +18,7 @@
     "helper:build": "node scripts/build-helper.mjs",
     "skills:bundle": "node scripts/bundle-skills.mjs",
     "predev": "pnpm skills:bundle",
-    "test:ui": "pnpm build && node scripts/smoke-ui.mjs",
-    "prototype:review": "node scripts/prototype-review.mjs"
+    "test:ui": "playwright test"
   },
   "dependencies": {
     "@earendil-works/chord": "1.5.2",

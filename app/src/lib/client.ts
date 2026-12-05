@@ -1,4 +1,9 @@
-export async function api(path: string, data?: unknown, method?: string) {
+/**
+ * Call the app's own API: JSON in and out, or FormData in. Throws the
+ * server's error message when the response is not ok. Name the response type
+ * at the call site (`api<Thread[]>(…)`); it defaults to `any` for older code.
+ */
+export async function api<T = any>(path: string, data?: unknown, method?: string): Promise<T> {
   const response = await fetch(path, {
     method: method ?? (data === undefined ? "GET" : "POST"),
     headers:
@@ -14,5 +19,5 @@ export async function api(path: string, data?: unknown, method?: string) {
     const value = await response.json().catch(() => ({}));
     throw Error(value.error?.message ?? "Request failed");
   }
-  return response.status === 204 ? undefined : response.json();
+  return (response.status === 204 ? undefined : response.json()) as Promise<T>;
 }

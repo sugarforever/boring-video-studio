@@ -24,12 +24,59 @@ Artifact, Stage, Export).
 **Verification (runnable):** `pnpm test` through the Production HTTP API with
 Artifact files written into a real temporary Production folder; `pnpm check`.
 
-- [ ] The declaration lives in the skill package, is bundled with the app, and is documented for outside agents.
-- [ ] Artifacts are listed by kind and grouped by Review Point; Intermediate Artifacts are listed separately.
-- [ ] Each Artifact reports a version digest that changes when its file changes.
-- [ ] Writing, changing or deleting an Artifact file updates the open Production without a reload.
-- [ ] A declared Artifact the app has no special viewer for still appears and opens by its kind.
-- [ ] A text Artifact renders as formatted Markdown and exports as Markdown.
-- [ ] `pnpm test` and `pnpm check` pass.
+- [x] The declaration lives in the skill package, is bundled with the app, and is documented for outside agents.
+- [x] Artifacts are listed by kind and grouped by Review Point; Intermediate Artifacts are listed separately.
+- [x] Each Artifact reports a version digest that changes when its file changes.
+- [x] Writing, changing or deleting an Artifact file updates the open Production without a reload.
+- [x] A declared Artifact the app has no special viewer for still appears and opens by its kind.
+- [x] A text Artifact renders as formatted Markdown and exports as Markdown.
+- [x] `pnpm test` and `pnpm check` pass.
 
 ## Comments
+
+Implemented on `claude/production-01-agent-working-folder`, after ticket 02.
+
+- **Declaration.** `skills/boring-video/boring-video/references/artifacts.json`
+  (`boring-video/artifacts@1`) lists the four Review Points and every declared
+  Artifact. Each entry gives a path, a kind, its inputs, its Review Point (or
+  `null` for Intermediate) and its Starting Points. A `*` in a path matches
+  exactly one segment, and each match is its own Artifact (`scenes/*/SCENE.md`
+  becomes `scene:s01` and so on). `references/artifacts.md` documents the format
+  for outside agents, and the boring-video SKILL.md points to it. The app reads
+  the bundled copy (`BORING_VIDEO_SKILLS_DIR`), so a newer skill package needs no
+  app change.
+- **Declared Artifacts.**
+  - What to Say: Topic, Article, Narration.
+  - Picture: each Scene, as `scenes/<id>/SCENE.md` of kind `composition`.
+  - Whole Video: `renders/*.mp4`.
+  - Intermediate: Research, Storyline (`BEATS.md`), the Scene index, the
+    Storyboard and the Publishing record.
+  - Voiceover, Publishing Materials and covers are not declared yet. They wait
+    for steps 4 and 5, when their paths are settled.
+- **Catalog.** It lists only files that exist, in declaration order, with a
+  SHA-256 digest for each. A Production with a Starting Point lists the
+  Artifacts declared for that Starting Point. A folder opened without one lists
+  every declared Artifact it holds. Files are checked for containment, so
+  symlinks pointing outside the folder are skipped.
+- **Routes.** `GET /api/productions/[id]/artifacts` returns the Artifact list.
+  `GET /api/productions/[id]/files/[...path]` serves files inside the folder
+  only: HTML and SVG are sandboxed, and `?download=1` makes it an Export with a
+  UTF-8 filename.
+- **UI.** The Artifact list is grouped by Review Point, with Intermediate
+  Artifacts in their own group. It polls every 1.5 s while the agent works,
+  every 4 s otherwise, and right after agent activity. Text renders read-only as
+  Markdown: raw HTML is off, only http(s) links stay clickable, and images are
+  shown as text. Every Artifact has an Export link. Other kinds show a
+  placeholder until step 2.
+
+Tests:
+- `productions.spec.ts` adds three tests:
+  - Artifacts grouped as they are written, a changed digest after a revision,
+    deleted files disappearing, and undeclared files ignored;
+  - a folder opened without a Starting Point;
+  - Markdown read and Export, sandboxed HTML, and path traversal refused.
+- The UI smoke writes `TOPIC.md` and a Scene into the Production folder. They
+  appear without a reload, the Topic renders as Markdown, and the Scene shows
+  its placeholder.
+- Full suite: 32 files, 208 tests pass. `pnpm check` reports 0 errors.
+  `pnpm test:ui` passes.

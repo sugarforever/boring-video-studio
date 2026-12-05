@@ -223,17 +223,17 @@
   }
   nav button {
     width: 100%;
-    display: flex !important;
-    justify-content: flex-start !important;
-    align-items: flex-start !important;
-    gap: 10px !important;
+    display: flex;
+    justify-content: flex-start;
+    align-items: flex-start;
+    gap: 10px;
     text-align: left;
-    padding: 8px !important;
-    border-color: var(--border) !important;
+    padding: 8px;
+    border-color: var(--border);
   }
   nav button.active {
-    border-color: var(--accent) !important;
-    background: var(--accent-subtle) !important;
+    border-color: var(--accent);
+    background: var(--accent-subtle);
   }
   nav img,
   .index {
@@ -409,9 +409,9 @@
     gap: 8px;
   }
   .approve {
-    background: var(--success) !important;
-    border-color: var(--success) !important;
-    color: white !important;
+    background: var(--success);
+    border-color: var(--success);
+    color: white;
   }
   button:disabled {
     opacity: 0.45;

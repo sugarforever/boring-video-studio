@@ -11,6 +11,7 @@ import {
 import { nativeProvider } from "./providers";
 import { credentialStore, readCredential } from "./provider-credentials";
 import { ApiError } from "./errors";
+import { processSingleton } from "./shared/singleton";
 export type PublicFlow = {
   id: string;
   status: "pending" | "connected" | "failed" | "cancelled";
@@ -24,10 +25,7 @@ type Flow = {
   answer?: (value: string) => void;
   slot: string;
 };
-const state = globalThis as typeof globalThis & {
-  __chatOllamaAuthFlows?: Map<string, Flow>;
-};
-const flows = (state.__chatOllamaAuthFlows ??= new Map<string, Flow>());
+const flows = processSingleton("__chatOllamaAuthFlows", () => new Map<string, Flow>());
 const key = (id: string) => `${resolve(process.env.DATA_DIR || "data")}:${id}`;
 function provider(id: string) {
   const p = loadProviders().providers.find((p) => p.id === id);

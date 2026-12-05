@@ -14,6 +14,8 @@ compare, or hold when the spoken idea needs them.
 
 ## Process
 
+In a Boring Video Studio Production, start the first scene only after the What to Say Gate has passed (`review.mjs gates`); revising existing scenes is always allowed ([Review Points and Gates](../boring-video/references/review-points.md)).
+
 1. Read both inputs, project design truth, and
    [the capability envelope](references/hyperframes-capability-envelope.md).
    Recompute beats and narration artifact digests; require narration's
@@ -56,5 +58,6 @@ Present `SCENES.md` and any revised `NARRATION.md` under
 
 Complete when every beat is covered, the scene audit passes, the shared
 contract's scene review gate passes, and current source digests, project
-revision, and presented Markdown agree. A visual-only checkpoint may be
+revision, and presented Markdown agree. Then raise a Review Request for the
+Picture Review Point and stop. A visual-only checkpoint may be
 presented with outstanding audio review recorded as pending.

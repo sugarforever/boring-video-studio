@@ -1,7 +1,10 @@
-import { DatabaseSync } from "node:sqlite";
 import { randomUUID } from "node:crypto";
-import { chmodSync, mkdirSync } from "node:fs";
-import { stat, writeFile, rename } from "node:fs/promises";
+import { mkdirSync } from "node:fs";
+import { stat } from "node:fs/promises";
+import { writeAtomic } from "$lib/server/shared/atomic";
+import { agentRuntime } from "$lib/server/shared/agent-runtime";
+import { openDatabase } from "$lib/server/shared/sqlite";
+import { processSingleton } from "$lib/server/shared/singleton";
 import { isAbsolute, join, resolve } from "node:path";
 import {
   ASPECT_RATIOS,
@@ -14,7 +17,7 @@ import {
   type CutSource,
 } from "$lib/cut/manifest";
 import { ApiError } from "$lib/server/errors";
-import { isMediaPath, resolveInside } from "./files";
+import { isMediaPath, resolveInside } from "$lib/server/shared/files";
 import { readProject } from "./project";
 
 // A cut session ties one 剪辑仔 project to the Pi conversation that edits it.
@@ -90,48 +93,18 @@ function reviewMessage(sceneId: string, title: string, decision: "approve" | "re
 
 export type CutSessions = ReturnType<typeof openCutSessions>;
 
-const processState = globalThis as typeof globalThis & { __cutSessions?: CutSessions };
-
 /** The process-wide store, driving the real Pi runtime. */
 export function cutSessions(): CutSessions {
-  return (processState.__cutSessions ??= openCutSessions({ runtime: defaultRuntime() }));
-}
-
-function defaultRuntime(): CutRuntime {
-  return {
-    async createConversation() {
-      const [{ startup }, { loadProviders }] = await Promise.all([import("../startup"), import("../settings")]);
-      const settings = loadProviders();
-      const provider = settings.providers.find((p) => p.id === settings.defaultProviderId);
-      if (!provider?.modelId)
-        throw new ApiError(409, "CUT_NO_MODEL", "Choose a default provider and model in Settings → Providers");
-      return (await startup()).createConversation({
-        providerId: provider.id,
-        modelId: provider.modelId,
-        knowledgeBaseIds: [],
-        mcpServerIds: [],
-      });
-    },
-    async submit(conversationId, requestId, content) {
-      const { startup } = await import("../startup");
-      return (await (await startup()).getSession(conversationId)).submit(requestId, content);
-    },
-  };
+  return processSingleton("__cutSessions", () => openCutSessions({ runtime: agentRuntime("CUT_NO_MODEL") }));
 }
 
 async function writeJsonAtomic(path: string, value: unknown) {
-  await writeFile(`${path}.tmp`, JSON.stringify(value, null, 2) + "\n", { mode: 0o600 });
-  await rename(`${path}.tmp`, path);
+  await writeAtomic(path, JSON.stringify(value, null, 2) + "\n", { mode: 0o600 });
 }
 
 export function openCutSessions(options: { runtime: CutRuntime }) {
   const { runtime } = options;
-  const directory = resolve(process.env.DATA_DIR || "data");
-  mkdirSync(directory, { recursive: true, mode: 0o700 });
-  const file = join(directory, "cut.sqlite");
-  const db = new DatabaseSync(file);
-  chmodSync(file, 0o600);
-  db.exec("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL");
+  const db = openDatabase("cut.sqlite");
   db.exec(`CREATE TABLE IF NOT EXISTS cut_sessions (
     id TEXT PRIMARY KEY,
     title TEXT NOT NULL,

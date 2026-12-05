@@ -48,17 +48,24 @@ const publicErrors: Record<string, [number, string]> = {
     "Recording is blocked: allow microphone access, or the audio capture helper is unavailable",
   ],
   NARRATION_CONFLICT: [409, "Recording state conflict; stop the current recording first"],
-  CUT_NOT_FOUND: [404, "Cut project or file not found"],
+  FILE_NOT_FOUND: [404, "File not found"],
+  CUT_NOT_FOUND: [404, "Cut project or source not found"],
   CUT_INVALID: [400, "Invalid cut request"],
   CUT_NOT_READY: [409, "This scene is not in the current project record yet; refresh and try again"],
   CUT_NO_MODEL: [409, "Choose a default provider and model in Settings → Providers before starting a cut"],
+  PRODUCTION_NOT_FOUND: [404, "Production not found"],
+  PRODUCTION_INVALID: [400, "Invalid Production request"],
+  PRODUCTION_STALE: [409, "The Artifact changed; reload it and try again"],
+  PRODUCTION_DECLARATION: [500, "The skill package's Artifact declaration could not be read"],
+  PRODUCTION_REVIEW_UNREADABLE: [500, "review/manifest.json is not a review manifest; fix or move it to continue"],
+  PRODUCTION_NO_MODEL: [409, "Choose a default provider and model in Settings → Providers before starting a Production"],
   BUSY: [409, "Conversation is busy"],
   NOT_QUEUED: [409, "This message has already left the queue"],
   NOT_RUNNING: [409, "Send another message to resume the paused queue"],
   REQUEST_CONFLICT: [409, "Request ID was already used with different content"],
 };
 
-const passThrough = new Set(["CUT_INVALID"]);
+const passThrough = new Set(["CUT_INVALID", "PRODUCTION_INVALID", "PRODUCTION_STALE"]);
 
 export async function api(action: () => Response | Promise<Response>) {
   try {

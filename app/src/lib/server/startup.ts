@@ -4,11 +4,7 @@ import { loadMcpServers } from "./mcp/config";
 import { loadChatConfig, loadProviders, resolveChatEndpoint } from "./settings";
 import { resolve } from "node:path";
 import { createSessionManager } from "./runtime/manager";
-// SvelteKit routes and the custom Node entrypoint are separate bundles.
-// Store the owner on the process global so both resolve the same runtime.
-const processState = globalThis as typeof globalThis & {
-  __chatOllamaRuntime?: ReturnType<typeof start>;
-};
+import { processSingleton } from "./shared/singleton";
 async function start() {
   const skills = applicationSkills();
   const sources = knowledge();
@@ -34,5 +30,5 @@ async function start() {
   };
 }
 export function startup() {
-  return (processState.__chatOllamaRuntime ??= start());
+  return processSingleton("__chatOllamaRuntime", start);
 }

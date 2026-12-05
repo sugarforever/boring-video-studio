@@ -1,0 +1,101 @@
+{
+  "schema": "boring-video/artifacts@1",
+  "reviewPoints": [
+    { "id": "what-to-say", "label": "What to Say" },
+    { "id": "how-it-sounds", "label": "How It Sounds" },
+    { "id": "picture", "label": "Picture" },
+    { "id": "whole-video", "label": "Whole Video" }
+  ],
+  "artifacts": [
+    {
+      "id": "research",
+      "label": "Research",
+      "path": "content/RESEARCH.md",
+      "kind": "text",
+      "inputs": [],
+      "reviewPoint": null,
+      "startingPoints": ["topic"]
+    },
+    {
+      "id": "topic",
+      "label": "Topic",
+      "path": "content/TOPIC.md",
+      "kind": "text",
+      "inputs": ["research"],
+      "reviewPoint": "what-to-say",
+      "startingPoints": ["topic"]
+    },
+    {
+      "id": "article",
+      "label": "Article",
+      "path": "content/ARTICLE.md",
+      "kind": "text",
+      "inputs": ["topic"],
+      "reviewPoint": "what-to-say",
+      "startingPoints": ["topic", "article"]
+    },
+    {
+      "id": "storyline",
+      "label": "Storyline",
+      "path": "BEATS.md",
+      "kind": "text",
+      "inputs": ["article"],
+      "reviewPoint": null,
+      "startingPoints": ["topic", "article"]
+    },
+    {
+      "id": "narration",
+      "label": "Narration",
+      "path": "NARRATION.md",
+      "kind": "text",
+      "inputs": ["storyline"],
+      "reviewPoint": "what-to-say",
+      "startingPoints": ["topic", "article"]
+    },
+    {
+      "id": "scene-index",
+      "label": "Scene index",
+      "path": "SCENES.md",
+      "kind": "text",
+      "inputs": ["storyline", "narration"],
+      "reviewPoint": null,
+      "startingPoints": ["topic", "article"]
+    },
+    {
+      "id": "scene",
+      "label": "Scene",
+      "path": "scenes/*/SCENE.md",
+      "kind": "composition",
+      "inputs": ["storyline", "narration"],
+      "reviewPoint": "picture",
+      "startingPoints": ["topic", "article"]
+    },
+    {
+      "id": "storyboard",
+      "label": "Storyboard",
+      "path": "STORYBOARD.md",
+      "kind": "text",
+      "inputs": ["scene"],
+      "reviewPoint": null,
+      "startingPoints": ["topic", "article"]
+    },
+    {
+      "id": "video",
+      "label": "Video",
+      "path": "renders/*.mp4",
+      "kind": "video",
+      "inputs": ["storyboard", "scene"],
+      "reviewPoint": "whole-video",
+      "startingPoints": ["topic", "article"]
+    },
+    {
+      "id": "publishing",
+      "label": "Publishing record",
+      "path": "PUBLISHING.md",
+      "kind": "text",
+      "inputs": ["article", "narration"],
+      "reviewPoint": null,
+      "startingPoints": ["topic", "article"]
+    }
+  ]
+}

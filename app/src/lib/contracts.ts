@@ -46,6 +46,9 @@ export type ConversationConfig = {
   mcpServerIds: string[];
   // Missing on older conversations means all global skills are available.
   excludedSkillIds?: string[];
+  // Absolute folder the agent works in. Set only by the server (a Production
+  // passes its own folder); missing means the conversation's own workspace.
+  workingFolder?: string;
 };
 export type StateEvent = { type: "snapshot"; snapshot: ConversationSnapshot };
 export type SearchHit = {

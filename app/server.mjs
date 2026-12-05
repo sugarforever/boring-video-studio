@@ -15,6 +15,8 @@ process.env.DATA_DIR = owner.directory;
 // Pending filesystem work can outlive a disconnected HTTP request. Keep the
 // lease until process exit, even after graceful runtime shutdown has finished.
 process.once("exit", () => owner.close());
+// BORING_VIDEO_BUILD=<name> runs the build in build-<name>/ (scripts/build.mjs).
+const build = process.env.BORING_VIDEO_BUILD ? `./build-${process.env.BORING_VIDEO_BUILD}` : "./build";
 const token = randomBytes(32).toString("hex");
 const instance = process.env.BORING_VIDEO_INSTANCE || randomUUID();
 let runtime;
@@ -47,7 +49,7 @@ process.on("SIGINT", () => void shutdown());
 // An owned backend follows its launcher even if Electron crashes.
 if (local && process.connected) process.on("disconnect", () => void shutdown());
 try {
-  const { startup } = await import("./build/startup.js");
+  const { startup } = await import(`${build}/startup.js`);
   runtime = await startup();
   // Allow multipart overhead around the 20 MiB skill import limit.
   process.env.BODY_SIZE_LIMIT ||= String(22 * 1024 * 1024);
@@ -114,7 +116,7 @@ try {
     );
   });
   if (local) process.env.ORIGIN = `http://127.0.0.1:${server.address().port}`;
-  ({ handler } = await import("./build/handler.js"));
+  ({ handler } = await import(`${build}/handler.js`));
   if (local)
     owner.publish({
       protocol: 1,

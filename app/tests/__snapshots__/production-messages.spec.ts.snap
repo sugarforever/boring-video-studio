@@ -1,0 +1,174 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`Briefs 1`] = `
+"# Skills
+
+Starting Point: Topic
+Started: 2026-12-01T09:00:00.000Z
+
+## Request
+
+Skills beat prompts
+"
+`;
+
+exports[`Briefs 2`] = `
+"# Skills
+
+Starting Point: Article
+Started: 2026-12-01T09:00:00.000Z
+
+Article: content/ARTICLE.md
+Import choice: Use as is
+"
+`;
+
+exports[`Briefs 3`] = `
+"# Skills
+
+Starting Point: Article
+Started: 2026-12-01T09:00:00.000Z
+
+Article: content/ARTICLE.md
+Import choice: Adapt first
+"
+`;
+
+exports[`a Comment and a reply sent on their own 1`] = `
+"[Review] Comment on Topic (content/TOPIC.md)
+Thread: review/threads/t1.md
+
+> reusable
+> procedure
+
+Say why.
+
+Answer in the Thread from this Production's folder: <review-helper> reply t1 "<your reply>"
+Revise the Artifact if the Comment asks for a change. Only the user resolves Threads."
+`;
+
+exports[`a Comment and a reply sent on their own 2`] = `
+"[Review] Comment on Topic (content/TOPIC.md)
+Thread: review/threads/t2.md
+
+On the whole Artifact.
+
+Shorter.
+
+Answer in the Thread from this Production's folder: <review-helper> reply t2 "<your reply>"
+Revise the Artifact if the Comment asks for a change. Only the user resolves Threads."
+`;
+
+exports[`a Comment and a reply sent on their own 3`] = `
+"[Review] The user replied in Thread t1 on content/TOPIC.md
+Thread: review/threads/t1.md
+
+Still unclear.
+
+Answer in the Thread from this Production's folder: <review-helper> reply t1 "<your reply>""
+`;
+
+exports[`a submitted Review, by Verdict 1`] = `
+"[Review] Request Changes: 2 Comments on 2 Artifacts
+
+Summary:
+> Tighten it.
+> Then send it back.
+
+## Topic (content/TOPIC.md)
+
+Thread: review/threads/t1.md
+> reusable
+> procedure
+
+Say why.
+
+Thread: review/threads/t2.md
+On the whole Artifact.
+
+Shorter.
+
+## Article (content/ARTICLE.md)
+
+No Comments.
+
+This Review answers Review Request q1.
+
+Gates (move past a Review Point for the first time only when it has passed; Revisions are always allowed):
+- Topic: passed
+- Article: closed, waiting for Storyline (missing), Article (Approval Stale)
+
+Revise these Artifacts to address every Comment and the summary, reply in each Thread, then stop for review again.
+Answer in each Thread from this Production's folder: <review-helper> reply <thread-id> "<your reply>"
+The Review is recorded in review/manifest.json."
+`;
+
+exports[`a submitted Review, by Verdict 2`] = `
+"[Review] Approve: 0 Comments on 1 Artifact
+
+## Topic (content/TOPIC.md)
+
+No Comments.
+
+
+Gates (move past a Review Point for the first time only when it has passed; Revisions are always allowed):
+- Topic: passed
+- Article: closed, waiting for Storyline (missing), Article (Approval Stale)
+
+The user approved these Artifacts as reviewed. Boring Video Studio recorded the Approval; never write approvals yourself. Apply any small notes below and reply in their Threads.
+The Review is recorded in review/manifest.json."
+`;
+
+exports[`a submitted Review, by Verdict 3`] = `
+"[Review] Comment only: 1 Comment on 1 Artifact
+
+## Topic (content/TOPIC.md)
+
+Thread: review/threads/t2.md
+On the whole Artifact.
+
+Shorter.
+
+This Review answers Review Request q1.
+
+Gates (move past a Review Point for the first time only when it has passed; Revisions are always allowed):
+- Topic: passed
+- Article: closed, waiting for Storyline (missing), Article (Approval Stale)
+
+Comments only, with no Verdict: reply in each Thread, and revise only where a Comment asks for it.
+Answer in each Thread from this Production's folder: <review-helper> reply <thread-id> "<your reply>"
+The Review is recorded in review/manifest.json."
+`;
+
+exports[`starting and opening a Production 1`] = `
+"$boring-video Production: "Skills"
+
+Your working folder is this Production's folder. Keep every file for this video in it.
+BRIEF.md records the request and the Starting Point: a Topic. Develop the Topic first.
+Stop at each Review Point so I can review in Boring Video Studio."
+`;
+
+exports[`starting and opening a Production 2`] = `
+"$boring-video Production: "Skills"
+
+Your working folder is this Production's folder. Keep every file for this video in it.
+My Article is in content/ARTICLE.md. It is the content master: ground every later claim in the Article.
+I chose Use as is. Keep the approved Article verbatim and continue to Narration via the Storyline. Raise a Review Request for the Narration and wait there.
+Read BRIEF.md and the Article import reference in the boring-video skill, then stop at each Review Point."
+`;
+
+exports[`starting and opening a Production 3`] = `
+"$boring-video Production: "Skills"
+
+Your working folder is this Production's folder. Keep every file for this video in it.
+My Article is in content/ARTICLE.md. It is the content master: ground every later claim in the Article.
+I chose Adapt first. Read the Article and adapt it for video in place while preserving its claims. Then raise a Review Request for the Article with <review-helper> request article and wait for Approval before writing the Storyline and Narration.
+Read BRIEF.md and the Article import reference in the boring-video skill, then stop at each Review Point."
+`;
+
+exports[`starting and opening a Production 4`] = `
+"$boring-video Production: "Skills"
+
+Your working folder is this Production's folder, opened in Boring Video Studio with its existing files.
+Read them to recover where the Production stands, tell me in a few lines, and wait for my request."
+`;

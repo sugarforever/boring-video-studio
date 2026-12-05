@@ -128,6 +128,7 @@ export function createSessionManager(options: {
             ? () => options.loadSkillContext!(currentConfig())
             : undefined,
           mcpServerIds: row.config.mcpServerIds,
+          workingFolder: row.config.workingFolder,
           mcpConfigs,
           tools: [
             ...(options.tools ?? []),

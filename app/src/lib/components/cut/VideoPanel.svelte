@@ -157,15 +157,15 @@
     margin: 10px 0;
   }
   .final {
-    background: var(--primary) !important;
-    color: white !important;
-    border-color: var(--primary) !important;
+    background: var(--primary);
+    color: white;
+    border-color: var(--primary);
   }
   button:disabled {
     opacity: 0.45;
   }
   .versions {
-    margin-top: 18px !important;
+    margin-top: 18px;
   }
   ul {
     list-style: none;
@@ -176,15 +176,15 @@
   }
   ul button {
     width: 100%;
-    display: grid !important;
+    display: grid;
     justify-items: start;
-    gap: 2px !important;
+    gap: 2px;
     text-align: left;
-    border-color: var(--border) !important;
+    border-color: var(--border);
   }
   ul button.active {
-    border-color: var(--accent) !important;
-    background: var(--accent-subtle) !important;
+    border-color: var(--accent);
+    background: var(--accent-subtle);
   }
   @container cut-main (max-width: 760px) {
     .video {

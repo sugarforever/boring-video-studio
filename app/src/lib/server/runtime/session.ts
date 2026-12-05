@@ -76,13 +76,13 @@ export async function openAgentSession(
     tools?: RuntimeTool[];
     loadMcpConfigs?: () => McpConfig[];
     loadSkillContext?: () => string;
+    /** Absolute folder the agent works in; defaults to the conversation's own workspace. */
+    workingFolder?: string;
   } = {},
 ): Promise<AgentSession> {
-  const workspace = join(
-    dirname(file),
-    "workspaces",
-    basename(file, ".sqlite"),
-  );
+  const workspace =
+    toolOptions.workingFolder ??
+    join(dirname(file), "workspaces", basename(file, ".sqlite"));
   await mkdir(workspace, { recursive: true });
   const barrier = openMcpBarrier(`${file}.mcp.sqlite`);
   const manifestFile = `${file}.mcp-tools.json`;
