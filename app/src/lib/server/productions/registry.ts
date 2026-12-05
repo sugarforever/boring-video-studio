@@ -8,6 +8,8 @@ import { writeAtomic } from "$lib/server/shared/atomic";
 import { resolveInside } from "$lib/server/shared/files";
 import type { ArticleImport, ProductionArtifacts, ProductionSummary, StartingPoint } from "$lib/productions";
 import { loadDeclaration } from "./artifacts";
+import { preferenceSpeech, writeBriefSpeech } from "$lib/server/speech/brief";
+import { chooseProductionVoice, productionVoice } from "./voice";
 import { catalog } from "./catalog";
 import { readManifest, writeManifest } from "./review";
 import { articleBrief, articleStartMessage, openMessage, topicBrief, topicStartMessage } from "./messages";
@@ -179,6 +181,8 @@ export function openRegistry(db: DatabaseSync, runtime: ProductionRuntime) {
         await writeAtomic(join(folder, "BRIEF.md"), topicBrief({ title, topic: input.topic, createdAt }));
         message = topicStartMessage(title);
       }
+      // The Production adopts the Speech Preference as it stands now; changing it later leaves this Production alone.
+      await writeBriefSpeech(folder, preferenceSpeech());
       await writeAtomic(
         join(folder, PRODUCTION_FILE),
         JSON.stringify(input.startingPoint === "article" ? { ...record, articleImport: input.articleImport } : record, null, 2) + "\n",
@@ -236,6 +240,16 @@ export function openRegistry(db: DatabaseSync, runtime: ProductionRuntime) {
     /** The real path of a file inside the Production folder, for viewing and Export. */
     async file(id: string, relative: string) {
       return resolveInside(row(id).folder, relative);
+    },
+
+    /** The Voice this Production uses, recorded in its Brief. */
+    async voice(id: string) {
+      return productionVoice(row(id).folder, await loadDeclaration());
+    },
+
+    /** Choose a Voice for this Production, or adopt the Speech Preference again. */
+    async chooseVoice(id: string, input: unknown) {
+      return chooseProductionVoice(row(id).folder, await loadDeclaration(), input);
     },
 
   };

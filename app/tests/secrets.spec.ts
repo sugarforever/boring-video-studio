@@ -39,7 +39,10 @@ test("a value sealed for one purpose does not open for another", async () => {
 test("plaintext, tampered or foreign values open to nothing", async () => {
   await directory();
   const sealed = sealSecret("token", "slot");
-  const tampered = sealed.slice(0, -2) + (sealed.endsWith("A") ? "B" : "A") + sealed.slice(-1);
+  // Change one character of the sealed body (to a different one, whatever it was).
+  const at = sealed.length - 2;
+  const tampered = sealed.slice(0, at) + (sealed[at] === "A" ? "B" : "A") + sealed.slice(at + 1);
+  expect(tampered).not.toBe(sealed);
   expect(openSecret("token", "slot")).toBeUndefined();
   expect(openSecret(tampered, "slot")).toBeUndefined();
   expect(openSecret(undefined, "slot")).toBeUndefined();

@@ -60,3 +60,55 @@ test("Speech: choose a Synthesis Speech Model, browse Voices, audition once, cho
   });
   await snapshot(page, "speech-voice-picker");
 });
+
+test("Production Voice: a Production keeps the default it started with, and chooses its own", async ({ page, studio }) => {
+  const post = async (path: string, data: unknown, method: "post" | "put" = "post") => {
+    const response = await page.request[method](`${studio.origin}${path}`, { headers: { origin: studio.origin }, data });
+    expect(response.ok(), `${response.status()} ${await response.text()}`).toBe(true);
+    return response.json();
+  };
+  const settings = await (await page.request.get(`${studio.origin}/api/settings`)).json();
+  const chatModel = settings.catalog.find((p: any) => p.id === "minimax").models[0].id;
+  await post("/api/settings", {
+    providers: [...settings.providers, { id: "mm", name: "MiniMax", service: "minimax", authMode: "api_key", modelId: chatModel }],
+    defaultProviderId: settings.defaultProviderId,
+  });
+  const preference = (voiceId: string) =>
+    post("/api/settings/speech", {
+      synthesis: { providerId: "mm", modelId: "speech-2.8-hd", voiceId },
+      transcription: { providerId: null, modelId: "small", language: "auto" },
+    });
+  await preference("male-qn-qingse");
+  await post("/api/productions/folder", { folder: `${studio.directory}/Productions` }, "put");
+  const production = await post("/api/productions", { startingPoint: "topic", topic: "Why tides happen" });
+  // The default changes after the Production started; the Production keeps its own.
+  await preference("Chinese (Mandarin)_Reliable_Executive");
+  const { writeFile } = await import("node:fs/promises");
+  await writeFile(
+    `${production.folder}/NARRATION.md`,
+    "---\ntitle: Tides\n---\n\n## B01 — The pull\n\nThe Moon pulls the sea toward it. Twice a day, the tide turns.\n",
+  );
+
+  await page.goto(`${studio.origin}/productions?production=${production.id}`);
+  await page.getByRole("button", { name: "Voice", exact: true }).click();
+  const panel = page.getByRole("region", { name: "The Production's Voice" });
+  await expect(panel.getByText("The default Voice when this Production started.")).toBeVisible();
+  await expect(panel.locator(".current code").first()).toHaveText("male-qn-qingse");
+  const voices = panel.getByRole("list", { name: "Voices" });
+  await expect(voices.getByRole("listitem")).toHaveCount(4);
+
+  // Audition with the Production's own first Narration sentence.
+  await panel.getByRole("button", { name: "Audition Steady Executive" }).click();
+  await expect(panel.getByRole("button", { name: "Audition Steady Executive" })).toBeEnabled();
+  const syntheses = studio.minimax.requests.filter((r) => r.path === "/v1/t2a_v2");
+  expect(syntheses.at(-1)?.body).toMatchObject({ text: "The Moon pulls the sea toward it." });
+
+  await panel.getByRole("button", { name: "Choose Steady Executive" }).click();
+  await expect(panel.getByText("Chosen for this Production.")).toBeVisible();
+  const { readFile } = await import("node:fs/promises");
+  const brief = await readFile(`${production.folder}/BRIEF.md`, "utf8");
+  expect(brief).toContain("- Voice: `Chinese (Mandarin)_Reliable_Executive`");
+  expect(brief).toContain("- Voice chosen in: this Production");
+  await expect(panel.getByRole("button", { name: /Use the default Voice/ })).toBeVisible();
+  await snapshot(page, "production-voice");
+});

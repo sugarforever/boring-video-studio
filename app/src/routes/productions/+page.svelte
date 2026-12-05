@@ -12,6 +12,7 @@
   import ArtifactList from "$lib/components/production/ArtifactList.svelte";
   import ArtifactView from "$lib/components/production/ArtifactView.svelte";
   import ReviewPanel from "$lib/components/production/ReviewPanel.svelte";
+  import ProductionVoice from "$lib/components/production/ProductionVoice.svelte";
   import Inbox from "$lib/components/production/Inbox.svelte";
   import { api } from "$lib/client";
   import { AgentPolling } from "$lib/agent-polling.svelte";
@@ -306,6 +307,7 @@
           {#if selected.conversationId && catalog}
             <ReviewPanel productionId={selected.id} artifacts={catalog.artifacts} current={artifact} {drafts} onchange={reviewChanged} />
           {/if}
+          <ProductionVoice productionId={selected.id} />
           <button type="button" class="agent-toggle" onclick={() => (agentOpen = true)} aria-expanded={agentOpen}>
             <MessageSquare size={14} />Agent
           </button>

@@ -4,6 +4,8 @@ import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { minimaxFixture } from "./fixtures/minimax-server";
+import { groqFixture } from "./fixtures/groq-server";
+import { writeBriefSpeech } from "../src/lib/server/speech/brief";
 import { createSessionManager } from "../src/lib/server/runtime/manager";
 import { createSpeechTools } from "../src/lib/server/speech/tools";
 import { saveSpeechSettings } from "../src/lib/server/speech/settings";
@@ -32,14 +34,23 @@ async function setup({ chosen = true } = {}) {
   const minimax = await minimaxFixture();
   cleanup.push(() => minimax.close());
   vi.stubEnv("BORING_VIDEO_MINIMAX_BASE_URL", minimax.baseUrl);
-  const model = (publicSettings() as any).catalog.find((p: any) => p.id === "minimax").models[0].id;
+  const groq = await groqFixture();
+  cleanup.push(() => groq.close());
+  vi.stubEnv("BORING_VIDEO_GROQ_BASE_URL", groq.baseUrl);
+  const chat = (service: string) => (publicSettings() as any).catalog.find((p: any) => p.id === service).models[0].id;
   saveSettings({
-    providers: [{ id: "mm", name: "MiniMax", service: "minimax", authMode: "api_key", modelId: model, apiKey: KEY }],
+    providers: [
+      { id: "mm", name: "MiniMax", service: "minimax", authMode: "api_key", modelId: chat("minimax"), apiKey: KEY },
+      { id: "g", name: "Groq", service: "groq", authMode: "api_key", modelId: chat("groq"), apiKey: "groq-tool-secret" },
+    ],
     defaultProviderId: "mm",
   });
   if (chosen)
-    saveSpeechSettings({ synthesis: { providerId: "mm", modelId: "speech-2.8-hd", voiceId: "male-qn-qingse" } });
-  return minimax;
+    saveSpeechSettings({
+      synthesis: { providerId: "mm", modelId: "speech-2.8-hd", voiceId: "male-qn-qingse" },
+      transcription: { providerId: "g", modelId: "whisper-large-v3", language: "auto" },
+    });
+  return Object.assign(minimax, { groq });
 }
 
 /** Run an agent that makes each scripted tool call in turn; returns what each tool answered. */
@@ -175,4 +186,77 @@ test("only the Voice the user chose may be named", async () => {
   ]);
   expect(answers[0].error).toMatch(/male-qn-qingse/);
   expect(answers[1]).toMatchObject({ audio: "b.mp3", voice: "male-qn-qingse" });
+});
+
+test("transcribe_audio writes record-narration's transcript inside the working folder, and refuses paths outside it", async () => {
+  const { groq } = await setup();
+  const folder = await temporary("speech-tools-takes-");
+  const outside = await temporary("speech-tools-elsewhere-");
+  await mkdir(join(folder, "takes"));
+  await writeFile(join(folder, "takes/take.wav"), "RIFF");
+  await writeFile(join(outside, "secret.wav"), "RIFF");
+  await symlink(join(outside, "secret.wav"), join(folder, "takes/linked.wav"));
+  await symlink(outside, join(folder, "away"));
+  const { answers, requests } = await agent(
+    [
+      ["transcribe_audio", { audio: "takes/take.wav", output: "transcripts/first" }],
+      ["transcribe_audio", { audio: "../secret.wav", output: "transcripts/second" }],
+      ["transcribe_audio", { audio: "takes/linked.wav", output: "transcripts/third" }],
+      ["transcribe_audio", { audio: "takes/take.wav", output: "../out" }],
+      ["transcribe_audio", { audio: "takes/take.wav", output: "away/out" }],
+      ["transcribe_audio", { audio: "takes/take.wav", output: "transcripts/first" }],
+    ],
+    folder,
+  );
+  expect(answers[0]).toEqual({
+    transcript: "transcripts/first/transcript.raw.json",
+    subtitles: "transcripts/first/subtitles.raw.srt",
+    language: "en",
+    words: 4,
+    segments: 2,
+    model: "whisper-large-v3",
+  });
+  expect(JSON.parse(await readFile(join(folder, "transcripts/first/transcript.raw.json"), "utf8"))).toMatchObject({
+    segmentation: "asr-original",
+    words: [{ word: "Hello" }, { word: " world." }, { word: " Good" }, { word: " morning." }],
+  });
+  for (const answer of answers.slice(1, 5)) expect(answer.error).toMatch(/audio|output/);
+  expect(answers[5].error).toMatch(/already exists/);
+  expect(groq.requests).toHaveLength(1);
+  expect(await readdir(outside)).toEqual(["secret.wav"]);
+  expect(JSON.stringify(requests)).not.toContain("groq-tool-secret");
+});
+
+test("in a Production the Brief's Voice and Transcription are used, and the Preference may still be named", async () => {
+  const minimax = await setup();
+  const folder = await temporary("speech-tools-brief-");
+  await writeFile(join(folder, "production.json"), JSON.stringify({ id: "p" }));
+  await writeFile(join(folder, "BRIEF.md"), "# A video\n\n## Request\n\nMake it.\n");
+  await writeBriefSpeech(folder, {
+    synthesis: { providerId: "mm", modelId: "speech-2.8-turbo", voiceId: "my-clone", chosenIn: "production" },
+    transcription: { providerId: "g", modelId: "whisper-large-v3-turbo", language: "zh" },
+  });
+  await mkdir(join(folder, "review"));
+  await writeFile(join(folder, "review/manifest.json"), JSON.stringify({ approvals: {}, gates: { "what-to-say": { passedAt: "x" } } }));
+  await writeFile(join(folder, "take.wav"), "RIFF");
+  const { answers } = await agent(
+    [
+      ["synthesize_speech", { text: "One. Two.", output: "a.mp3" }],
+      ["synthesize_speech", { text: "One. Two.", output: "b.mp3", voice: "male-qn-qingse" }],
+      ["synthesize_speech", { text: "One. Two.", output: "c.mp3", voice: "ttv-voice-2026" }],
+      ["list_voices", { kind: "cloned" }],
+      ["transcribe_audio", { audio: "take.wav", output: "transcript" }],
+    ],
+    folder,
+  );
+  expect(answers[0]).toMatchObject({ voice: "my-clone", model: "speech-2.8-turbo" });
+  expect(answers[1]).toMatchObject({ voice: "male-qn-qingse", model: "speech-2.8-hd" });
+  expect(answers[2].error).toMatch(/my-clone/);
+  expect(answers[3]).toEqual([{ id: "my-clone", name: "my-clone", language: null, description: "Cloned from my recording.", kind: "cloned", chosen: true }]);
+  expect(answers[4]).toMatchObject({ model: "whisper-large-v3-turbo", language: "zh" });
+  expect(minimax.groq.requests[0].fields).toMatchObject({ model: ["whisper-large-v3-turbo"], language: ["zh"] });
+  expect(minimax.requests.filter((r) => r.path === "/v1/t2a_v2").map((r) => r.body.voice_setting.voice_id)).toEqual([
+    "my-clone",
+    "male-qn-qingse",
+  ]);
 });

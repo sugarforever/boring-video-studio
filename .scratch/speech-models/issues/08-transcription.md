@@ -27,9 +27,33 @@ Groq fixture server and a fake local runner; the tool through a session.
 
 **Status:** ready-for-agent
 
-- [ ] Both adapters produce files the existing `record-narration` scripts read
+- [x] Both adapters produce files the existing `record-narration` scripts read
       unchanged (`export_initial`, review helpers).
-- [ ] Groq audio over the upload limit fails with a message naming the limit
+- [x] Groq audio over the upload limit fails with a message naming the limit
       rather than a vendor error.
-- [ ] `audio` and `output` outside the working folder are refused.
-- [ ] `pnpm check` and `pnpm vitest run` pass.
+- [x] `audio` and `output` outside the working folder are refused.
+- [x] `pnpm check` and `pnpm vitest run` pass.
+
+**Done (2026-12-05):** `app/src/lib/server/speech/transcription.ts` (the
+`Transcription` interface, `groqTranscription`, `localTranscription`,
+`transcriptionFor`) and `transcribe_audio` in `app/src/lib/server/speech/tools.ts`.
+
+- Groq: multipart upload with `verbose_json`, word and segment timings and the
+  language unless `auto`. Groq's words carry no leading space, so non-CJK words
+  get one, as faster-whisper writes them and `record-narration` joins them.
+  Segments are numbered from 1. Audio over 25 MB, or of a type Groq does not
+  take, is refused before any request, naming the limit. Errors keep Groq's
+  status and message with the Credential redacted.
+- Local: runs the bundled `record-narration/scripts/process_audio.py
+  transcribe --audio --output --model --language` (`BORING_VIDEO_PYTHON`,
+  default `python3`); its `Error:` message comes back as is.
+- An existing `transcript.raw.json` or `subtitles.raw.srt` is never replaced.
+- `transcribe_audio({ audio, output, language? })`: the Transcription choice
+  from the Production's Brief, else Settings › Speech; `audio` must be a file
+  inside the working folder and `output` a folder inside it (symlinks
+  resolved). Returns relative paths, language, counts and model.
+
+Tests: `tests/transcription.spec.ts` (Groq fixture `tests/fixtures/groq-server.ts`,
+a fake local runner, and `record-narration`'s own `srt()` and `export_initial`
+run on the Groq output), `tests/speech-tools.spec.ts`.
+`pnpm check` 0/0, `pnpm vitest run` 325 (324 in the full run, plus a flaky `secrets.spec` tamper test fixed and rerun), `pnpm test:ui` 7/7.
