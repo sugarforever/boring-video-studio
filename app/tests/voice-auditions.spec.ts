@@ -3,10 +3,11 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { minimaxFixture } from "./fixtures/minimax-server";
-import { publicSettings, saveSettings } from "../src/lib/server/settings";
+import { saveSettings } from "../src/lib/server/settings";
 import { GET as voicesRoute } from "../src/routes/api/settings/speech/voices/+server";
 import { POST as auditionRoute } from "../src/routes/api/settings/speech/auditions/+server";
 import { GET as auditionAudio } from "../src/routes/api/settings/speech/auditions/[id]/+server";
+import { builtinProvider } from "./fixtures/providers";
 
 // The Voice picker's endpoints: the Voice list and Auditions
 // (.scratch/speech-models/issues/06-voice-picker-with-audition.md).
@@ -24,11 +25,10 @@ async function setup() {
   const server = await minimaxFixture();
   cleanup.push(() => server.close());
   vi.stubEnv("BORING_VIDEO_MINIMAX_BASE_URL", server.baseUrl);
-  const chat = (service: string) => (publicSettings() as any).catalog.find((p: any) => p.id === service).models[0].id;
   saveSettings({
     providers: [
-      { id: "mm", name: "MiniMax", service: "minimax", authMode: "api_key", modelId: chat("minimax"), apiKey: "k" },
-      { id: "a", name: "Claude", service: "anthropic", authMode: "api_key", modelId: chat("anthropic"), apiKey: "k" },
+      builtinProvider("mm", "minimax", { name: "MiniMax", apiKey: "k" }),
+      builtinProvider("a", "anthropic", { name: "Claude", apiKey: "k" }),
     ],
     defaultProviderId: "mm",
   });

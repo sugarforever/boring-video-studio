@@ -9,7 +9,8 @@ import { writeBriefSpeech } from "../src/lib/server/speech/brief";
 import { createSessionManager } from "../src/lib/server/runtime/manager";
 import { createSpeechTools } from "../src/lib/server/speech/tools";
 import { saveSpeechSettings } from "../src/lib/server/speech/settings";
-import { publicSettings, saveSettings } from "../src/lib/server/settings";
+import { saveSettings } from "../src/lib/server/settings";
+import { builtinProvider } from "./fixtures/providers";
 
 // list_voices and synthesize_speech, invoked by an agent in a session against
 // the MiniMax fixture (.scratch/speech-models/issues/07-synthesis-tools.md).
@@ -37,11 +38,10 @@ async function setup({ chosen = true } = {}) {
   const groq = await groqFixture();
   cleanup.push(() => groq.close());
   vi.stubEnv("BORING_VIDEO_GROQ_BASE_URL", groq.baseUrl);
-  const chat = (service: string) => (publicSettings() as any).catalog.find((p: any) => p.id === service).models[0].id;
   saveSettings({
     providers: [
-      { id: "mm", name: "MiniMax", service: "minimax", authMode: "api_key", modelId: chat("minimax"), apiKey: KEY },
-      { id: "g", name: "Groq", service: "groq", authMode: "api_key", modelId: chat("groq"), apiKey: "groq-tool-secret" },
+      builtinProvider("mm", "minimax", { name: "MiniMax", apiKey: KEY }),
+      builtinProvider("g", "groq", { name: "Groq", apiKey: "groq-tool-secret" }),
     ],
     defaultProviderId: "mm",
   });

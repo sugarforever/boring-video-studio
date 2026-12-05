@@ -2,8 +2,9 @@ import { afterEach, expect, test, vi } from "vitest";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { publicSettings, saveSettings } from "../src/lib/server/settings";
+import { saveSettings } from "../src/lib/server/settings";
 import { GET, POST } from "../src/routes/api/settings/speech/+server";
+import { builtinProvider } from "./fixtures/providers";
 
 // The speech settings HTTP API: the default Synthesis and Transcription Speech
 // Models, and the choices the user's Providers offer
@@ -29,16 +30,7 @@ const save = (body: unknown) =>
       body: JSON.stringify(body),
     }),
   });
-const chatModel = (service: string) =>
-  (publicSettings() as any).catalog.find((p: any) => p.id === service).models[0].id;
-const builtin = (id: string, service: string) => ({
-  id,
-  name: id,
-  service,
-  authMode: "api_key",
-  modelId: chatModel(service),
-  apiKey: `${id}-key`,
-});
+const builtin = (id: string, service: string) => builtinProvider(id, service, { apiKey: `${id}-key` });
 const local = { id: "local", name: "Local", service: "custom", authMode: "none", baseUrl: "http://127.0.0.1:11434/v1", modelId: "llm" };
 
 test("with no Provider offering Synthesis there is nothing to choose and no default", async () => {

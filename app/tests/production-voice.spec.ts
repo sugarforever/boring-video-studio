@@ -7,7 +7,8 @@ import { POST as createRoute } from "../src/routes/api/productions/+server";
 import { PUT as setFolderRoute } from "../src/routes/api/productions/folder/+server";
 import { GET as voiceRoute, POST as chooseRoute } from "../src/routes/api/productions/[id]/voice/+server";
 import { saveSpeechSettings } from "../src/lib/server/speech/settings";
-import { publicSettings, saveSettings } from "../src/lib/server/settings";
+import { saveSettings } from "../src/lib/server/settings";
+import { builtinProvider } from "./fixtures/providers";
 
 // A Production's Voice, recorded in its Brief: adopted from the Preference at
 // the start, kept when the Preference changes, chosen for the Production
@@ -43,11 +44,10 @@ async function setup() {
   cleanup.push(() => rm(dir, { recursive: true, force: true }));
   vi.stubEnv("DATA_DIR", join(dir, "data"));
   vi.stubEnv("BORING_VIDEO_SKILLS_DIR", join(import.meta.dirname, "..", "..", "skills", "boring-video"));
-  const chat = (service: string) => (publicSettings() as any).catalog.find((p: any) => p.id === service).models[0].id;
   saveSettings({
     providers: [
-      { id: "mm", name: "MiniMax", service: "minimax", authMode: "api_key", modelId: chat("minimax"), apiKey: "mm-secret" },
-      { id: "g", name: "Groq", service: "groq", authMode: "api_key", modelId: chat("groq"), apiKey: "groq-secret" },
+      builtinProvider("mm", "minimax", { name: "MiniMax", apiKey: "mm-secret" }),
+      builtinProvider("g", "groq", { name: "Groq", apiKey: "groq-secret" }),
     ],
     defaultProviderId: "mm",
   });

@@ -1,23 +1,43 @@
-import { test, expect, snapshot } from "./harness";
+import type { Page } from "@playwright/test";
+import { readdir, readFile, writeFile } from "node:fs/promises";
+import { test, expect, snapshot, type Studio } from "./harness";
 
-// Settings › Speech and the Voice picker against the MiniMax fixture
-// (.scratch/speech-models/issues/06-voice-picker-with-audition.md).
+// Settings › Speech, the Voice picker and a Production's Voice against the
+// MiniMax fixture (.scratch/speech-models/issues/06-voice-picker-with-audition.md,
+// 09-production-voice.md, 10-skills-use-app-tools.md).
+
+/** Send JSON to the backend as the signed-in page; the request must succeed. */
+async function send(page: Page, studio: Studio, path: string, data: unknown, method: "post" | "put" = "post") {
+  const response = await page.request[method](`${studio.origin}${path}`, { headers: { origin: studio.origin }, data });
+  expect(response.ok(), `${response.status()} ${await response.text()}`).toBe(true);
+  return response.json();
+}
+
+/** A MiniMax Provider whose Credential comes from MINIMAX_API_KEY (the harness sets it). */
+async function addMiniMax(page: Page, studio: Studio) {
+  const settings = await (await page.request.get(`${studio.origin}/api/settings`)).json();
+  const modelId = settings.catalog.find((p: any) => p.id === "minimax").models[0].id;
+  await send(page, studio, "/api/settings", {
+    providers: [...settings.providers, { id: "mm", name: "MiniMax", service: "minimax", authMode: "api_key", modelId }],
+    defaultProviderId: settings.defaultProviderId,
+  });
+}
+
+/** The default Voice in Settings › Speech, on MiniMax Speech 2.8 HD. */
+const chooseDefaultVoice = (page: Page, studio: Studio, voiceId: string) =>
+  send(page, studio, "/api/settings/speech", {
+    synthesis: { providerId: "mm", modelId: "speech-2.8-hd", voiceId },
+    transcription: { providerId: null, modelId: "small", language: "auto" },
+  });
+
+/** A Production started from a Topic, in a Productions folder inside the test's directory. */
+async function startProduction(page: Page, studio: Studio, topic: string) {
+  await send(page, studio, "/api/productions/folder", { folder: `${studio.directory}/Productions` }, "put");
+  return send(page, studio, "/api/productions", { startingPoint: "topic", topic });
+}
 
 test("Speech: choose a Synthesis Speech Model, browse Voices, audition once, choose a Voice", async ({ page, studio }) => {
-  // A MiniMax Provider whose Credential comes from MINIMAX_API_KEY.
-  const settings = await (await page.request.get(`${studio.origin}/api/settings`)).json();
-  const chatModel = settings.catalog.find((p: any) => p.id === "minimax").models[0].id;
-  const saved = await page.request.post(`${studio.origin}/api/settings`, {
-    headers: { origin: studio.origin },
-    data: {
-      providers: [
-        ...settings.providers,
-        { id: "mm", name: "MiniMax", service: "minimax", authMode: "api_key", modelId: chatModel },
-      ],
-      defaultProviderId: settings.defaultProviderId,
-    },
-  });
-  expect(saved.ok(), `${saved.status()} ${await saved.text()}`).toBe(true);
+  await addMiniMax(page, studio);
 
   await page.goto(`${studio.origin}/settings/speech`);
   await expect(page.getByRole("heading", { name: "Speech", exact: true })).toBeVisible();
@@ -62,28 +82,11 @@ test("Speech: choose a Synthesis Speech Model, browse Voices, audition once, cho
 });
 
 test("Production Voice: a Production keeps the default it started with, and chooses its own", async ({ page, studio }) => {
-  const post = async (path: string, data: unknown, method: "post" | "put" = "post") => {
-    const response = await page.request[method](`${studio.origin}${path}`, { headers: { origin: studio.origin }, data });
-    expect(response.ok(), `${response.status()} ${await response.text()}`).toBe(true);
-    return response.json();
-  };
-  const settings = await (await page.request.get(`${studio.origin}/api/settings`)).json();
-  const chatModel = settings.catalog.find((p: any) => p.id === "minimax").models[0].id;
-  await post("/api/settings", {
-    providers: [...settings.providers, { id: "mm", name: "MiniMax", service: "minimax", authMode: "api_key", modelId: chatModel }],
-    defaultProviderId: settings.defaultProviderId,
-  });
-  const preference = (voiceId: string) =>
-    post("/api/settings/speech", {
-      synthesis: { providerId: "mm", modelId: "speech-2.8-hd", voiceId },
-      transcription: { providerId: null, modelId: "small", language: "auto" },
-    });
-  await preference("male-qn-qingse");
-  await post("/api/productions/folder", { folder: `${studio.directory}/Productions` }, "put");
-  const production = await post("/api/productions", { startingPoint: "topic", topic: "Why tides happen" });
+  await addMiniMax(page, studio);
+  await chooseDefaultVoice(page, studio, "male-qn-qingse");
+  const production = await startProduction(page, studio, "Why tides happen");
   // The default changes after the Production started; the Production keeps its own.
-  await preference("Chinese (Mandarin)_Reliable_Executive");
-  const { writeFile } = await import("node:fs/promises");
+  await chooseDefaultVoice(page, studio, "Chinese (Mandarin)_Reliable_Executive");
   await writeFile(
     `${production.folder}/NARRATION.md`,
     "---\ntitle: Tides\n---\n\n## B01 — The pull\n\nThe Moon pulls the sea toward it. Twice a day, the tide turns.\n",
@@ -105,7 +108,6 @@ test("Production Voice: a Production keeps the default it started with, and choo
 
   await panel.getByRole("button", { name: "Choose Steady Executive" }).click();
   await expect(panel.getByText("Chosen for this Production.")).toBeVisible();
-  const { readFile } = await import("node:fs/promises");
   const brief = await readFile(`${production.folder}/BRIEF.md`, "utf8");
   expect(brief).toContain("- Voice: `Chinese (Mandarin)_Reliable_Executive`");
   expect(brief).toContain("- Voice chosen in: this Production");
@@ -114,29 +116,15 @@ test("Production Voice: a Production keeps the default it started with, and choo
 });
 
 test("Production agent: synthesize_speech uses the Production's Voice and waits for What to Say", async ({ page, studio }) => {
-  const post = async (path: string, data: unknown, method: "post" | "put" = "post") => {
-    const response = await page.request[method](`${studio.origin}${path}`, { headers: { origin: studio.origin }, data });
-    expect(response.ok(), `${response.status()} ${await response.text()}`).toBe(true);
-    return response.json();
-  };
-  const settings = await (await page.request.get(`${studio.origin}/api/settings`)).json();
-  const chatModel = settings.catalog.find((p: any) => p.id === "minimax").models[0].id;
-  await post("/api/settings", {
-    providers: [...settings.providers, { id: "mm", name: "MiniMax", service: "minimax", authMode: "api_key", modelId: chatModel }],
-    defaultProviderId: settings.defaultProviderId,
-  });
-  await post("/api/settings/speech", {
-    synthesis: { providerId: "mm", modelId: "speech-2.8-hd", voiceId: "male-qn-qingse" },
-    transcription: { providerId: null, modelId: "small", language: "auto" },
-  });
-  await post("/api/productions/folder", { folder: `${studio.directory}/Productions` }, "put");
+  await addMiniMax(page, studio);
+  await chooseDefaultVoice(page, studio, "male-qn-qingse");
 
   // The agent's first turn: one sentence as an audition, then the whole Narration too early.
   studio.toolCalls.push(
     ["synthesize_speech", { text: "The Moon pulls the sea toward it.", output: "voiceover/audition.mp3" }],
     ["synthesize_speech", { text: "The Moon pulls the sea toward it. Twice a day, the tide turns.", output: "voiceover/narration.mp3" }],
   );
-  const production = await post("/api/productions", { startingPoint: "topic", topic: "Why tides happen" });
+  const production = await startProduction(page, studio, "Why tides happen");
   await page.goto(`${studio.origin}/productions?production=${production.id}`);
   await expect(page.getByText("Video workspace ready", { exact: true }).last()).toBeVisible({ timeout: 15000 });
 
@@ -154,6 +142,5 @@ test("Production agent: synthesize_speech uses the Production's Voice and waits 
   const syntheses = studio.minimax.requests.filter((r) => r.path === "/v1/t2a_v2");
   expect(syntheses).toHaveLength(1);
   expect(syntheses[0].body).toMatchObject({ text: "The Moon pulls the sea toward it.", voice_setting: { voice_id: "male-qn-qingse" } });
-  const { readdir } = await import("node:fs/promises");
   expect((await readdir(`${production.folder}/voiceover`)).sort()).toEqual(["audition.json", "audition.mp3", "audition.srt"]);
 });

@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { publicSettings, resolveChatEndpoint, saveSettings } from "../src/lib/server/settings";
 import { authStatus } from "../src/lib/server/provider-auth";
+import { builtinProvider } from "./fixtures/providers";
 
 // A Provider with no saved Credential uses its conventional environment
 // variable; a saved one wins (.scratch/speech-models/issues/02-environment-fallback.md).
@@ -21,10 +22,7 @@ async function directory() {
   vi.stubEnv("MINIMAX_API_KEY", "");
   return dir;
 }
-function minimax(extra: Record<string, unknown> = {}) {
-  const model = (publicSettings() as any).catalog.find((p: any) => p.id === "minimax").models[0].id;
-  return { id: "mm", name: "MiniMax", service: "minimax", authMode: "api_key", modelId: model, ...extra };
-}
+const minimax = (extra: Record<string, unknown> = {}) => builtinProvider("mm", "minimax", { name: "MiniMax", ...extra });
 const shown = (id: string) => (publicSettings() as any).providers.find((p: any) => p.id === id);
 
 test("without a saved key a Provider uses its conventional environment variable, naming it but never its value", async () => {
