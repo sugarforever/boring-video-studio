@@ -7,6 +7,7 @@ import {
   saveSettings,
   appDatabase,
   rotateProviderCredential,
+  providerKey,
 } from "./settings";
 import { nativeProvider } from "./providers";
 import { credentialStore, readCredential } from "./provider-credentials";
@@ -41,7 +42,7 @@ export function authStatus(id: string) {
     connected:
       p.authMode === "oauth"
         ? stored?.type === "oauth"
-        : !!(p.apiKey || stored),
+        : providerKey(p).source !== "none",
     mode: p.authMode,
     ...(stored?.type === "oauth" ? { expiresAt: stored.expires } : {}),
     ...(flow && flow.slot === p.credentialId

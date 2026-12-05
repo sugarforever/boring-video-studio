@@ -1,11 +1,15 @@
 import { readCredential } from "./provider-credentials";
+import { findEnvKeys } from "@earendil-works/pi-ai/compat";
 import { randomUUID } from "node:crypto";
 import {
   providerCatalog,
   nativeProvider,
   captureModel,
   customProtocols,
+  capabilities,
+  catalogCapabilities,
   type AuthMode,
+  type Capability,
 } from "./providers";
 import { openDatabase } from "./shared/sqlite";
 import { openRecord, openSecret, sealRecord, sealSecret } from "./shared/secrets";
@@ -88,7 +92,27 @@ function load(kind: "chat" | "embedding"): ChatEndpointConfig {
     db.close();
   }
 }
-export type Provider = ChatEndpointConfig & { id: string; name: string };
+export type Provider = ChatEndpointConfig & {
+  id: string;
+  name: string;
+  // Kept only for a custom Provider; a built-in one has its catalog's.
+  capabilities?: Capability[];
+};
+export function providerCapabilities(provider: Provider): Capability[] {
+  return provider.service && provider.service !== "custom"
+    ? catalogCapabilities(provider.service)
+    : (provider.capabilities ?? ["chat"]);
+}
+function parseCapabilities(value: unknown): Capability[] {
+  if (
+    !Array.isArray(value) ||
+    !value.length ||
+    new Set(value).size !== value.length ||
+    value.some((c) => !capabilities.includes(c))
+  )
+    throw Error("Invalid capabilities");
+  return capabilities.filter((c) => value.includes(c));
+}
 type Providers = { providers: Provider[]; defaultProviderId: string };
 const sealProviders = (saved: Providers) =>
   JSON.stringify({
@@ -96,6 +120,36 @@ const sealProviders = (saved: Providers) =>
     providers: saved.providers.map((p) => sealEndpoint(p, `provider:${p.id}`)),
   });
 export const LEGACY_PROVIDER_ID = "legacy";
+export type CredentialSource = "saved" | "environment" | "none";
+/**
+ * Where a Provider's Credential comes from (ADR-0005): a saved one wins;
+ * otherwise a built-in Provider using a key reads its vendor's conventional
+ * environment variable (pi-ai's names, such as MINIMAX_API_KEY).
+ */
+export function providerKey(provider: Provider): {
+  key: string;
+  source: CredentialSource;
+  variable?: string;
+} {
+  const stored = provider.credentialId
+    ? readCredential(provider.credentialId)
+    : undefined;
+  if (stored?.type === "oauth") return { key: "", source: "saved" };
+  const saved =
+    (stored?.type === "api_key" ? stored.key : undefined) || provider.apiKey;
+  if (saved || (stored?.type === "api_key" && stored.env))
+    return { key: saved ?? "", source: "saved" };
+  if (
+    provider.service &&
+    provider.service !== "custom" &&
+    provider.authMode === "api_key"
+  ) {
+    const variable = findEnvKeys(provider.service)?.[0];
+    const key = variable ? process.env[variable] : undefined;
+    if (variable && key) return { key, source: "environment", variable };
+  }
+  return { key: "", source: "none" };
+}
 export function loadProviders(): Providers {
   const db = appDatabase();
   try {
@@ -136,6 +190,12 @@ export function resolveChatEndpoint(
       "PROVIDER_NOT_FOUND",
       "Selected provider is unavailable; choose a provider in this conversation",
     );
+  if (!providerCapabilities(provider).includes("chat"))
+    throw new ApiError(
+      409,
+      "PROVIDER_CANNOT_CHAT",
+      "Selected provider does not offer chat; choose another provider in this conversation",
+    );
   // Legacy snapshots retain their original completions-only shape.
   if (!provider.service)
     return {
@@ -158,6 +218,10 @@ export function resolveChatEndpoint(
             ? { useAmbientCredentials: true }
             : {}),
         }
+      : {}),
+    ...(provider.authMode === "api_key" &&
+    providerKey(provider).source === "environment"
+      ? { apiKey: providerKey(provider).key }
       : {}),
     modelId: selection.modelId,
     model: captureModel(
@@ -203,7 +267,16 @@ export function publicSettings() {
     // Compatibility for existing clients. This alias always edits the default provider.
     chat: redact(loadChatConfig()),
     embedding: redact(loadEmbeddingConfig()),
-    providers: saved.providers.map((p) => redact(p) as PublicProvider),
+    providers: saved.providers.map((p) => {
+      const { source, variable } = providerKey(p);
+      return {
+        ...redact(p),
+        ...(p.service ? { hasApiKey: source !== "none" } : {}),
+        credentialSource: p.service ? source : p.apiKey ? "saved" : "none",
+        capabilities: providerCapabilities(p),
+        ...(variable ? { credentialVariable: variable } : {}),
+      } as PublicProvider;
+    }),
     defaultProviderId: saved.defaultProviderId,
     catalog: providerCatalog(),
     customProtocols,
@@ -343,6 +416,14 @@ export function saveSettings(input: Record<string, unknown>) {
           ))
       )
         throw Error("Invalid provider credential configuration");
+      const ticked =
+        p.service !== "custom"
+          ? undefined
+          : p.capabilities !== undefined
+            ? parseCapabilities(p.capabilities)
+            : old?.service === "custom"
+              ? old.capabilities
+              : undefined;
       const models = p.models ?? (same ? old?.models : undefined);
       if (models !== undefined && (!Array.isArray(models) || models.length > 2000 || models.some((id: unknown) => typeof id !== "string" || !id || id.length > 200))) throw Error("Invalid models");
       captureModel(p.service, p.modelId, baseUrl, protocol, models);
@@ -353,6 +434,7 @@ export function saveSettings(input: Record<string, unknown>) {
         service: p.service,
         authMode,
         protocol,
+        ...(ticked ? { capabilities: ticked } : {}),
         ...(models ? { models } : {}),
         ...(authMode === "api_key" &&
         p.service === "amazon-bedrock" &&
@@ -377,7 +459,11 @@ export function saveSettings(input: Record<string, unknown>) {
       : input.defaultProviderId;
   if (
     typeof defaultProviderId !== "string" ||
-    !providers.some((p) => p.id === defaultProviderId)
+    !providers.some(
+      (p) =>
+        p.id === defaultProviderId &&
+        providerCapabilities(p as Provider).includes("chat"),
+    )
   )
     throw Error("Invalid default provider");
   if (

@@ -19,8 +19,22 @@ adapters.
 
 **Status:** ready-for-agent
 
-- [ ] With only the environment variable set, chat (and later speech) calls
+- [x] With only the environment variable set, chat (and later speech) calls
       succeed and Settings reports "from `MINIMAX_API_KEY`".
-- [ ] Saving a Credential overrides the environment; deleting it falls back again.
-- [ ] No API response or log line carries the environment value.
-- [ ] `pnpm check`, `pnpm vitest run` and `pnpm test:ui` pass.
+- [x] Saving a Credential overrides the environment; deleting it falls back again.
+- [x] No API response or log line carries the environment value.
+- [x] `pnpm check`, `pnpm vitest run` and `pnpm test:ui` pass.
+
+**Done (2026-12-05):** `providerKey(provider)` in `app/src/lib/server/settings.ts`
+resolves a Provider's key and its source: a saved Credential (sign-in, stored
+key or credential environment) first, else for a built-in, non-custom Provider
+in `api_key` mode the first variable pi-ai's `findEnvKeys(service)` names, else
+none. `resolveChatEndpoint` and `authStatus` use it; the public Provider shape
+gains `credentialSource` (`saved` / `environment` / `none`) and
+`credentialVariable` (the name only). Custom endpoints never borrow a vendor
+variable. Settings shows "From `MINIMAX_API_KEY`" in the Providers list and
+"Using `MINIMAX_API_KEY` · enter a key to override" in the key field.
+`tests/setup.ts` clears every vendor variable pi-ai knows before each test
+file, so a developer's own keys never leak into tests.
+Tests: `tests/credential-sources.spec.ts`.
+`pnpm check` 0/0, `pnpm vitest run` 293/293, `pnpm test:ui` 5/5.

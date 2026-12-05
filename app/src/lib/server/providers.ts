@@ -10,6 +10,18 @@ export const customProtocols = [
   "google-generative-ai",
 ] as const;
 export type CustomProtocol = (typeof customProtocols)[number];
+// What a Provider offers (docs/contexts/providers/GLOSSARY.md). Every built-in
+// Provider chats; the speech Capabilities are those the app has adapters for.
+export const capabilities = ["chat", "synthesis", "transcription"] as const;
+export type Capability = (typeof capabilities)[number];
+const speechCapabilities: Record<string, Capability[]> = {
+  minimax: ["synthesis"],
+  "minimax-cn": ["synthesis"],
+  groq: ["transcription"],
+};
+export function catalogCapabilities(service: string): Capability[] {
+  return ["chat", ...(speechCapabilities[service] ?? [])];
+}
 // Factories retain each provider's mixed-protocol dispatch, model metadata and auth semantics.
 export function nativeProvider(service: string): Provider {
   const p = builtinProviders().find((p) => p.id === service);
@@ -26,6 +38,7 @@ export function providerCatalog() {
       ...(p.auth.apiKey ? ["api_key", "ambient"] : []),
       ...(p.auth.oauth ? ["oauth"] : []),
     ] as AuthMode[],
+    capabilities: catalogCapabilities(p.id),
     apiKeyLabel: p.auth.apiKey?.name,
     oauthLabel: p.auth.oauth?.loginLabel ?? p.auth.oauth?.name,
     models: p.getModels().map((m) => ({ id: m.id, name: m.name, api: m.api })),

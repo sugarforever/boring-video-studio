@@ -34,6 +34,11 @@ export type PublicProvider = {
   name: string;
   baseUrl: string;
   hasApiKey: boolean;
+  // Where the Credential comes from; an environment Credential names its
+  // variable, never its value (ADR-0005).
+  credentialSource: 'saved' | 'environment' | 'none';
+  credentialVariable?: string;
+  capabilities: ('chat' | 'synthesis' | 'transcription')[];
   service?: string;
   authMode?: 'api_key' | 'oauth' | 'ambient' | 'none';
   protocol?: string;

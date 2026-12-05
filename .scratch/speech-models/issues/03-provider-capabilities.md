@@ -20,8 +20,23 @@ saved Providers); the model chooser's list.
 
 **Status:** ready-for-agent
 
-- [ ] The catalog API reports each built-in Provider's Capabilities.
-- [ ] A custom Provider saves and reports the Capabilities the user ticked.
-- [ ] Two Providers of one vendor can be saved with different Credentials.
-- [ ] A Provider without `chat` does not appear in the conversation model chooser.
-- [ ] `pnpm check`, `pnpm vitest run` and `pnpm test:ui` pass.
+- [x] The catalog API reports each built-in Provider's Capabilities.
+- [x] A custom Provider saves and reports the Capabilities the user ticked.
+- [x] Two Providers of one vendor can be saved with different Credentials.
+- [x] A Provider without `chat` does not appear in the conversation model chooser.
+- [x] `pnpm check`, `pnpm vitest run` and `pnpm test:ui` pass.
+
+**Done (2026-12-05):** `capabilities` and `catalogCapabilities(service)` in
+`app/src/lib/server/providers.ts` (MiniMax and MiniMax (China) add synthesis,
+Groq adds transcription, everything else chat only); the catalog reports them.
+A built-in Provider always has its catalog's Capabilities, whatever is
+submitted; a custom Provider stores the ticked ones (non-empty, unique, known,
+chat by default). The default Provider must have chat, and
+`resolveChatEndpoint` refuses a Provider without it (409
+`PROVIDER_CANNOT_CHAT`). Settings shows Capability checkboxes for custom
+Providers (at least one stays ticked), and hides "Set default" and model
+discovery for a Provider without chat. The conversation model choosers
+(`AgentPanel`, the chat page) list only Providers with chat. A speech-only
+Provider's model list stays empty until ticket 04 adds Speech Models.
+Tests: `tests/provider-capabilities.spec.ts`.
+`pnpm check` 0/0, `pnpm vitest run` 293/293, `pnpm test:ui` 5/5.

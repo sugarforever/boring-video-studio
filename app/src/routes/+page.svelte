@@ -104,7 +104,7 @@
     try {
       const settings = await api<Settings>("/api/settings");
       if (disposed || conversation !== own) return;
-      providers = settings.providers;
+      providers = settings.providers.filter((p) => p.capabilities.includes("chat"));
       catalog = settings.catalog;
       const provider = settings.providers.find((provider) => provider.id === settings.defaultProviderId);
       if (!provider?.modelId) throw new Error("Choose a default provider and model in Settings → Providers.");
@@ -221,7 +221,7 @@
         if (disposed || conversation !== initial) return;
         const settings = await api<Settings>("/api/settings");
         if (disposed || conversation !== initial) return;
-        providers = settings.providers;
+        providers = settings.providers.filter((p) => p.capabilities.includes("chat"));
         catalog = settings.catalog;
         if (conversations.length) {
           const selected = new URLSearchParams(location.search).get("conversation");

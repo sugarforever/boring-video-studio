@@ -45,7 +45,7 @@
     void Promise.all([stream.connect(), api<{ providers: PublicProvider[]; catalog: typeof catalog }>("/api/settings")])
       .then(([, settings]) => {
         if (stream.closed) return;
-        providers = settings.providers;
+        providers = settings.providers.filter((p) => p.capabilities.includes("chat"));
         catalog = settings.catalog;
       })
       .catch((e) => {

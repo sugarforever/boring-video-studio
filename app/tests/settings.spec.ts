@@ -137,5 +137,5 @@ test("saved legacy settings take precedence over environment defaults and remain
     { id: "legacy", name: "Imported", baseUrl: "https://saved.test/v1", modelId: "saved-model" },
     { id: "new", name: "New", baseUrl: "https://new.test/v1", modelId: "new-model" },
   ], defaultProviderId: "new" });
-  expect((publicSettings() as any).providers[0]).toEqual({ id: "legacy", name: "Imported", baseUrl: "https://saved.test/v1", modelId: "saved-model", hasApiKey: true });
+  expect((publicSettings() as any).providers[0]).toEqual({ id: "legacy", name: "Imported", baseUrl: "https://saved.test/v1", modelId: "saved-model", hasApiKey: true, credentialSource: "saved", capabilities: ["chat"] });
 });
