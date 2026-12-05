@@ -1,7 +1,7 @@
 import { _electron, expect } from "@playwright/test";
 import { createServer } from "node:http";
 import { spawn } from "node:child_process";
-import { cp, mkdtemp, mkdir, rm } from "node:fs/promises";
+import { cp, mkdtemp, mkdir, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { embeddingServer } from "../tests/fixtures/embedding-server.ts";
@@ -24,6 +24,8 @@ const bundledNode = join(
   dirname(executablePath),
   "../Resources/runtime/bin/node",
 );
+// Every skill bundled into the package, as resources/skills held it at packaging.
+const bundledSkills = (await readdir(resolve("resources/skills"), { withFileTypes: true })).filter((entry) => entry.isDirectory()).length;
 const embedding = await embeddingServer();
 const model = createServer(async (request, response) => {
   let raw = "";
@@ -48,11 +50,11 @@ const model = createServer(async (request, response) => {
     expect(skill).toBeTruthy();
     const reads = body.messages.filter(message => message.role === "tool");
     if (reads.length < 2) {
-      emit({ role: "assistant", tool_calls: [{ index: 0, id: `bundled-${reads.length}`, type: "function", function: { name: "read", arguments: JSON.stringify({ path: reads.length ? join(dirname(skill.path), "references/component-review.md") : skill.path }) } }] });
+      emit({ role: "assistant", tool_calls: [{ index: 0, id: `bundled-${reads.length}`, type: "function", function: { name: "read", arguments: JSON.stringify({ path: reads.length ? join(dirname(skill.path), "references/review-points.md") : skill.path }) } }] });
       emit({}, "tool_calls");
     } else {
       expect(reads[0].content).toContain("name: boring-video");
-      expect(reads[1].content).toContain("Reusable motion components");
+      expect(reads[1].content).toContain("# Review Points and Gates");
       emit({ role: "assistant", content: "Bundled skills verified outside the repository." });
       emit({}, "stop");
     }
@@ -146,7 +148,7 @@ async function request(
 try {
   let page = await launch();
   const skills = (await request(page, "/api/skills")).installed;
-  expect(skills.filter(skill => skill.bundled)).toHaveLength(12);
+  expect(skills.filter(skill => skill.bundled)).toHaveLength(bundledSkills);
   await mkdir("test-results", { recursive: true });
   await page.screenshot({ path: "test-results/desktop-welcome.png" });
   await expect(
@@ -275,7 +277,7 @@ try {
   await expect(page.getByText("Bundled skills verified outside the repository.", { exact: true })).toBeVisible({ timeout: 20000 });
   await page.screenshot({ path: "test-results/desktop-bundled-skills.png" });
   console.log(
-    `Packaged desktop smoke passed (${process.arch}): UI, single instance, authenticated API, knowledge, stdio MCP via bundled Node, chat streaming, Stop, restart persistence, 12 bundled skills and native reads of their manifests and supporting files outside the repository. Initial origin: ${firstOrigin}`,
+    `Packaged desktop smoke passed (${process.arch}): UI, single instance, authenticated API, knowledge, stdio MCP via bundled Node, chat streaming, Stop, restart persistence, ${bundledSkills} bundled skills and native reads of their manifests and supporting files outside the repository. Initial origin: ${firstOrigin}`,
   );
 } finally {
   await app?.close();
