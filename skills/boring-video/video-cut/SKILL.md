@@ -46,7 +46,7 @@ Write the plan straight into the record: each beat is a `scene` with status `pla
 
 ## 4. Build and verify playback
 
-Use the project's editor or renderer. Load `$hyperframes` for HyperFrames production. Load `$minimax-tts` for MiniMax narration when available.
+Use the project's editor or renderer. Load `$hyperframes` for HyperFrames production. For synthesized narration, load `$minimax-tts`: in Boring Video Studio it synthesizes through the `synthesize_speech` tool with the Voice the user chose, once the user has accepted the script in `NARRATION.md`.
 
 Cut repetition before speeding up speech. Time visuals to the recorded narration and highlights to the spoken cue.
 

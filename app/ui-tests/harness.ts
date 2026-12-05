@@ -25,12 +25,17 @@ export type Studio = {
   requests: ModelRequest[];
   /** Stands in for MiniMax's speech API; every MiniMax Provider uses it, with MINIMAX_API_KEY set. */
   minimax: MiniMaxFixture;
+  /** Tool calls the fixture model makes, one per request, before it answers in words again. */
+  toolCalls: [name: string, args: object][];
 };
 
-/** An OpenAI-compatible model that lists one model and answers every chat with the same words. */
+/**
+ * An OpenAI-compatible model that lists one model and answers every chat with
+ * the same words, unless a tool call is queued: then it makes that call.
+ */
 export const MODEL_REPLY = "Video workspace ready";
 
-async function fixtureModel(requests: ModelRequest[]) {
+async function fixtureModel(requests: ModelRequest[], toolCalls: [string, object][]) {
   const server: Server = createServer(async (request, response) => {
     if (request.method === "GET") {
       response.writeHead(200, { "content-type": "application/json" });
@@ -41,7 +46,11 @@ async function fixtureModel(requests: ModelRequest[]) {
     for await (const chunk of request) raw += chunk;
     requests.push({ body: JSON.parse(raw), authorization: request.headers.authorization });
     response.writeHead(200, { "content-type": "text/event-stream" });
-    for (const [delta, finish_reason] of [[{ role: "assistant", content: MODEL_REPLY }, null], [{}, "stop"]])
+    const call = toolCalls.shift();
+    const answer = call
+      ? { role: "assistant", tool_calls: [{ index: 0, id: `call-${requests.length}`, type: "function", function: { name: call[0], arguments: JSON.stringify(call[1]) } }] }
+      : { role: "assistant", content: MODEL_REPLY };
+    for (const [delta, finish_reason] of [[answer, null], [{}, call ? "tool_calls" : "stop"]])
       response.write(`data: ${JSON.stringify({ id: "ui", object: "chat.completion.chunk", choices: [{ index: 0, delta, finish_reason }] })}\n\n`);
     response.end("data: [DONE]\n\n");
   });
@@ -58,7 +67,8 @@ export const test = base.extend<{ studio: Studio }>({
   studio: async ({}, use) => {
     const directory = await mkdtemp(join(tmpdir(), "boring-video-ui-"));
     const requests: ModelRequest[] = [];
-    const model = await fixtureModel(requests);
+    const toolCalls: [string, object][] = [];
+    const model = await fixtureModel(requests, toolCalls);
     const modelUrl = `http://127.0.0.1:${(model.address() as AddressInfo).port}/v1`;
     const minimax = await minimaxFixture();
     let backend: { origin: string; token: string; close(): Promise<void> } | undefined;
@@ -79,7 +89,7 @@ export const test = base.extend<{ studio: Studio }>({
           MINIMAX_API_KEY: "fixture-minimax-key",
         },
       });
-      await use({ origin: backend!.origin, token: backend!.token, directory, modelUrl, requests, minimax });
+      await use({ origin: backend!.origin, token: backend!.token, directory, modelUrl, requests, minimax, toolCalls });
     } finally {
       await backend?.close();
       await minimax.close();

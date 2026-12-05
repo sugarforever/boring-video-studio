@@ -112,3 +112,48 @@ test("Production Voice: a Production keeps the default it started with, and choo
   await expect(panel.getByRole("button", { name: /Use the default Voice/ })).toBeVisible();
   await snapshot(page, "production-voice");
 });
+
+test("Production agent: synthesize_speech uses the Production's Voice and waits for What to Say", async ({ page, studio }) => {
+  const post = async (path: string, data: unknown, method: "post" | "put" = "post") => {
+    const response = await page.request[method](`${studio.origin}${path}`, { headers: { origin: studio.origin }, data });
+    expect(response.ok(), `${response.status()} ${await response.text()}`).toBe(true);
+    return response.json();
+  };
+  const settings = await (await page.request.get(`${studio.origin}/api/settings`)).json();
+  const chatModel = settings.catalog.find((p: any) => p.id === "minimax").models[0].id;
+  await post("/api/settings", {
+    providers: [...settings.providers, { id: "mm", name: "MiniMax", service: "minimax", authMode: "api_key", modelId: chatModel }],
+    defaultProviderId: settings.defaultProviderId,
+  });
+  await post("/api/settings/speech", {
+    synthesis: { providerId: "mm", modelId: "speech-2.8-hd", voiceId: "male-qn-qingse" },
+    transcription: { providerId: null, modelId: "small", language: "auto" },
+  });
+  await post("/api/productions/folder", { folder: `${studio.directory}/Productions` }, "put");
+
+  // The agent's first turn: one sentence as an audition, then the whole Narration too early.
+  studio.toolCalls.push(
+    ["synthesize_speech", { text: "The Moon pulls the sea toward it.", output: "voiceover/audition.mp3" }],
+    ["synthesize_speech", { text: "The Moon pulls the sea toward it. Twice a day, the tide turns.", output: "voiceover/narration.mp3" }],
+  );
+  const production = await post("/api/productions", { startingPoint: "topic", topic: "Why tides happen" });
+  await page.goto(`${studio.origin}/productions?production=${production.id}`);
+  await expect(page.getByText("Video workspace ready", { exact: true }).last()).toBeVisible({ timeout: 15000 });
+
+  // The app offers the speech tools to every agent session.
+  const tools = studio.requests[0].body.tools.map((t: any) => t.function.name);
+  expect(tools).toEqual(expect.arrayContaining(["list_voices", "synthesize_speech", "transcribe_audio"]));
+  // The last request carries the whole turn, each tool's answer once.
+  const answers = studio.requests
+    .at(-1)!
+    .body.messages
+    .filter((m: any) => m.role === "tool")
+    .map((m: any) => JSON.parse(typeof m.content === "string" ? m.content : m.content.map((c: any) => c.text).join("")));
+  expect(answers[0]).toMatchObject({ audio: "voiceover/audition.mp3", subtitles: "voiceover/audition.srt", voice: "male-qn-qingse" });
+  expect(answers[1].error).toContain("What to Say");
+  const syntheses = studio.minimax.requests.filter((r) => r.path === "/v1/t2a_v2");
+  expect(syntheses).toHaveLength(1);
+  expect(syntheses[0].body).toMatchObject({ text: "The Moon pulls the sea toward it.", voice_setting: { voice_id: "male-qn-qingse" } });
+  const { readdir } = await import("node:fs/promises");
+  expect((await readdir(`${production.folder}/voiceover`)).sort()).toEqual(["audition.json", "audition.mp3", "audition.srt"]);
+});

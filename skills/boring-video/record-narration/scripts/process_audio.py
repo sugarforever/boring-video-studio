@@ -384,6 +384,9 @@ def main():
     for command in (prep, tx):
         command.add_argument('--model', default='small', help='Multilingual faster-whisper model name or local model directory')
         command.add_argument('--language', default='zh', help='Language code or auto')
+    initial = commands.add_parser('initial', help='Lay out initial subtitles for a saved raw transcript, such as one from the app')
+    initial.add_argument('--transcript', type=Path, required=True)
+    initial.add_argument('--output', type=Path, help='Defaults to the transcript folder')
     correction = commands.add_parser('correct', help='Apply agent-reviewed cue text without changing timing')
     correction.add_argument('--transcript', type=Path, required=True)
     correction.add_argument('--corrections', type=Path, required=True)
@@ -391,7 +394,7 @@ def main():
     layout = commands.add_parser('delivery', help='Regroup reviewed text at pauses and lexical boundaries', formatter_class=argparse.ArgumentDefaultsHelpFormatter)
     layout.add_argument('--transcript', type=Path, required=True)
     layout.add_argument('--output', type=Path, required=True)
-    for command in (prep, tx, layout):
+    for command in (prep, tx, initial, layout):
         command.add_argument('--max-chars', type=int, default=DEFAULT_MAX_CHARS, help='Maximum characters per cue, including punctuation')
         command.add_argument('--max-duration', type=float, default=5.0, help='Maximum cue duration in seconds')
         command.add_argument('--pause-gap', type=float, default=.45, help='Split at word gaps at least this many seconds')
@@ -414,6 +417,14 @@ def main():
                 transcribe(target, args.output, args.model, args.language, args.max_chars, args.max_duration, args.pause_gap)
         elif args.command == 'transcribe':
             transcribe(args.audio, args.output, args.model, args.language, args.max_chars, args.max_duration, args.pause_gap)
+        elif args.command == 'initial':
+            data = json.loads(args.transcript.read_text(encoding='utf-8'))
+            output = args.output or args.transcript.parent
+            output.mkdir(parents=True, exist_ok=True)
+            for name in ('transcript.initial.json', 'subtitles.initial.srt', 'initial-layout-status.json'):
+                if (output / name).exists():
+                    raise FileExistsError(f'{name} 已存在，请使用新目录保留旧版式')
+            export_initial(data, output, args.max_chars, args.max_duration, args.pause_gap)
         elif args.command == 'delivery':
             data = json.loads(args.transcript.read_text(encoding='utf-8'))
             result = delivery(data, args.max_chars, args.max_duration, args.pause_gap)

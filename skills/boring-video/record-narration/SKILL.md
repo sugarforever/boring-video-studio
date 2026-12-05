@@ -42,7 +42,7 @@ Use an existing compatible environment when available. Recording needs Python 3.
 
 On recording handoff, read [processing.md](references/processing.md) and complete its noise-reduction stage before normalization, transcription and retake editing. Use the treated candidate with `--audio` in the command below, retaining its session and script association. For quieter pauses or distant background voices, [background.md](references/background.md) defines an optional suppression helper.
 
-Tell the user that first use may download model weights; audio processing and transcription run locally. Choose the spoken language (`zh` for Chinese, `auto` when uncertain) and a new output directory:
+Tell the user that first use may download model weights; audio processing runs locally, and so does transcription unless the user chose a Provider for it in the app. Choose the spoken language (`zh` for Chinese, `auto` when uncertain) and a new output directory:
 
 ```bash
 /path/to/venv/bin/python scripts/process_audio.py prepare \
@@ -51,6 +51,15 @@ Tell the user that first use may download model weights; audio processing and tr
 ```
 
 This uses ffmpeg-normalize to measure and apply a uniform gain, then transcribes `narration.wav`. Preserve the loudness report: peak headroom can require a quieter target. A dynamic fallback stops export rather than amplifying quiet passages separately. Normalization preserves relative levels; it does not remove noise. Optional background suppression is a separate preceding stage with its own review gate. Use `scripts/process_audio.py --help` and its subcommand help for alternate inputs or model settings.
+
+**In Boring Video Studio** (the `transcribe_audio` tool exists), the app transcribes with the Transcription Speech Model and language the user chose, on this computer or at a Provider. Wherever this skill runs `process_audio.py transcribe`, call `transcribe_audio` with the audio and an output folder that holds no transcript yet, both relative to the working folder; leave `language` out unless the user named one for this recording. Here, run `prepare` without `--transcribe`, then transcribe its `narration.wav` into the same output directory. When that directory then lacks `initial-layout-status.json`, lay out the initial subtitles:
+
+```bash
+/path/to/venv/bin/python scripts/process_audio.py initial \
+  --transcript /absolute/path/processed-v1/transcript.raw.json
+```
+
+For audio outside the working folder, use the script as above.
 
 **Ready for editing:** the WAV is decodable, raw cues locate speech, and `transcript.raw.json` plus the raw SRT are saved. Initial subtitles either export or `initial-layout-status.json` records the pending issue. Retain raw zero-duration tokens and their shared-timing notes. Continue evidence-based editing from successful recognition; use [recovery.md](references/recovery.md) for other export failures. Final subtitle checks belong to step 6.
 

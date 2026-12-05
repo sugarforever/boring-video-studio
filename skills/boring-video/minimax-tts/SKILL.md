@@ -5,11 +5,23 @@ description: Use for MiniMax narration, voice selection, or subtitle recovery.
 
 # MiniMax TTS
 
+When the `list_voices` and `synthesize_speech` tools exist, you are in Boring Video Studio: follow [In the app](#in-the-app). Otherwise follow the script branches after it.
+
+## In the app
+
+The app holds the MiniMax Credential and the user's choices of Speech Model and Voice (Settings › Speech, or a Production's Voice recorded in its Brief). The tools use them; work through the tools alone.
+
+- **Select a voice:** call `list_voices` (filter by `language` or `kind`) and shortlist 3–5 suited to the narration, with name, description and id; the one in use is marked `chosen`. The user auditions and chooses in the app: the Voice button on the Production page, or Settings › Speech. Selection is complete when `list_voices` marks the user's choice.
+- **Generate narration:** extract the spoken text as in step 1 of [Generate narration](#generate-narration) and pass all of it to `synthesize_speech` with a new `output` path relative to the working folder, such as `voiceover/narration-01.mp3`; long text is split and joined for you. It writes the MP3, sentence subtitles (`.srt`) from MiniMax's own timings, and a metadata file. In a Production, the whole Narration waits until the user passes What to Say; before that the tool takes one sentence, as an audition. Then review and deliver as in steps 3–4.
+- **Recover subtitles:** the tool writes the subtitles in the same call. When a call fails, its error says what happened; synthesize again into a new `output` only after telling the user, since each call is charged.
+
+## Standalone
+
 Use `scripts/minimax_tts.py` relative to this skill's installed directory (Python 3.10+, standard library). Read its `--help` for command options. Follow only the requested branch below; voice selection and subtitle recovery can finish independently of synthesis or HyperFrames.
 
 For voice queries and synthesis, use `MINIMAX_API_KEY` from the environment. Select the account's platform through `MINIMAX_API_BASE` (origin without `/v1`): international `https://api.minimax.io` (default), domestic `https://api.minimaxi.com`, or US West `https://api-uw.minimax.io`. Use credentials and voice IDs from that platform.
 
-## Select a voice
+### Select a voice
 
 1. Query account voices:
 
@@ -22,7 +34,7 @@ For voice queries and synthesis, use `MINIMAX_API_KEY` from the environment. Sel
 
 Voice selection is complete when a valid `voice_id` is confirmed by the user or an explicit project default. Record it with the platform. Continue to full synthesis only when requested; a shortlist or audition alone does not select a voice.
 
-## Generate narration
+### Generate narration
 
 1. In HyperFrames, use the narration version at its voice gate; for a standalone request, use the supplied script. Extract spoken text into a UTF-8 file, keeping planning IDs and production notes in their source artifacts. Resolve the platform, model and voice before synthesis, using the selection branch when needed.
 2. Use absolute input/output paths and a new or empty output directory:
@@ -39,7 +51,7 @@ Voice selection is complete when a valid `voice_id` is confirmed by the user or 
 
 Standalone synthesis is complete when playable audio and reviewed SRT are delivered. HyperFrames synthesis additionally requires acceptance into the current production workflow.
 
-## Recover subtitles
+### Recover subtitles
 
 Use the existing audio's `response.json` and its `data.subtitle_file` URL:
 
