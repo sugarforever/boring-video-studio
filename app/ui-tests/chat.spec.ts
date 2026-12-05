@@ -11,7 +11,7 @@ test("first run: connect a model, chat with the skills, keep history, list built
   await expect(page.getByRole("link", { name: /ChatGPT \(Codex\)/ })).toBeVisible();
   await expect(page.locator('a[href*="/github-copilot?auth=oauth"]')).toBeVisible();
   const navigation = page.getByRole("navigation", { name: "Settings categories" });
-  await expect(navigation.getByRole("link")).toHaveCount(2);
+  await expect(navigation.getByRole("link")).toHaveText(["Providers", "Speech", "Skills"]);
   await page.screenshot({ path: "test-results/mvp-providers.png" });
   await page.getByRole("link", { name: /^DeepSeek/ }).click();
   await expect(page.getByText("https://api.deepseek.com", { exact: true })).toBeVisible();

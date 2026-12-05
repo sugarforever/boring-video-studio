@@ -64,3 +64,19 @@ export type SearchHit = {
   page?: number;
   score: number;
 };
+
+/** A Speech Model the app's speech catalog offers (Settings › Speech). */
+export type PublicSpeechModel = { id: string; name: string; wordTimings: boolean };
+/** One Provider's Speech Models for a Capability; `providerId: null` is this computer. */
+export type PublicSpeechChoice = {
+  providerId: string | null;
+  providerName: string;
+  connected: boolean;
+  models: PublicSpeechModel[];
+};
+/** The default Speech Models (a Preference); `available` is false once their Provider is gone. */
+export type PublicSpeechSettings = {
+  synthesis: { providerId: string; modelId: string; voiceId: string; available: boolean } | null;
+  transcription: { providerId: string | null; modelId: string; language: string; available: boolean };
+  choices: { synthesis: PublicSpeechChoice[]; transcription: PublicSpeechChoice[] };
+};

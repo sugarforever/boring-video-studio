@@ -1,5 +1,6 @@
 <script lang="ts">
   import Skills from "$lib/components/Skills.svelte";
+  import SpeechSettings from "$lib/components/SpeechSettings.svelte";
   import KnowledgeCollections from "$lib/components/KnowledgeCollections.svelte";
   import SettingsNavigation from "$lib/components/shell/SettingsNavigation.svelte";
   import SaveIndicator from "$lib/components/common/SaveIndicator.svelte";
@@ -1069,6 +1070,8 @@
           onupload={upload}
           onmutate={mutate}
         />
+      {:else if tab === "speech"}
+        <SpeechSettings />
       {:else if tab === "skills"}
         <Skills />
       {:else if tab === "tools"}
