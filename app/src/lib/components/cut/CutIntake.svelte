@@ -195,9 +195,9 @@
   .start {
     margin-top: 16px;
     justify-self: start;
-    background: var(--primary) !important;
-    color: white !important;
-    border-color: var(--primary) !important;
+    background: var(--primary);
+    color: white;
+    border-color: var(--primary);
   }
   .start:disabled {
     opacity: 0.4;

@@ -191,22 +191,22 @@
   }
   .export,
   .ghost {
-    display: inline-flex !important;
+    display: inline-flex;
     align-items: center;
     gap: 6px;
-    min-height: 0 !important;
-    padding: 5px 12px !important;
-    border: 1px solid var(--border) !important;
-    border-radius: 8px !important;
-    background: white !important;
-    color: var(--text) !important;
+    min-height: 0;
+    padding: 5px 12px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: white;
+    color: var(--text);
     font-size: 12.5px;
     text-decoration: none;
     white-space: nowrap;
   }
   .export:hover,
   .ghost:hover {
-    background: #f4f4f1 !important;
+    background: #f4f4f1;
   }
   .columns {
     display: grid;

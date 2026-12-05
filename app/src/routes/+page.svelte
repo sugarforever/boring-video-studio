@@ -12,237 +12,193 @@
   import { goto, pushState, replaceState } from "$app/navigation";
   import { renderMarkdown } from "$lib/markdown";
   import { api } from "$lib/client";
-  import type { ConversationSnapshot } from "$lib/contracts";
-  let conversations: any[] = [];
-  let catalog: { id: string; models: { id: string; name: string }[] }[] = [];
-  let providers: import("$lib/contracts").PublicProvider[] = [];
-  let current = "";
-  let snapshot: ConversationSnapshot | undefined;
-  let draft = "";
-  let sending = false;
-  let error = "";
-  let steering = "";
-  let connection = "Connecting";
-  let creating = false;
-  let loading = true;
-  let source: any;
-  let stream: EventSource | undefined;
-  let validSources = new Set<string>();
-  let generation = 0;
-  // Local stream delivery order also survives process-local server revision resets.
-  let streamUpdates = 0;
-  const render = (content: string, allowed: Set<string>) => renderMarkdown(content, { allowedLinks: allowed });
-  $: busy = snapshot?.status === "running" || snapshot?.status === "cancelling";
-  $: configured = providers.some(provider => provider.id !== "legacy" || provider.modelId !== "local");
-  $: turns = conversationTurns(snapshot?.entries.filter(e => e.content || e.kind === "tool") ?? [], busy);
+  import { ConversationStream } from "$lib/conversation.svelte";
+  import type { ConversationSnapshot, ProviderSelection, PublicProvider } from "$lib/contracts";
+
+  type Settings = { providers: PublicProvider[]; catalog: typeof catalog; defaultProviderId?: string };
+  let conversations = $state<{ id: string }[]>([]);
+  let catalog = $state<{ id: string; models: { id: string; name: string }[] }[]>([]);
+  let providers = $state<PublicProvider[]>([]);
+  /** The conversation shown; a new one for each conversation opened. */
+  let conversation = $state<ConversationStream>();
+  let draft = $state("");
+  let sending = $state(false);
+  let error = $state("");
+  let steering = $state("");
+  let creating = $state(false);
+  let loading = $state(true);
+  let source = $state<any>();
+  let validSources = $state(new Set<string>());
   let disposed = false;
-  function active(own: number, id: string) {
-    return !disposed && own === generation && id === current;
-  }
-  function applySnapshot(
-    own: number,
-    id: string,
-    next: ConversationSnapshot,
-    expectedStreamUpdates = streamUpdates,
-  ) {
-    if (!active(own, id) || expectedStreamUpdates !== streamUpdates) return;
-    snapshot = next;
-    void validateCitations();
-  }
-  async function readSnapshot(own: number, id: string) {
-    const beforeRead = streamUpdates;
-    const next = await api(`/api/conversations/${id}`);
-    applySnapshot(own, id, next, beforeRead);
-  }
+
+  const current = $derived(conversation?.id ?? "");
+  const snapshot = $derived(conversation?.snapshot);
+  const busy = $derived(!!conversation?.busy);
+  const connection = $derived(
+    conversation?.connection === "connected"
+      ? "Connected"
+      : conversation?.connection === "reconnecting"
+        ? "Reconnecting — confirmed messages are saved"
+        : "Connecting",
+  );
+  const render = (content: string, allowed: Set<string>) => renderMarkdown(content, { allowedLinks: allowed });
+  const configured = $derived(providers.some((provider) => provider.id !== "legacy" || provider.modelId !== "local"));
+  const turns = $derived(conversationTurns(snapshot?.entries.filter((e) => e.content || e.kind === "tool") ?? [], busy));
+
+  /** Whether `own` is still the conversation shown: answers for any other are dropped. */
+  const active = (own: ConversationStream | undefined) => !disposed && own === conversation && !own?.closed;
+
   async function refresh() {
-    const nextConversations = await api("/api/conversations");
+    const nextConversations = await api<{ id: string }[]>("/api/conversations");
     if (!disposed) conversations = nextConversations;
   }
 
-  async function open(
-    id: string,
-    navigation: "push" | "replace" | "none" = "push",
-  ) {
+  async function open(id: string, navigation: "push" | "replace" | "none" = "push") {
     if (disposed) return;
-    const own = ++generation;
-    stream?.close();
-    if (current !== id) {
-      snapshot = undefined;
+    const changed = current !== id;
+    let own = conversation;
+    if (changed || !own) {
+      own?.close();
+      own = conversation = new ConversationStream(id, { onsnapshot: () => void validateCitations() });
       source = undefined;
       validSources = new Set();
     }
-    const changed = current !== id;
-    current = id;
     const url = `/?conversation=${encodeURIComponent(id)}`;
     if (navigation === "replace") replaceState(url, {});
     else if (navigation === "push" && changed) pushState(url, {});
-    connection = "Connecting";
     try {
-      await readSnapshot(own, id);
-      if (!active(own, id)) return;
-      stream = new EventSource(`/api/conversations/${id}/events`);
-      stream.onopen = () => {
-        if (active(own, id)) connection = "Connected";
-      };
-      stream.onerror = () => {
-        if (active(own, id))
-          connection = "Reconnecting — confirmed messages are saved";
-      };
-      stream.onmessage = (event) => {
-        if (!active(own, id)) return;
-        streamUpdates++;
-        applySnapshot(own, id, JSON.parse(event.data).snapshot);
-      };
+      await own.connect();
     } catch (e) {
-      if (active(own, id)) error = (e as Error).message;
+      if (active(own)) error = (e as Error).message;
     }
   }
+
   async function validateCitations() {
-    const own = generation,
-      id = current;
+    const own = conversation;
+    if (!own) return;
     const urls = [
-      ...new Set(
-        (snapshot?.entries.map((e) => e.content).join("\n") ?? "").match(
-          /\/sources\/[a-zA-Z0-9_-]+/g,
-        ) ?? [],
-      ),
+      ...new Set((own.snapshot?.entries.map((e) => e.content).join("\n") ?? "").match(/\/sources\/[a-zA-Z0-9_-]+/g) ?? []),
     ];
     for (const url of urls) {
-      if (!active(own, id)) return;
+      if (!active(own)) return;
       if (validSources.has(url)) continue;
       try {
-        await api(`/api${url}?conversationId=${encodeURIComponent(id)}`);
-        if (!active(own, id)) return;
+        await api(`/api${url}?conversationId=${encodeURIComponent(own.id)}`);
+        if (!active(own)) return;
         validSources = new Set([...validSources, url]);
       } catch {
         /* Invalid citations stay inert. */
       }
     }
   }
+
   async function startCreation() {
     if (creating || loading) return;
-    if (!configured) { await goto("/settings/providers/new"); return; }
+    if (!configured) {
+      await goto("/settings/providers/new");
+      return;
+    }
     creating = true;
-    const own = generation,
-      id = current;
+    const own = conversation;
     error = "";
     try {
-      const settings = await api("/api/settings");
-      if (!active(own, id)) return;
+      const settings = await api<Settings>("/api/settings");
+      if (disposed || conversation !== own) return;
       providers = settings.providers;
       catalog = settings.catalog;
-      const provider = settings.providers.find(
-        (provider: import("$lib/contracts").PublicProvider) =>
-          provider.id === settings.defaultProviderId,
-      );
-      if (!provider?.modelId)
-        throw new Error(
-          "Choose a default provider and model in Settings → Providers.",
-        );
-      const c = await api("/api/conversations", {
+      const provider = settings.providers.find((provider) => provider.id === settings.defaultProviderId);
+      if (!provider?.modelId) throw new Error("Choose a default provider and model in Settings → Providers.");
+      const c = await api<{ id: string }>("/api/conversations", {
         providerId: provider.id,
         modelId: provider.modelId,
         knowledgeBaseIds: [],
         mcpServerIds: [],
       });
-      if (!active(own, id)) return;
+      if (disposed || conversation !== own) return;
       await refresh();
-      if (active(own, id)) {
+      if (!disposed && conversation === own) {
         await open(c.id);
         await tick();
         document.getElementById("message")?.focus();
       }
     } catch (e) {
-      if (active(own, id)) error = (e as Error).message;
+      if (!disposed && conversation === own) error = (e as Error).message;
     } finally {
       creating = false;
     }
   }
-  async function selectModel(
-    selection: import("$lib/contracts").ProviderSelection,
-  ) {
-    const own = generation,
-      id = current;
-    const beforeRead = streamUpdates;
-    const next = await api(`/api/conversations/${id}`, selection, "PATCH");
-    if (!active(own, id)) return;
-    applySnapshot(own, id, next, beforeRead);
-    const list = await api("/api/conversations");
-    if (active(own, id)) conversations = list;
+
+  async function selectModel(selection: ProviderSelection) {
+    const own = conversation;
+    if (!own) return;
+    await own.selectModel(selection);
+    const list = await api<{ id: string }[]>("/api/conversations");
+    if (active(own)) conversations = list;
   }
+
   async function send(event: SubmitEvent) {
     event.preventDefault();
-    if (sending || snapshot?.status === "cancelling" || snapshot?.mcpUncertainty || !draft.trim()) return;
+    const own = conversation;
+    if (!own || sending || snapshot?.status === "cancelling" || snapshot?.mcpUncertainty || !draft.trim()) return;
     sending = true;
-    const own = generation,
-      id = current,
-      content = draft;
+    const content = draft;
     error = "";
     try {
-      await api(`/api/conversations/${id}/messages`, {
-        content,
-        requestId: crypto.randomUUID(),
-      });
-      if (!active(own, id)) return;
-      if (draft === content) draft = "";
-      await readSnapshot(own, id);
+      await own.send(content);
+      if (active(own) && draft === content) draft = "";
     } catch (e) {
-      if (active(own, id)) error = (e as Error).message;
+      if (active(own)) error = (e as Error).message;
     } finally {
       sending = false;
     }
   }
+
   async function steer(submissionId: string) {
-    const own = generation, id = current;
+    const own = conversation;
+    if (!own) return;
     steering = submissionId;
     error = "";
     try {
-      await api(`/api/conversations/${id}/messages/${submissionId}/steer`, {});
-      if (active(own, id)) await readSnapshot(own, id);
+      await own.steer(submissionId);
     } catch (e) {
-      if (active(own, id)) {
+      if (active(own)) {
         error = (e as Error).message;
-        await readSnapshot(own, id);
+        await own.refresh().catch(() => {});
       }
-    } finally { steering = ""; }
-  }
-  async function action(name: string) {
-    const own = generation,
-      id = current;
-    try {
-      await api(`/api/conversations/${id}/${name}`, {});
-      if (!active(own, id)) return;
-      await readSnapshot(own, id);
-    } catch (e) {
-      if (active(own, id)) error = (e as Error).message;
+    } finally {
+      steering = "";
     }
   }
+
+  async function action(name: "stop" | "acknowledge") {
+    const own = conversation;
+    try {
+      await own?.action(name);
+    } catch (e) {
+      if (active(own)) error = (e as Error).message;
+    }
+  }
+
   async function clickCitation(event: MouseEvent) {
     const anchor = (event.target as HTMLElement).closest("a");
     if (!anchor) return;
     const href = anchor.getAttribute("href") ?? "";
     if (href === "#" || href.startsWith("/sources/")) event.preventDefault();
-    const own = generation,
-      id = current;
-    if (validSources.has(href)) {
+    const own = conversation;
+    if (own && validSources.has(href)) {
       try {
-        const next = await api(
-          `/api${href}?conversationId=${encodeURIComponent(id)}`,
-        );
-        if (active(own, id)) source = next;
+        const next = await api(`/api${href}?conversationId=${encodeURIComponent(own.id)}`);
+        if (active(own)) source = next;
       } catch (e) {
-        if (!active(own, id)) return;
+        if (!active(own)) return;
         error = (e as Error).message;
         validSources = new Set([...validSources].filter((x) => x !== href));
       }
     }
   }
+
   onMount(() => {
-    const initial = generation;
-    const offline = () => {
-      stream?.close();
-      connection = "Reconnecting — confirmed messages are saved";
-    };
+    const offline = () => conversation?.pause();
     const online = () => {
       if (!disposed && current) void open(current, "none");
     };
@@ -250,10 +206,8 @@
       const selected = new URLSearchParams(location.search).get("conversation");
       if (selected && selected !== current) void open(selected, "none");
       else if (!selected) {
-        generation++;
-        stream?.close();
-        current = "";
-        snapshot = undefined;
+        conversation?.close();
+        conversation = undefined;
         source = undefined;
       }
     };
@@ -261,33 +215,27 @@
     window.addEventListener("offline", offline);
     window.addEventListener("online", online);
     void (async () => {
+      const initial = conversation;
       try {
         await refresh();
-        if (disposed || initial !== generation) return;
-        const settings = await api("/api/settings");
-        if (disposed || initial !== generation) return;
+        if (disposed || conversation !== initial) return;
+        const settings = await api<Settings>("/api/settings");
+        if (disposed || conversation !== initial) return;
         providers = settings.providers;
         catalog = settings.catalog;
         if (conversations.length) {
-          const selected = new URLSearchParams(location.search).get(
-            "conversation",
-          );
-          await open(
-            conversations.find((c) => c.id === selected)?.id ??
-              conversations[conversations.length - 1].id,
-            "replace",
-          );
+          const selected = new URLSearchParams(location.search).get("conversation");
+          await open(conversations.find((c) => c.id === selected)?.id ?? conversations[conversations.length - 1].id, "replace");
         }
       } catch (e) {
-        if (!disposed && initial === generation) error = (e as Error).message;
+        if (!disposed && conversation === initial) error = (e as Error).message;
       } finally {
         if (!disposed) loading = false;
       }
     })();
     return () => {
       disposed = true;
-      generation++;
-      stream?.close();
+      conversation?.close();
       window.removeEventListener("popstate", navigateHistory);
       window.removeEventListener("offline", offline);
       window.removeEventListener("online", online);
@@ -357,7 +305,7 @@
           The previous run was interrupted. You can send a new message.
         </p>
       {/if}
-      <!-- svelte-ignore a11y_no_noninteractive_element_interactions a11y_click_events_have_key_events -->
+      <!-- svelte-ignore a11y_no_noninteractive_element_interactions, a11y_click_events_have_key_events -->
       <div
         class="transcript"
         onclick={clickCitation}

@@ -7,17 +7,15 @@
   import { onMount } from "svelte";
   import { page } from "$app/state";
   import { replaceState } from "$app/navigation";
-  import { base } from "$app/paths";
-  import { Plus, Settings, FolderOpen, MessageSquare, X } from "@lucide/svelte";
-  import ModeSwitcher from "$lib/components/shell/ModeSwitcher.svelte";
-  import AgentPanel from "$lib/components/agent/AgentPanel.svelte";
+  import { FolderOpen, MessageSquare } from "@lucide/svelte";
+  import WorkspaceShell from "$lib/components/shell/WorkspaceShell.svelte";
   import ArtifactList from "$lib/components/production/ArtifactList.svelte";
   import ArtifactView from "$lib/components/production/ArtifactView.svelte";
   import ReviewPanel from "$lib/components/production/ReviewPanel.svelte";
   import Inbox from "$lib/components/production/Inbox.svelte";
   import { api } from "$lib/client";
+  import { AgentPolling } from "$lib/agent-polling.svelte";
   import type { ArticleImport, DraftComment, ProductionArtifacts, ProductionSummary, ReviewRequest, StartingPoint } from "$lib/productions";
-  import type { ConversationSnapshot } from "$lib/contracts";
 
   let productions = $state<ProductionSummary[]>([]);
   let selectedId = $state<string>();
@@ -43,9 +41,9 @@
   // The selected Production's Artifacts, kept current while the agent writes.
   let catalog = $state<ProductionArtifacts>();
   let artifactId = $state<string>();
-  let agentBusy = false;
-  let refreshTimer: ReturnType<typeof setTimeout> | undefined;
   let generation = 0;
+  /** Poll quickly while the agent works and slowly otherwise, so files appear without a reload. */
+  const polling = new AgentPolling(refreshArtifacts, { busy: 1500, idle: 4000, afterMove: 300 });
   const artifact = $derived(catalog?.artifacts.find((a) => a.id === artifactId));
   /** The user's pending Review, across every Artifact of the Production. */
   let drafts = $state<DraftComment[]>([]);
@@ -55,7 +53,7 @@
   async function loadReview() {
     const id = selectedId;
     if (!id) return;
-    const next: { drafts: DraftComment[] } = await api(`/api/productions/${id}/review`);
+    const next = await api<{ drafts: DraftComment[] }>(`/api/productions/${id}/review`);
     if (id === selectedId) drafts = next.drafts;
   }
 
@@ -69,9 +67,9 @@
     const own = generation;
     if (!id) return;
     try {
-      const [next, inbox]: [ProductionArtifacts, { requests: ReviewRequest[] }] = await Promise.all([
-        api(`/api/productions/${id}/artifacts`),
-        api(`/api/productions/${id}/inbox`),
+      const [next, inbox] = await Promise.all([
+        api<ProductionArtifacts>(`/api/productions/${id}/artifacts`),
+        api<{ requests: ReviewRequest[] }>(`/api/productions/${id}/inbox`),
       ]);
       if (own !== generation || id !== selectedId) return;
       catalog = next;
@@ -82,21 +80,6 @@
     }
   }
 
-  /** Poll quickly while the agent works and slowly otherwise, so files appear without a reload. */
-  function scheduleRefresh(delay: number) {
-    clearTimeout(refreshTimer);
-    if (!selectedId) return;
-    refreshTimer = setTimeout(async () => {
-      await refreshArtifacts();
-      scheduleRefresh(agentBusy ? 1500 : 4000);
-    }, delay);
-  }
-
-  function onactivity(snapshot: ConversationSnapshot) {
-    agentBusy = snapshot.status === "running" || snapshot.status === "cancelling";
-    scheduleRefresh(300);
-  }
-
   function syncUrl() {
     const url = new URL(page.url);
     if (selectedId) url.searchParams.set("production", selectedId);
@@ -105,7 +88,7 @@
   }
 
   async function loadList() {
-    productions = await api("/api/productions");
+    productions = await api<ProductionSummary[]>("/api/productions");
   }
 
   function select(id: string | undefined) {
@@ -118,11 +101,11 @@
     agentOpen = false;
     error = "";
     syncUrl();
+    polling.stop();
     if (id) {
-      scheduleRefresh(0);
+      polling.start(0);
       loadReview().catch((e) => (error = (e as Error).message));
     }
-    else clearTimeout(refreshTimer);
   }
 
   async function run(action: () => Promise<void>) {
@@ -143,7 +126,7 @@
       const input = startingPoint === "topic"
         ? { startingPoint, topic }
         : { startingPoint, article: file ? await readMarkdown(file) : article, articleImport };
-      const created: ProductionSummary = await api("/api/productions", {
+      const created = await api<ProductionSummary>("/api/productions", {
         ...input,
         ...(title.trim() ? { title } : {}),
       });
@@ -169,7 +152,7 @@
   // found again from its folder after the app's index was rebuilt.
   const openFolder = (folder: string) =>
     run(async () => {
-      const opened: ProductionSummary = await api("/api/productions/open", { folder });
+      const opened = await api<ProductionSummary>("/api/productions/open", { folder });
       openPath = "";
       await loadList();
       select(opened.id);
@@ -177,14 +160,14 @@
 
   const saveRoot = () =>
     run(async () => {
-      rootFolder = (await api("/api/productions/folder", { folder: rootDraft }, "PUT")).folder;
+      rootFolder = (await api<{ folder: string }>("/api/productions/folder", { folder: rootDraft }, "PUT")).folder;
       editingRoot = false;
     });
 
   onMount(() => {
     void (async () => {
       try {
-        const [, folder] = await Promise.all([loadList(), api("/api/productions/folder")]);
+        const [, folder] = await Promise.all([loadList(), api<{ folder: string }>("/api/productions/folder")]);
         rootFolder = folder.folder;
         const wanted = page.url.searchParams.get("production");
         if (productions.some((p) => p.id === wanted)) select(wanted!);
@@ -196,44 +179,28 @@
     })();
     return () => {
       generation++;
-      clearTimeout(refreshTimer);
+      polling.stop();
     };
   });
 </script>
 
 <svelte:head><title>Production · Boring Video Studio</title></svelte:head>
 
-<div class="production-shell" class:with-agent={!!selected?.conversationId}>
-  <aside class="rail">
-    <div class="rail-head">
-      <a href="/" class="brand">
-        <img src={`${base}/studio.svg`} alt="" width="26" height="26" />
-        <span>Boring Video<span class="brand-subtitle">STUDIO</span></span>
-      </a>
-    </div>
-    <div class="rail-modes"><ModeSwitcher /></div>
-    <button type="button" class="new" onclick={() => select(undefined)} aria-pressed={!selectedId}><Plus size={15} />New Production</button>
-    <nav aria-label="Productions" class="list">
-      {#if loading}<p class="muted">Loading…</p>{:else if !productions.length}<p class="muted">Your Productions appear here.</p>{/if}
-      {#each productions as item (item.id)}
-        <a
-          href={`?production=${item.id}`}
-          class:active={item.id === selectedId}
-          aria-current={item.id === selectedId ? "page" : undefined}
-          onclick={(event) => {
-            event.preventDefault();
-            select(item.id);
-          }}
-        >
-          <span>{item.title}</span>
-          <span class="muted">{new Date(item.createdAt).toLocaleDateString()}</span>
-        </a>
-      {/each}
-    </nav>
-    <div class="rail-foot"><a href="/settings/providers"><Settings size={15} />Models & sign-in</a></div>
-  </aside>
-
-  <main>
+<WorkspaceShell
+  newLabel="New Production"
+  onnew={() => select(undefined)}
+  listLabel="Productions"
+  emptyText="Your Productions appear here."
+  {loading}
+  items={productions}
+  {selectedId}
+  hrefFor={(id) => `?production=${id}`}
+  onselect={select}
+  agent={selected?.conversationId
+    ? { conversationId: selected.conversationId, name: "Agent", closeLabel: "Hide the agent", onactivity: (snapshot) => polling.activity(snapshot) }
+    : undefined}
+  bind:agentOpen
+>
     {#if error}<p class="error page-error" role="alert">{error}</p>{/if}
     {#if !selectedId}
       <div class="start">
@@ -373,93 +340,9 @@
         {/if}
       </section>
     {/if}
-  </main>
-
-  {#if selected?.conversationId}
-    <div class="agent-slot" class:open={agentOpen}>
-      <button type="button" class="agent-close" onclick={() => (agentOpen = false)} aria-label="Hide the agent"><X size={16} /></button>
-      {#key selected.conversationId}
-        <AgentPanel conversationId={selected.conversationId} name="Agent" {onactivity} />
-      {/key}
-    </div>
-  {/if}
-</div>
+</WorkspaceShell>
 
 <style>
-  .production-shell {
-    display: grid;
-    grid-template-columns: 232px minmax(0, 1fr);
-    height: 100dvh;
-  }
-  .production-shell.with-agent {
-    grid-template-columns: 232px minmax(0, 1fr) minmax(300px, 360px);
-  }
-  .rail {
-    display: flex;
-    flex-direction: column;
-    min-height: 0;
-    background: var(--sidebar);
-    border-right: 1px solid var(--border);
-  }
-  .rail-head {
-    height: 56px;
-    display: flex;
-    align-items: center;
-    padding: 0 16px;
-  }
-  .rail-modes {
-    padding: 0 10px 10px;
-  }
-  .new {
-    margin: 0 10px 8px;
-    justify-content: flex-start !important;
-  }
-  .list {
-    flex: 1;
-    overflow: auto;
-    padding: 0 8px;
-  }
-  .list p {
-    padding: 8px;
-  }
-  .list a {
-    display: grid;
-    gap: 2px;
-    padding: 8px 10px;
-    border-radius: 8px;
-    color: var(--text);
-    text-decoration: none;
-  }
-  .list a span:first-child {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .list a:hover,
-  .list a.active {
-    background: #efefec;
-  }
-  .rail-foot {
-    border-top: 1px solid var(--border);
-    padding: 8px;
-  }
-  .rail-foot a {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    padding: 8px 10px;
-    color: var(--muted);
-    text-decoration: none;
-    border-radius: 8px;
-  }
-  .rail-foot a:hover {
-    background: #efefec;
-  }
-  main {
-    min-width: 0;
-    min-height: 0;
-    overflow: auto;
-  }
   .page-error {
     margin: 12px 24px 0;
   }
@@ -562,54 +445,8 @@
   .notice p {
     margin: 0;
   }
-  .agent-slot {
-    display: contents;
-  }
-  .agent-toggle,
-  .agent-close {
-    display: none !important;
-  }
-  /* Narrow windows: the agent becomes a drawer. */
-  @media (max-width: 1000px) {
-    .production-shell.with-agent {
-      grid-template-columns: 200px minmax(0, 1fr);
-    }
-    .agent-toggle {
-      display: inline-flex !important;
-      margin-left: auto;
-      gap: 6px;
-    }
-    .agent-slot {
-      display: none;
-      position: fixed;
-      inset: 0 0 0 auto;
-      width: min(380px, 100vw);
-      z-index: 20;
-      box-shadow: -12px 0 32px rgb(0 0 0 / 0.16);
-    }
-    .agent-slot.open {
-      display: block;
-    }
-    .agent-close {
-      display: inline-flex !important;
-      position: absolute;
-      top: 10px;
-      right: 10px;
-      z-index: 1;
-      width: 30px;
-      min-height: 30px !important;
-      padding: 0 !important;
-      align-items: center;
-      justify-content: center;
-    }
-  }
-  @media (max-width: 640px) {
-    .production-shell,
-    .production-shell.with-agent {
-      grid-template-columns: minmax(0, 1fr);
-    }
-    .rail {
-      display: none;
-    }
+  .agent-toggle {
+    margin-left: auto;
+    gap: 6px;
   }
 </style>

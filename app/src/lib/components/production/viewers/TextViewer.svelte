@@ -213,13 +213,13 @@
     margin-bottom: 8px;
   }
   .views button {
-    min-height: 26px !important;
-    padding: 2px 10px !important;
+    min-height: 26px;
+    padding: 2px 10px;
     font-size: 12px;
-    border-radius: 8px !important;
+    border-radius: 8px;
   }
   .views button[aria-pressed="true"] {
-    background: var(--inset, #f0f0ec) !important;
+    background: var(--inset, #f0f0ec);
     font-weight: 600;
   }
   .markdown :global(h1) {
@@ -268,14 +268,14 @@
   .comment-on-selection {
     position: absolute;
     z-index: 3;
-    display: inline-flex !important;
+    display: inline-flex;
     align-items: center;
     gap: 6px;
-    min-height: 0 !important;
-    padding: 4px 10px !important;
-    border-radius: 8px !important;
-    background: var(--text) !important;
-    color: white !important;
+    min-height: 0;
+    padding: 4px 10px;
+    border-radius: 8px;
+    background: var(--text);
+    color: white;
     font-size: 12.5px;
     box-shadow: 0 4px 12px rgb(0 0 0 / 0.18);
   }

@@ -8,6 +8,7 @@
   import ModelSelector from "$lib/components/ModelSelector.svelte";
   import { conversationTurns } from "$lib/tool-activity";
   import { api } from "$lib/client";
+  import { ConversationStream } from "$lib/conversation.svelte";
   import type { ConversationSnapshot, PublicProvider, ProviderSelection } from "$lib/contracts";
 
   let {
@@ -21,52 +22,36 @@
     name?: string;
   } = $props();
 
-  let snapshot = $state<ConversationSnapshot>();
   let providers = $state<PublicProvider[]>([]);
   let catalog = $state<{ id: string; models: { id: string; name: string }[] }[]>([]);
   let draft = $state("");
   let sending = $state(false);
   let error = $state("");
-  let connected = $state(false);
   let transcript = $state<HTMLDivElement>();
 
-  const busy = $derived(snapshot?.status === "running" || snapshot?.status === "cancelling");
+  let conversation = $state<ConversationStream>();
+  const snapshot = $derived(conversation?.snapshot);
+  const connected = $derived(conversation?.connection === "connected");
+  const busy = $derived(!!conversation?.busy);
   const turns = $derived(
     conversationTurns(snapshot?.entries.filter((entry) => entry.content || entry.kind === "tool") ?? [], busy),
   );
   const noSources = new Set<string>();
 
   $effect(() => {
-    const id = conversationId;
-    let closed = false;
-    let stream: EventSource | undefined;
-    snapshot = undefined;
+    const stream = new ConversationStream(conversationId, { onsnapshot: (next) => onactivity?.(next) });
+    conversation = stream;
     error = "";
-    connected = false;
-    void (async () => {
-      try {
-        const [next, settings] = await Promise.all([api(`/api/conversations/${id}`), api("/api/settings")]);
-        if (closed) return;
-        snapshot = next;
+    void Promise.all([stream.connect(), api<{ providers: PublicProvider[]; catalog: typeof catalog }>("/api/settings")])
+      .then(([, settings]) => {
+        if (stream.closed) return;
         providers = settings.providers;
         catalog = settings.catalog;
-        onactivity?.(next);
-        stream = new EventSource(`/api/conversations/${id}/events`);
-        stream.onopen = () => (connected = true);
-        stream.onerror = () => (connected = false);
-        stream.onmessage = (event) => {
-          if (closed) return;
-          snapshot = JSON.parse(event.data).snapshot;
-          if (snapshot) onactivity?.(snapshot);
-        };
-      } catch (e) {
-        if (!closed) error = (e as Error).message;
-      }
-    })();
-    return () => {
-      closed = true;
-      stream?.close();
-    };
+      })
+      .catch((e) => {
+        if (!stream.closed) error = (e as Error).message;
+      });
+    return () => stream.close();
   });
 
   // Keep the newest activity in view.
@@ -81,11 +66,11 @@
   async function send(event: SubmitEvent) {
     event.preventDefault();
     const content = draft.trim();
-    if (!content || sending) return;
+    if (!content || sending || !conversation) return;
     sending = true;
     error = "";
     try {
-      await api(`/api/conversations/${conversationId}/messages`, { content, requestId: crypto.randomUUID() });
+      await conversation.send(content);
       if (draft.trim() === content) draft = "";
     } catch (e) {
       error = (e as Error).message;
@@ -96,14 +81,14 @@
 
   async function stop() {
     try {
-      await api(`/api/conversations/${conversationId}/stop`, {});
+      await conversation?.action("stop");
     } catch (e) {
       error = (e as Error).message;
     }
   }
 
   async function selectModel(selection: ProviderSelection) {
-    snapshot = await api(`/api/conversations/${conversationId}`, selection, "PATCH");
+    await conversation?.selectModel(selection);
   }
 </script>
 
@@ -223,14 +208,14 @@
     gap: 6px;
   }
   .icon {
-    min-height: 32px !important;
+    min-height: 32px;
     width: 32px;
-    padding: 0 !important;
+    padding: 0;
   }
   .primary {
-    background: var(--primary) !important;
-    color: white !important;
-    border-color: var(--primary) !important;
+    background: var(--primary);
+    color: white;
+    border-color: var(--primary);
   }
   .primary:disabled {
     opacity: 0.4;

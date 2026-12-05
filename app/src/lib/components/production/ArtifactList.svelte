@@ -81,17 +81,17 @@
     font-size: 12px;
   }
   button {
-    display: flex !important;
+    display: flex;
     align-items: center;
-    justify-content: flex-start !important;
+    justify-content: flex-start;
     gap: 8px;
     width: 100%;
-    min-height: 30px !important;
-    padding: 4px 8px !important;
-    border: 0 !important;
-    border-radius: 7px !important;
-    background: none !important;
-    color: var(--text) !important;
+    min-height: 30px;
+    padding: 4px 8px;
+    border: 0;
+    border-radius: 7px;
+    background: none;
+    color: var(--text);
     font-size: 13px;
     text-align: left;
   }
@@ -102,7 +102,7 @@
   }
   button:hover,
   button.active {
-    background: #efefec !important;
+    background: #efefec;
   }
   h3 .gate {
     margin-left: 6px;

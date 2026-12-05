@@ -14,7 +14,7 @@ becomes one component and a polling helper. `api()` becomes `api<T>()`.
 
 **Verification (runnable):** `pnpm check`; `pnpm test:ui`.
 
-- [ ] One conversation module used by the chat page and the agent panel.
-- [ ] One workspace shell used by both mode pages.
-- [ ] `api<T>()` is typed.
-- [ ] `pnpm check` and `pnpm test:ui` pass.
+- [x] One conversation module used by the chat page and the agent panel.
+- [x] One workspace shell used by both mode pages.
+- [x] `api<T>()` is typed.
+- [x] `pnpm check` and `pnpm test:ui` pass.

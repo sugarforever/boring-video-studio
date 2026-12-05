@@ -174,8 +174,8 @@
     align-items: center;
   }
   .actions button {
-    min-height: 28px !important;
-    padding: 2px 10px !important;
+    min-height: 28px;
+    padding: 2px 10px;
     font-size: 12.5px;
   }
   .error {

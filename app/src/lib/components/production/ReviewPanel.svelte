@@ -122,16 +122,16 @@
     position: relative;
   }
   .toggle {
-    display: inline-flex !important;
+    display: inline-flex;
     align-items: center;
     gap: 6px;
-    min-height: 0 !important;
-    padding: 5px 12px !important;
+    min-height: 0;
+    padding: 5px 12px;
     font-size: 12.5px;
-    border-radius: 8px !important;
+    border-radius: 8px;
   }
   .toggle.pending {
-    border-color: #d9b44a !important;
+    border-color: #d9b44a;
   }
   .count {
     min-width: 18px;
@@ -175,10 +175,10 @@
   }
   .close,
   .discard {
-    min-height: 0 !important;
-    padding: 3px !important;
-    border: 0 !important;
-    background: transparent !important;
+    min-height: 0;
+    padding: 3px;
+    border: 0;
+    background: transparent;
   }
   .covers {
     margin: 0;

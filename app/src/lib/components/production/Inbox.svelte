@@ -60,21 +60,21 @@
     font-size: 12px;
   }
   .request {
-    display: grid !important;
-    justify-content: stretch !important;
+    display: grid;
+    justify-content: stretch;
     justify-items: start;
     gap: 2px;
     width: 100%;
-    min-height: 0 !important;
-    padding: 6px 8px !important;
-    border: 1px solid #f0dca0 !important;
-    border-radius: 8px !important;
-    background: #fffaf0 !important;
-    color: var(--text) !important;
+    min-height: 0;
+    padding: 6px 8px;
+    border: 1px solid #f0dca0;
+    border-radius: 8px;
+    background: #fffaf0;
+    color: var(--text);
     text-align: left;
   }
   .request:hover {
-    background: #fff3d6 !important;
+    background: #fff3d6;
   }
   .what {
     font-size: 12.5px;

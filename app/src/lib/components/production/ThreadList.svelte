@@ -71,14 +71,14 @@
     gap: 4px;
   }
   .filters button {
-    min-height: 26px !important;
-    padding: 2px 10px !important;
+    min-height: 26px;
+    padding: 2px 10px;
     font-size: 12px;
-    border-radius: 999px !important;
+    border-radius: 999px;
   }
   .filters button[aria-pressed="true"] {
-    background: var(--text) !important;
-    color: white !important;
+    background: var(--text);
+    color: white;
   }
   .empty {
     margin: 0;
@@ -122,9 +122,9 @@
     font-weight: 700;
   }
   .discard {
-    min-height: 0 !important;
-    padding: 2px !important;
-    border: 0 !important;
-    background: transparent !important;
+    min-height: 0;
+    padding: 2px;
+    border: 0;
+    background: transparent;
   }
 </style>
