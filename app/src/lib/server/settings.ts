@@ -8,10 +8,35 @@ import {
   type AuthMode,
 } from "./providers";
 import { openDatabase } from "./shared/sqlite";
+import { openRecord, openSecret, sealRecord, sealSecret } from "./shared/secrets";
 import { ApiError } from "./errors";
 import type { ProviderSelection, PublicProvider } from "../contracts";
 import type { ChatEndpointConfig } from "./runtime/session";
 export type EmbeddingConfig = ChatEndpointConfig;
+type EndpointSecrets = { apiKey?: string; credentialEnv?: Record<string, string> };
+// An endpoint's key and credential environment are sealed at rest field by
+// field; the rest of the record stays readable (ADR-0005). A key that does not
+// open (plain text from before sealing) counts as none.
+export function sealEndpoint<T extends EndpointSecrets>(endpoint: T, scope: string): T {
+  return {
+    ...endpoint,
+    ...(endpoint.apiKey ? { apiKey: sealSecret(endpoint.apiKey, `${scope}:apiKey`) } : {}),
+    ...(endpoint.credentialEnv
+      ? { credentialEnv: sealRecord(endpoint.credentialEnv, `${scope}:env`) }
+      : {}),
+  };
+}
+export function openEndpoint<T extends EndpointSecrets>(endpoint: T, scope: string): T {
+  return {
+    ...endpoint,
+    ...(endpoint.apiKey !== undefined
+      ? { apiKey: endpoint.apiKey ? (openSecret(endpoint.apiKey, `${scope}:apiKey`) ?? "") : "" }
+      : {}),
+    ...(endpoint.credentialEnv
+      ? { credentialEnv: openRecord(endpoint.credentialEnv, `${scope}:env`) }
+      : {}),
+  };
+}
 export function appDatabase() {
   return openDatabase(
     "app.sqlite",
@@ -43,7 +68,7 @@ function load(kind: "chat" | "embedding"): ChatEndpointConfig {
       .get(kind) as { value: string } | undefined;
     return validateEndpoint(
       row
-        ? JSON.parse(row.value)
+        ? openEndpoint(JSON.parse(row.value), `settings:${kind}`)
         : {
             baseUrl:
               process.env[
@@ -65,6 +90,11 @@ function load(kind: "chat" | "embedding"): ChatEndpointConfig {
 }
 export type Provider = ChatEndpointConfig & { id: string; name: string };
 type Providers = { providers: Provider[]; defaultProviderId: string };
+const sealProviders = (saved: Providers) =>
+  JSON.stringify({
+    ...saved,
+    providers: saved.providers.map((p) => sealEndpoint(p, `provider:${p.id}`)),
+  });
 export const LEGACY_PROVIDER_ID = "legacy";
 export function loadProviders(): Providers {
   const db = appDatabase();
@@ -72,7 +102,13 @@ export function loadProviders(): Providers {
     const row = db
       .prepare("SELECT value FROM settings WHERE kind='providers'")
       .get() as { value: string } | undefined;
-    if (row) return JSON.parse(row.value);
+    if (row) {
+      const saved = JSON.parse(row.value) as Providers;
+      return {
+        ...saved,
+        providers: saved.providers.map((p) => openEndpoint(p, `provider:${p.id}`)),
+      };
+    }
     // Freeze the previous saved endpoint (or environment seed) before any edits.
     const imported = {
       providers: [
@@ -81,7 +117,7 @@ export function loadProviders(): Providers {
       defaultProviderId: LEGACY_PROVIDER_ID,
     };
     db.prepare("INSERT OR IGNORE INTO settings VALUES ('providers',?)").run(
-      JSON.stringify(imported),
+      sealProviders(imported),
     );
     return imported;
   } finally {
@@ -356,12 +392,17 @@ export function saveSettings(input: Record<string, unknown>) {
         : p,
     );
   const updates: [string, string][] = [
-    ["providers", JSON.stringify({ providers, defaultProviderId })],
+    ["providers", sealProviders({ providers, defaultProviderId })],
   ];
   if (input.embedding !== undefined)
     updates.push([
       "embedding",
-      JSON.stringify(patchEndpoint(loadEmbeddingConfig(), input.embedding)),
+      JSON.stringify(
+        sealEndpoint(
+          patchEndpoint(loadEmbeddingConfig(), input.embedding),
+          "settings:embedding",
+        ),
+      ),
     ]);
   const db = appDatabase();
   try {
@@ -387,7 +428,7 @@ export function rotateProviderCredential(id: string): string {
   const db = appDatabase();
   try {
     db.prepare("UPDATE settings SET value=? WHERE kind='providers'").run(
-      JSON.stringify(saved),
+      sealProviders(saved),
     );
   } finally {
     db.close();

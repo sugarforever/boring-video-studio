@@ -1,13 +1,30 @@
 import { appDatabase } from "../settings";
 import { ApiError } from "../errors";
 import type { McpConfig } from "./client";
+import { openRecord, sealRecord } from "../shared/secrets";
+// A server's environment and headers are sealed at rest, value by value
+// (ADR-0005); a value that does not open is dropped.
+export function sealMcpConfigs(configs: McpConfig[], scope: string): McpConfig[] {
+  return configs.map((c) =>
+    c.transport === "stdio"
+      ? { ...c, ...(c.env ? { env: sealRecord(c.env, `${scope}:${c.id}:env`) } : {}) }
+      : { ...c, ...(c.headers ? { headers: sealRecord(c.headers, `${scope}:${c.id}:headers`) } : {}) },
+  );
+}
+export function openMcpConfigs(configs: McpConfig[], scope: string): McpConfig[] {
+  return configs.map((c) =>
+    c.transport === "stdio"
+      ? { ...c, ...(c.env ? { env: openRecord(c.env, `${scope}:${c.id}:env`) } : {}) }
+      : { ...c, ...(c.headers ? { headers: openRecord(c.headers, `${scope}:${c.id}:headers`) } : {}) },
+  );
+}
 export function loadMcpServers(): McpConfig[] {
   const db = appDatabase();
   try {
     const row = db
       .prepare("SELECT value FROM settings WHERE kind='mcp'")
       .get() as { value: string } | undefined;
-    return row ? JSON.parse(row.value) : [];
+    return row ? openMcpConfigs(JSON.parse(row.value), "settings:mcp") : [];
   } finally {
     db.close();
   }
@@ -96,7 +113,7 @@ export function saveMcpServers(input: unknown) {
   const db = appDatabase();
   try {
     db.prepare("INSERT OR REPLACE INTO settings VALUES('mcp',?)").run(
-      JSON.stringify(configs),
+      JSON.stringify(sealMcpConfigs(configs, "settings:mcp")),
     );
   } finally {
     db.close();

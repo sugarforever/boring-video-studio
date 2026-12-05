@@ -8,6 +8,7 @@ import {
   loadEmbeddingConfig,
   publicSettings,
   saveSettings,
+  sealEndpoint,
 } from "../src/lib/server/settings";
 import { createSessionManager } from "../src/lib/server/runtime/manager";
 import { modelServer } from "./fixtures/model-server";
@@ -127,7 +128,8 @@ test("named providers preserve keys, reject invalid replacements atomically and 
 test("saved legacy settings take precedence over environment defaults and remain pinned", async () => {
   await directory();
   const db = appDatabase();
-  db.prepare("INSERT INTO settings VALUES ('chat',?)").run(JSON.stringify({ baseUrl: "https://saved.test/v1", modelId: "saved-model", apiKey: "saved-secret" }));
+  // Saved settings hold their key sealed (ADR-0005).
+  db.prepare("INSERT INTO settings VALUES ('chat',?)").run(JSON.stringify(sealEndpoint({ baseUrl: "https://saved.test/v1", modelId: "saved-model", apiKey: "saved-secret" }, "settings:chat")));
   db.close();
   vi.stubEnv("CHAT_BASE_URL", "https://environment.test/v1");
   expect(loadChatConfig()).toEqual({ baseUrl: "https://saved.test/v1", modelId: "saved-model", apiKey: "saved-secret" });

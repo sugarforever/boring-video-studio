@@ -25,7 +25,7 @@ _Avoid_: Route, Entry, Pipeline, Mode
 
 **Preference**:
 A choice the user has confirmed to reuse in every Production, such as a cover
-ratio, voice or Output Checklist. The current request beats it. The agent may
+ratio, Voice or Output Checklist. The current request beats it. The agent may
 propose one from what it notices, but only the user's confirmation makes it a
 Preference.
 _Avoid_: Production default, Setting, Habit, Profile
@@ -47,8 +47,9 @@ _Avoid_: Output, Deliverable, Document, File
 One of the few places where the user's judgment holds the agent back: What to
 Say, How It Sounds, Picture, and Whole Video. The skill package declares which
 Artifacts belong to each. A Review Point's Artifacts come to the user together,
-except that a recorded Voiceover waits for the Narration's Approval, because
-recording costs the user's time.
+except that the Voiceover waits for the Narration's Approval, because recording
+costs the user's time and Synthesis costs money. Before that Approval the agent
+may only audition a Voice.
 _Avoid_: Stage, Gate, Checkpoint, Milestone
 
 **Intermediate Artifact**:
