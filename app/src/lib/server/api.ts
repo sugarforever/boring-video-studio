@@ -53,6 +53,9 @@ const publicErrors: Record<string, [number, string]> = {
   CUT_INVALID: [400, "Invalid cut request"],
   CUT_NOT_READY: [409, "This scene is not in the current project record yet; refresh and try again"],
   CUT_NO_MODEL: [409, "Choose a default provider and model in Settings → Providers before starting a cut"],
+  SPEECH_INVALID: [400, "Invalid speech request"],
+  SPEECH_UNAVAILABLE: [409, "This Speech Model's Provider is unavailable; check Settings › Speech"],
+  SPEECH_PROVIDER: [502, "The speech service returned an error"],
   PRODUCTION_NOT_FOUND: [404, "Production not found"],
   PRODUCTION_INVALID: [400, "Invalid Production request"],
   PRODUCTION_STALE: [409, "The Artifact changed; reload it and try again"],
@@ -65,7 +68,14 @@ const publicErrors: Record<string, [number, string]> = {
   REQUEST_CONFLICT: [409, "Request ID was already used with different content"],
 };
 
-const passThrough = new Set(["CUT_INVALID", "PRODUCTION_INVALID", "PRODUCTION_STALE"]);
+const passThrough = new Set([
+  "CUT_INVALID",
+  "PRODUCTION_INVALID",
+  "PRODUCTION_STALE",
+  "SPEECH_INVALID",
+  "SPEECH_UNAVAILABLE",
+  "SPEECH_PROVIDER",
+]);
 
 export async function api(action: () => Response | Promise<Response>) {
   try {
