@@ -11,6 +11,7 @@ import { openCatalogue } from "../db";
 import { ApiError, validateConversationId } from "../errors";
 import {
   openAgentSession,
+  sessionWorkspace,
   type AgentSession,
   type ChatEndpointConfig,
 } from "./session";
@@ -24,8 +25,10 @@ export function createSessionManager(options: {
   loadMcpConfigs?: () => McpConfig[];
   loadSkillContext?: (config: ConversationConfig) => string;
   tools?: RuntimeTool[];
+  /** Tools for one session; `workspace` is the folder its agent works in. */
   createTools?: (
     config: ConversationConfig,
+    session: { id: string; workspace: string },
   ) => RuntimeTool[] | Promise<RuntimeTool[]>;
 }) {
   const sessions = new Map<string, Promise<AgentSession>>();
@@ -145,7 +148,13 @@ export function createSessionManager(options: {
           mcpConfigs,
           tools: [
             ...(options.tools ?? []),
-            ...(await (options.createTools?.(row.config) ?? [])),
+            ...(await (options.createTools?.(row.config, {
+              id,
+              workspace: sessionWorkspace(
+                join(options.directory, `${id}.sqlite`),
+                row.config.workingFolder,
+              ),
+            }) ?? [])),
           ],
           loadMcpConfigs: options.loadMcpConfigs
             ? () => {

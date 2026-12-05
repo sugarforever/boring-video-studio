@@ -6,7 +6,7 @@ const WIDE_ENDS = new Set(["。", "！", "？", "；", "…"]);
 const NARROW_ENDS = new Set([".", "!", "?", ";"]);
 
 /** Positions where a sentence ends (after any closing quotes or brackets). */
-function sentenceEnds(text: string): number[] {
+export function sentenceEnds(text: string): number[] {
   const ends: number[] = [];
   for (let i = 0; i < text.length; i++) {
     const c = text[i];
@@ -73,4 +73,15 @@ export function toSrt(cues: Cue[]): string {
   return cues
     .map((cue, i) => `${i + 1}\n${timestamp(cue.start)} --> ${timestamp(cue.end)}\n${cue.text}\n\n`)
     .join("");
+}
+
+/** Whether a text is at most one sentence: an Audition, not a Narration. */
+export function isOneSentence(text: string, max: number): boolean {
+  const trimmed = text.trim();
+  return (
+    !!trimmed &&
+    trimmed.length <= max &&
+    !/\n[ \t]*\n/.test(trimmed) &&
+    sentenceEnds(trimmed).every((end) => end >= trimmed.length)
+  );
 }

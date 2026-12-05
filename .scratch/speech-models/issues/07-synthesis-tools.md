@@ -27,10 +27,35 @@ against the MiniMax fixture.
 
 **Status:** ready-for-agent
 
-- [ ] `output` outside the working folder (including through a symlink) is
+- [x] `output` outside the working folder (including through a symlink) is
       refused.
-- [ ] With no Synthesis default configured, the tool says what the user must
+- [x] With no Synthesis default configured, the tool says what the user must
       set in Settings › Speech.
-- [ ] The Approval rule holds for a Production and does not apply to a plain
+- [x] The Approval rule holds for a Production and does not apply to a plain
       chat conversation.
-- [ ] `pnpm check` and `pnpm vitest run` pass.
+- [x] `pnpm check` and `pnpm vitest run` pass.
+
+**Done (2026-12-05):** `app/src/lib/server/speech/tools.ts`
+(`createSpeechTools({ workspace })`), registered for every session in
+`startup.ts`; the session manager now passes each session's working folder to
+`createTools` (`sessionWorkspace` in `runtime/session.ts`).
+
+- `list_voices({ language?, kind? })`: the chosen Synthesis Provider's Voices
+  without `extra` or Provider, the chosen Voice marked.
+- `synthesize_speech({ text, output, voice? })`: the Speech Model and Voice
+  from Settings › Speech (the Brief's Voice joins in ticket 09); `voice`, if
+  given, must be the chosen one. `output` is a relative `.mp3` path; every
+  existing folder on the way is resolved and must stay inside the working
+  folder (symlinks included) before anything is created. Returns paths
+  relative to the working folder, duration, model and Voice.
+- Approval rule: a working folder with `production.json` is a Production;
+  until `review/manifest.json` records the `what-to-say` Gate as passed, only
+  a one-sentence text (at most 300 characters) is synthesized, and the
+  refusal says the user must pass What to Say. Read from the Production's own
+  files (ADR-0002), so shared code imports no feature.
+- Errors come back as tool errors (`isError`): refusals and speech errors as
+  written (already free of Credentials), anything else as a generic message.
+
+Tests: `tests/speech-tools.spec.ts` (a scripted agent in a real session
+against the MiniMax fixture).
+`pnpm check` 0/0, `pnpm vitest run` 314/314, `pnpm test:ui` 6/6.

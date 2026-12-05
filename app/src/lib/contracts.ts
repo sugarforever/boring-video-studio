@@ -80,3 +80,13 @@ export type PublicSpeechSettings = {
   transcription: { providerId: string | null; modelId: string; language: string; available: boolean };
   choices: { synthesis: PublicSpeechChoice[]; transcription: PublicSpeechChoice[] };
 };
+/** A Voice from a Synthesis Provider: common fields, the vendor's own in `extra`. */
+export type PublicVoice = {
+  provider: string;
+  id: string;
+  name: string;
+  language: string | null;
+  description: string;
+  kind: "system" | "cloned" | "generated";
+  extra: Record<string, unknown>;
+};

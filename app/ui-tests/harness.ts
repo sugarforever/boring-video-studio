@@ -5,6 +5,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { connectBackend } from "../desktop/backend-client.mjs";
+import { minimaxFixture, type MiniMaxFixture } from "../tests/fixtures/minimax-server";
 
 export { expect };
 
@@ -22,6 +23,8 @@ export type Studio = {
   modelUrl: string;
   /** Requests the fixture model received, in order. */
   requests: ModelRequest[];
+  /** Stands in for MiniMax's speech API; every MiniMax Provider uses it, with MINIMAX_API_KEY set. */
+  minimax: MiniMaxFixture;
 };
 
 /** An OpenAI-compatible model that lists one model and answers every chat with the same words. */
@@ -57,6 +60,7 @@ export const test = base.extend<{ studio: Studio }>({
     const requests: ModelRequest[] = [];
     const model = await fixtureModel(requests);
     const modelUrl = `http://127.0.0.1:${(model.address() as AddressInfo).port}/v1`;
+    const minimax = await minimaxFixture();
     let backend: { origin: string; token: string; close(): Promise<void> } | undefined;
     try {
       backend = await connectBackend({
@@ -71,11 +75,14 @@ export const test = base.extend<{ studio: Studio }>({
           // valid silent WAV. This drives the record → playback UI with no helper and
           // no microphone; it is NOT a real-capture or audio-quality check.
           NARRATION_CAPTURE_FAKE: "1",
+          BORING_VIDEO_MINIMAX_BASE_URL: minimax.baseUrl,
+          MINIMAX_API_KEY: "fixture-minimax-key",
         },
       });
-      await use({ origin: backend!.origin, token: backend!.token, directory, modelUrl, requests });
+      await use({ origin: backend!.origin, token: backend!.token, directory, modelUrl, requests, minimax });
     } finally {
       await backend?.close();
+      await minimax.close();
       model.closeAllConnections();
       await new Promise((done) => model.close(done));
       await rm(directory, { recursive: true, force: true });

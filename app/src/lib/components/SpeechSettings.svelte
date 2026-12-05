@@ -2,14 +2,15 @@
   import { onMount } from "svelte";
   import { TriangleAlert } from "@lucide/svelte";
   import Button from "$lib/components/ui/button/button.svelte";
-  import Input from "$lib/components/ui/input/input.svelte";
+  import VoicePicker from "$lib/components/VoicePicker.svelte";
   import NativeSelect from "$lib/components/ui/native-select/native-select.svelte";
   import SaveIndicator from "$lib/components/common/SaveIndicator.svelte";
   import { api } from "$lib/client";
   import type { PublicSpeechChoice, PublicSpeechSettings } from "$lib/contracts";
 
   // Settings › Speech: the default Synthesis and Transcription Speech Models
-  // (.scratch/speech-models/issues/04-speech-catalog-and-settings.md).
+  // (.scratch/speech-models/issues/04-speech-catalog-and-settings.md), and the
+  // Voice picker (06).
 
   const languages: [string, string][] = [
     ["auto", "Detect automatically"],
@@ -36,7 +37,6 @@
   let error = $state("");
   let saveState = $state("idle");
   let lastSave: (() => Promise<void>) | undefined;
-  let voiceTimer: ReturnType<typeof setTimeout> | undefined;
 
   let synthesisModel = $state("");
   let voiceId = $state("");
@@ -53,7 +53,6 @@
 
   onMount(() => {
     api<PublicSpeechSettings>("/api/settings/speech").then(adopt, (e) => (error = e.message));
-    return () => clearTimeout(voiceTimer);
   });
 
   async function save(body: Record<string, unknown>) {
@@ -71,11 +70,6 @@
   const saveSynthesis = () =>
     synthesisModel ? save({ synthesis: { ...parse(synthesisModel), voiceId } }) : undefined;
   const saveTranscription = () => save({ transcription: { ...parse(transcriptionModel), language } });
-  function voiceInput() {
-    clearTimeout(voiceTimer);
-    saveState = "pending";
-    voiceTimer = setTimeout(() => void saveSynthesis(), 600);
-  }
 
   const label = (choice: PublicSpeechChoice) =>
     choice.connected ? choice.providerName : `${choice.providerName} (not connected)`;
@@ -132,15 +126,17 @@
             or no longer offers Synthesis. Choose another Speech Model.
           </p>
         {/if}
-        <label
-          >Voice ID<Input
-            aria-label="Voice ID"
-            bind:value={voiceId}
-            oninput={voiceInput}
-            disabled={!synthesisModel || !speech.synthesis?.available}
-            placeholder="A MiniMax voice_id, such as male-qn-qingse"
-          /></label
-        >
+        {#if speech.synthesis?.available}
+          <VoicePicker
+            providerId={speech.synthesis.providerId}
+            modelId={speech.synthesis.modelId}
+            {voiceId}
+            onchoose={(id) => {
+              voiceId = id;
+              void saveSynthesis();
+            }}
+          />
+        {/if}
       {/if}
     </div>
 
