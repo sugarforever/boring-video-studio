@@ -145,10 +145,10 @@ test("Production: Review a Topic and an Article with Comments, Threads, Reviews,
   await page.getByRole("button", { name: "Comment on the whole Artifact", exact: true }).click();
   await page.getByLabel("Comment", { exact: true }).fill("Shorter title, please.");
   await page.getByRole("button", { name: "Add to Review", exact: true }).click();
-  await expect(page.locator(".review .count")).toHaveText("2");
+  await expect(page.getByLabel("2 Draft Comments", { exact: true })).toHaveText("2");
   // Nothing reached the Production folder yet.
   expect((await readdir(join(productionPath, "review", "threads"))).length).toBe(threadFilesBefore);
-  await page.locator(".review .toggle").click();
+  await page.getByRole("button", { name: /^Review( \d+ Draft Comments)?$/ }).click();
   const reviewPanel = page.getByRole("region", { name: "Finish your Review", exact: true });
   await expect(reviewPanel.getByText("Covers Topic, Article", { exact: true })).toBeVisible();
   await expect(reviewPanel.locator("li")).toHaveCount(2);
@@ -157,7 +157,7 @@ test("Production: Review a Topic and an Article with Comments, Threads, Reviews,
   await page.screenshot({ path: "test-results/mvp-production-review.png" });
   await reviewPanel.getByRole("button", { name: "Submit Review", exact: true }).click();
   await expect(reviewPanel).toHaveCount(0);
-  await expect(page.locator(".review .count")).toHaveCount(0);
+  await expect(page.getByLabel(/Draft Comments$/)).toHaveCount(0);
   await expect(page.getByRole("article", { name: /^Thread t[0-9a-f]{8}$/ }).filter({ hasText: "Shorter title, please." })).toBeVisible();
   const reviewManifest = JSON.parse(await readFile(join(productionPath, "review", "manifest.json"), "utf8"));
   expect(reviewManifest.reviews).toHaveLength(1);
@@ -167,7 +167,7 @@ test("Production: Review a Topic and an Article with Comments, Threads, Reviews,
   expect((await readdir(join(productionPath, "review", "threads"))).length).toBe(threadFilesBefore + 2);
 
   // Approve the Topic as shown; when its file changes, the Approval is Stale.
-  await page.locator(".review .toggle").click();
+  await page.getByRole("button", { name: /^Review( \d+ Draft Comments)?$/ }).click();
   await reviewPanel.getByLabel("Approve", { exact: true }).check();
   await reviewPanel.getByRole("button", { name: "Submit Review", exact: true }).click();
   await expect(whatToSay.getByRole("button", { name: /^Topic/ }).locator(".state")).toHaveText("Approved");
@@ -187,7 +187,7 @@ test("Production: Review a Topic and an Article with Comments, Threads, Reviews,
   await page.screenshot({ path: "test-results/mvp-production-inbox.png" });
   await articleRequest.click();
   await expect(page.getByRole("heading", { name: "The article", exact: true })).toBeVisible();
-  await page.locator(".review .toggle").click();
+  await page.getByRole("button", { name: /^Review( \d+ Draft Comments)?$/ }).click();
   await reviewPanel.getByLabel("Review summary", { exact: true }).fill("Better.");
   await reviewPanel.getByRole("button", { name: "Submit Review", exact: true }).click();
   await expect(inbox.getByText("Nothing waiting on you.", { exact: true })).toBeVisible();

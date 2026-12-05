@@ -16,3 +16,19 @@ export async function writeAtomic(file: string, data: string | Uint8Array, optio
     throw error;
   }
 }
+
+/**
+ * Write several files as one result: each is written beside its path, then
+ * all are moved in, so a failure leaves none of them half-written. Callers
+ * check first that the paths are free.
+ */
+export async function writeFilesTogether(files: [path: string, data: string | Uint8Array][]) {
+  const suffix = `.${randomBytes(6).toString("hex")}.partial`;
+  try {
+    for (const [path, data] of files) await writeFile(path + suffix, data, { flag: "wx" });
+    for (const [path] of files) await rename(path + suffix, path);
+  } catch (error) {
+    await Promise.all(files.map(([path]) => rm(path + suffix, { force: true })));
+    throw error;
+  }
+}

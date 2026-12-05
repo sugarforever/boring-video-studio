@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -165,6 +166,25 @@ class ProcessingTests(unittest.TestCase):
             self.assertTrue((Path(tmp)/'subtitles.initial.srt').is_file())
             self.assertEqual(initial['subtitle_layout']['max_lines'], 1)
             self.assertEqual(initial['subtitle_review']['max_cps'], 9)
+    def test_initial_lays_out_a_saved_transcript_once(self):
+        text = '现在打开页面准备录音然后生成字幕再检查完整的字幕内容'
+        words = self.words(text)
+        data = {'audio': 'take.wav', 'language': 'zh', 'model': 'whisper-large-v3', 'words': words,
+                'segments': [{'id': 1, 'start': 0, 'end': words[-1]['end'], 'text': text}], 'segmentation': 'asr-original'}
+        with tempfile.TemporaryDirectory() as tmp:
+            transcript = Path(tmp) / 'transcript.raw.json'
+            transcript.write_text(json.dumps(data, ensure_ascii=False), encoding='utf-8')
+            run = lambda: subprocess.run([sys.executable, str(SCRIPT), 'initial', '--transcript', str(transcript), '--max-chars', '12'],
+                                         capture_output=True, text=True)
+            first = run()
+            self.assertEqual(first.returncode, 0, first.stderr)
+            initial = json.loads((Path(tmp) / 'transcript.initial.json').read_text())
+            self.assertEqual(''.join(c['text'] for c in initial['segments']), text)
+            self.assertEqual(json.loads((Path(tmp) / 'initial-layout-status.json').read_text())['status'], 'exported')
+            self.assertTrue((Path(tmp) / 'subtitles.initial.srt').is_file())
+            again = run()
+            self.assertEqual(again.returncode, 1)
+            self.assertIn('已存在', again.stderr)
     def test_raw_json_survives_failed_srt_export(self):
         word = SimpleNamespace(start=0, end=1, word='测试', probability=.9)
         engine = SimpleNamespace(transcribe=lambda *a, **kw: (iter([SimpleNamespace(start=0, end=1, text='测试', words=[word])]), SimpleNamespace(language='zh')))

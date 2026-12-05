@@ -1,17 +1,46 @@
 import { readCredential } from "./provider-credentials";
+import { findEnvKeys } from "@earendil-works/pi-ai/compat";
 import { randomUUID } from "node:crypto";
 import {
   providerCatalog,
   nativeProvider,
   captureModel,
   customProtocols,
+  capabilities,
+  catalogCapabilities,
   type AuthMode,
+  type Capability,
 } from "./providers";
 import { openDatabase } from "./shared/sqlite";
+import { openRecord, openSecret, sealRecord, sealSecret } from "./shared/secrets";
 import { ApiError } from "./errors";
 import type { ProviderSelection, PublicProvider } from "../contracts";
 import type { ChatEndpointConfig } from "./runtime/session";
 export type EmbeddingConfig = ChatEndpointConfig;
+type EndpointSecrets = { apiKey?: string; credentialEnv?: Record<string, string> };
+// An endpoint's key and credential environment are sealed at rest field by
+// field; the rest of the record stays readable (ADR-0005). A key that does not
+// open (plain text from before sealing) counts as none.
+export function sealEndpoint<T extends EndpointSecrets>(endpoint: T, scope: string): T {
+  return {
+    ...endpoint,
+    ...(endpoint.apiKey ? { apiKey: sealSecret(endpoint.apiKey, `${scope}:apiKey`) } : {}),
+    ...(endpoint.credentialEnv
+      ? { credentialEnv: sealRecord(endpoint.credentialEnv, `${scope}:env`) }
+      : {}),
+  };
+}
+export function openEndpoint<T extends EndpointSecrets>(endpoint: T, scope: string): T {
+  return {
+    ...endpoint,
+    ...(endpoint.apiKey !== undefined
+      ? { apiKey: endpoint.apiKey ? (openSecret(endpoint.apiKey, `${scope}:apiKey`) ?? "") : "" }
+      : {}),
+    ...(endpoint.credentialEnv
+      ? { credentialEnv: openRecord(endpoint.credentialEnv, `${scope}:env`) }
+      : {}),
+  };
+}
 export function appDatabase() {
   return openDatabase(
     "app.sqlite",
@@ -43,7 +72,7 @@ function load(kind: "chat" | "embedding"): ChatEndpointConfig {
       .get(kind) as { value: string } | undefined;
     return validateEndpoint(
       row
-        ? JSON.parse(row.value)
+        ? openEndpoint(JSON.parse(row.value), `settings:${kind}`)
         : {
             baseUrl:
               process.env[
@@ -63,16 +92,83 @@ function load(kind: "chat" | "embedding"): ChatEndpointConfig {
     db.close();
   }
 }
-export type Provider = ChatEndpointConfig & { id: string; name: string };
+export type Provider = ChatEndpointConfig & {
+  id: string;
+  name: string;
+  // Kept only for a custom Provider; a built-in one has its catalog's.
+  capabilities?: Capability[];
+};
+export function providerCapabilities(provider: Provider): Capability[] {
+  return provider.service && provider.service !== "custom"
+    ? catalogCapabilities(provider.service)
+    : (provider.capabilities ?? ["chat"]);
+}
+function parseCapabilities(value: unknown): Capability[] {
+  if (
+    !Array.isArray(value) ||
+    !value.length ||
+    new Set(value).size !== value.length ||
+    value.some((c) => !capabilities.includes(c))
+  )
+    throw Error("Invalid capabilities");
+  return capabilities.filter((c) => value.includes(c));
+}
 type Providers = { providers: Provider[]; defaultProviderId: string };
+const sealProviders = (saved: Providers) =>
+  JSON.stringify({
+    ...saved,
+    providers: saved.providers.map((p) => sealEndpoint(p, `provider:${p.id}`)),
+  });
 export const LEGACY_PROVIDER_ID = "legacy";
+export type CredentialSource = "saved" | "environment" | "none";
+/**
+ * Where a Provider's Credential comes from (ADR-0005): a saved one wins;
+ * otherwise a built-in Provider using a key reads its vendor's conventional
+ * environment variable (pi-ai's names, such as MINIMAX_API_KEY).
+ */
+export function providerKey(provider: Provider): {
+  key: string;
+  source: CredentialSource;
+  variable?: string;
+} {
+  const stored = provider.credentialId
+    ? readCredential(provider.credentialId)
+    : undefined;
+  if (stored?.type === "oauth") return { key: "", source: "saved" };
+  const saved =
+    (stored?.type === "api_key" ? stored.key : undefined) || provider.apiKey;
+  if (saved || (stored?.type === "api_key" && stored.env))
+    return { key: saved ?? "", source: "saved" };
+  if (
+    provider.service &&
+    provider.service !== "custom" &&
+    provider.authMode === "api_key"
+  ) {
+    const variable = findEnvKeys(provider.service)?.[0];
+    const key = variable ? process.env[variable] : undefined;
+    if (variable && key) return { key, source: "environment", variable };
+  }
+  return { key: "", source: "none" };
+}
+/** A built-in Provider's key from its vendor's environment variable, when that is where it comes from. */
+function environmentKey(provider: Provider): { apiKey?: string } {
+  if (provider.authMode !== "api_key") return {};
+  const { key, source } = providerKey(provider);
+  return source === "environment" ? { apiKey: key } : {};
+}
 export function loadProviders(): Providers {
   const db = appDatabase();
   try {
     const row = db
       .prepare("SELECT value FROM settings WHERE kind='providers'")
       .get() as { value: string } | undefined;
-    if (row) return JSON.parse(row.value);
+    if (row) {
+      const saved = JSON.parse(row.value) as Providers;
+      return {
+        ...saved,
+        providers: saved.providers.map((p) => openEndpoint(p, `provider:${p.id}`)),
+      };
+    }
     // Freeze the previous saved endpoint (or environment seed) before any edits.
     const imported = {
       providers: [
@@ -81,7 +177,7 @@ export function loadProviders(): Providers {
       defaultProviderId: LEGACY_PROVIDER_ID,
     };
     db.prepare("INSERT OR IGNORE INTO settings VALUES ('providers',?)").run(
-      JSON.stringify(imported),
+      sealProviders(imported),
     );
     return imported;
   } finally {
@@ -99,6 +195,12 @@ export function resolveChatEndpoint(
       409,
       "PROVIDER_NOT_FOUND",
       "Selected provider is unavailable; choose a provider in this conversation",
+    );
+  if (!providerCapabilities(provider).includes("chat"))
+    throw new ApiError(
+      409,
+      "PROVIDER_CANNOT_CHAT",
+      "Selected provider does not offer chat; choose another provider in this conversation",
     );
   // Legacy snapshots retain their original completions-only shape.
   if (!provider.service)
@@ -123,6 +225,7 @@ export function resolveChatEndpoint(
             : {}),
         }
       : {}),
+    ...environmentKey(provider),
     modelId: selection.modelId,
     model: captureModel(
       provider.service,
@@ -167,7 +270,16 @@ export function publicSettings() {
     // Compatibility for existing clients. This alias always edits the default provider.
     chat: redact(loadChatConfig()),
     embedding: redact(loadEmbeddingConfig()),
-    providers: saved.providers.map((p) => redact(p) as PublicProvider),
+    providers: saved.providers.map((p) => {
+      const { source, variable } = providerKey(p);
+      return {
+        ...redact(p),
+        ...(p.service ? { hasApiKey: source !== "none" } : {}),
+        credentialSource: p.service ? source : p.apiKey ? "saved" : "none",
+        capabilities: providerCapabilities(p),
+        ...(variable ? { credentialVariable: variable } : {}),
+      } as PublicProvider;
+    }),
     defaultProviderId: saved.defaultProviderId,
     catalog: providerCatalog(),
     customProtocols,
@@ -307,6 +419,14 @@ export function saveSettings(input: Record<string, unknown>) {
           ))
       )
         throw Error("Invalid provider credential configuration");
+      const ticked =
+        p.service !== "custom"
+          ? undefined
+          : p.capabilities !== undefined
+            ? parseCapabilities(p.capabilities)
+            : old?.service === "custom"
+              ? old.capabilities
+              : undefined;
       const models = p.models ?? (same ? old?.models : undefined);
       if (models !== undefined && (!Array.isArray(models) || models.length > 2000 || models.some((id: unknown) => typeof id !== "string" || !id || id.length > 200))) throw Error("Invalid models");
       captureModel(p.service, p.modelId, baseUrl, protocol, models);
@@ -317,6 +437,7 @@ export function saveSettings(input: Record<string, unknown>) {
         service: p.service,
         authMode,
         protocol,
+        ...(ticked ? { capabilities: ticked } : {}),
         ...(models ? { models } : {}),
         ...(authMode === "api_key" &&
         p.service === "amazon-bedrock" &&
@@ -341,7 +462,11 @@ export function saveSettings(input: Record<string, unknown>) {
       : input.defaultProviderId;
   if (
     typeof defaultProviderId !== "string" ||
-    !providers.some((p) => p.id === defaultProviderId)
+    !providers.some(
+      (p) =>
+        p.id === defaultProviderId &&
+        providerCapabilities(p as Provider).includes("chat"),
+    )
   )
     throw Error("Invalid default provider");
   if (
@@ -356,12 +481,17 @@ export function saveSettings(input: Record<string, unknown>) {
         : p,
     );
   const updates: [string, string][] = [
-    ["providers", JSON.stringify({ providers, defaultProviderId })],
+    ["providers", sealProviders({ providers, defaultProviderId })],
   ];
   if (input.embedding !== undefined)
     updates.push([
       "embedding",
-      JSON.stringify(patchEndpoint(loadEmbeddingConfig(), input.embedding)),
+      JSON.stringify(
+        sealEndpoint(
+          patchEndpoint(loadEmbeddingConfig(), input.embedding),
+          "settings:embedding",
+        ),
+      ),
     ]);
   const db = appDatabase();
   try {
@@ -387,7 +517,7 @@ export function rotateProviderCredential(id: string): string {
   const db = appDatabase();
   try {
     db.prepare("UPDATE settings SET value=? WHERE kind='providers'").run(
-      JSON.stringify(saved),
+      sealProviders(saved),
     );
   } finally {
     db.close();

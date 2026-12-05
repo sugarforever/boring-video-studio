@@ -1,5 +1,7 @@
 import type { McpConfig } from "../mcp/client";
 import type { RuntimeTool } from "../mcp/tools";
+import { openMcpConfigs, sealMcpConfigs } from "../mcp/config";
+import { openEndpoint, sealEndpoint } from "../settings";
 import { existsSync, readFileSync, writeFileSync, renameSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
@@ -9,6 +11,7 @@ import { openCatalogue } from "../db";
 import { ApiError, validateConversationId } from "../errors";
 import {
   openAgentSession,
+  sessionWorkspace,
   type AgentSession,
   type ChatEndpointConfig,
 } from "./session";
@@ -22,8 +25,10 @@ export function createSessionManager(options: {
   loadMcpConfigs?: () => McpConfig[];
   loadSkillContext?: (config: ConversationConfig) => string;
   tools?: RuntimeTool[];
+  /** Tools for one session; `workspace` is the folder its agent works in. */
   createTools?: (
     config: ConversationConfig,
+    session: { id: string; workspace: string },
   ) => RuntimeTool[] | Promise<RuntimeTool[]>;
 }) {
   const sessions = new Map<string, Promise<AgentSession>>();
@@ -74,7 +79,10 @@ export function createSessionManager(options: {
       };
       let initial: ChatEndpointConfig;
       if (existsSync(endpointFile))
-        initial = JSON.parse(readFileSync(endpointFile, "utf8"));
+        initial = openEndpoint(
+          JSON.parse(readFileSync(endpointFile, "utf8")),
+          `session:${id}:endpoint`,
+        );
       else {
         try {
           initial = selectedEndpoint();
@@ -93,12 +101,19 @@ export function createSessionManager(options: {
       );
       const mcpConfigs: McpConfig[] =
         existsSync(mcpFile) && hasManifest
-          ? JSON.parse(readFileSync(mcpFile, "utf8"))
+          ? openMcpConfigs(
+              JSON.parse(readFileSync(mcpFile, "utf8")),
+              `session:${id}:mcp`,
+            )
           : (options.loadMcpConfigs?.() ?? options.mcpConfigs ?? []).filter(
               (c) => row!.config.mcpServerIds.includes(c.id),
             );
       if (!existsSync(mcpFile) || !hasManifest)
-        writeFileSync(mcpFile, JSON.stringify(mcpConfigs), { mode: 0o600 });
+        writeFileSync(
+          mcpFile,
+          JSON.stringify(sealMcpConfigs(mcpConfigs, `session:${id}:mcp`)),
+          { mode: 0o600 },
+        );
       const session = await openAgentSession(
         id,
         join(options.directory, `${id}.sqlite`),
@@ -106,7 +121,8 @@ export function createSessionManager(options: {
         options.loadEndpoint || options.resolveEndpoint
           ? () => {
               const endpoint = selectedEndpoint();
-              writeFileSync(`${endpointFile}.tmp`, JSON.stringify(endpoint), {
+              const sealed = sealEndpoint(endpoint, `session:${id}:endpoint`);
+              writeFileSync(`${endpointFile}.tmp`, JSON.stringify(sealed), {
                 mode: 0o600,
               });
               // Atomic replacement keeps the previous complete snapshot if killed mid-write.
@@ -132,14 +148,21 @@ export function createSessionManager(options: {
           mcpConfigs,
           tools: [
             ...(options.tools ?? []),
-            ...(await (options.createTools?.(row.config) ?? [])),
+            ...(await (options.createTools?.(row.config, {
+              id,
+              workspace: sessionWorkspace(
+                join(options.directory, `${id}.sqlite`),
+                row.config.workingFolder,
+              ),
+            }) ?? [])),
           ],
           loadMcpConfigs: options.loadMcpConfigs
             ? () => {
                 const next = options.loadMcpConfigs!().filter((c) =>
                   row!.config.mcpServerIds.includes(c.id),
                 );
-                writeFileSync(`${mcpFile}.tmp`, JSON.stringify(next), {
+                const sealed = sealMcpConfigs(next, `session:${id}:mcp`);
+                writeFileSync(`${mcpFile}.tmp`, JSON.stringify(sealed), {
                   mode: 0o600,
                 });
                 renameSync(`${mcpFile}.tmp`, mcpFile);

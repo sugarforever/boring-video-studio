@@ -20,3 +20,6 @@ resources/skills/
 resources/narration/
 build-*/
 .svelte-kit-*/
+
+# The data key that seals Credentials (docs/adr/0005); never commit or share it.
+secret-key

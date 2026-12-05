@@ -6,6 +6,7 @@ export default defineConfig({
   test: {
     fileParallelism: false,
     include: ["tests/**/*.spec.ts"],
+    setupFiles: ["tests/setup.ts"],
     // The Intel macOS runner takes substantially longer to start real Node
     // processes and recover durable sessions than local/arm64 development.
     testTimeout: process.env.CI ? 60000 : 20000,

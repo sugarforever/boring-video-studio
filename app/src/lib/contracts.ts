@@ -34,6 +34,11 @@ export type PublicProvider = {
   name: string;
   baseUrl: string;
   hasApiKey: boolean;
+  // Where the Credential comes from; an environment Credential names its
+  // variable, never its value (ADR-0005).
+  credentialSource: 'saved' | 'environment' | 'none';
+  credentialVariable?: string;
+  capabilities: ('chat' | 'synthesis' | 'transcription')[];
   service?: string;
   authMode?: 'api_key' | 'oauth' | 'ambient' | 'none';
   protocol?: string;
@@ -58,4 +63,30 @@ export type SearchHit = {
   text: string;
   page?: number;
   score: number;
+};
+
+/** A Speech Model the app's speech catalog offers (Settings › Speech). */
+export type PublicSpeechModel = { id: string; name: string; wordTimings: boolean };
+/** One Provider's Speech Models for a Capability; `providerId: null` is this computer. */
+export type PublicSpeechChoice = {
+  providerId: string | null;
+  providerName: string;
+  connected: boolean;
+  models: PublicSpeechModel[];
+};
+/** The default Speech Models (a Preference); `available` is false once their Provider is gone. */
+export type PublicSpeechSettings = {
+  synthesis: { providerId: string; modelId: string; voiceId: string; available: boolean } | null;
+  transcription: { providerId: string | null; modelId: string; language: string; available: boolean };
+  choices: { synthesis: PublicSpeechChoice[]; transcription: PublicSpeechChoice[] };
+};
+/** A Voice from a Synthesis Provider: common fields, the vendor's own in `extra`. */
+export type PublicVoice = {
+  provider: string;
+  id: string;
+  name: string;
+  language: string | null;
+  description: string;
+  kind: "system" | "cloned" | "generated";
+  extra: Record<string, unknown>;
 };

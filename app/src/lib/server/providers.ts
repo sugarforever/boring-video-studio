@@ -1,4 +1,5 @@
 import { builtinProviders } from "@earendil-works/pi-ai/providers/all";
+import { speechModels } from "./speech/catalog";
 import type { Api, Model } from "@earendil-works/pi-ai";
 import type { Provider } from "@earendil-works/pi-ai/models";
 import { ApiError } from "./errors";
@@ -10,6 +11,14 @@ export const customProtocols = [
   "google-generative-ai",
 ] as const;
 export type CustomProtocol = (typeof customProtocols)[number];
+// What a Provider offers (docs/contexts/providers/GLOSSARY.md). Every built-in
+// Provider chats; it has a speech Capability when the speech catalog has
+// Speech Models for its service.
+export const capabilities = ["chat", "synthesis", "transcription"] as const;
+export type Capability = (typeof capabilities)[number];
+export function catalogCapabilities(service: string): Capability[] {
+  return ["chat", ...(["synthesis", "transcription"] as const).filter((c) => speechModels(service, c).length)];
+}
 // Factories retain each provider's mixed-protocol dispatch, model metadata and auth semantics.
 export function nativeProvider(service: string): Provider {
   const p = builtinProviders().find((p) => p.id === service);
@@ -26,6 +35,7 @@ export function providerCatalog() {
       ...(p.auth.apiKey ? ["api_key", "ambient"] : []),
       ...(p.auth.oauth ? ["oauth"] : []),
     ] as AuthMode[],
+    capabilities: catalogCapabilities(p.id),
     apiKeyLabel: p.auth.apiKey?.name,
     oauthLabel: p.auth.oauth?.loginLabel ?? p.auth.oauth?.name,
     models: p.getModels().map((m) => ({ id: m.id, name: m.name, api: m.api })),

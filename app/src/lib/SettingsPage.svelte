@@ -1,5 +1,6 @@
 <script lang="ts">
   import Skills from "$lib/components/Skills.svelte";
+  import SpeechSettings from "$lib/components/SpeechSettings.svelte";
   import KnowledgeCollections from "$lib/components/KnowledgeCollections.svelte";
   import SettingsNavigation from "$lib/components/shell/SettingsNavigation.svelte";
   import SaveIndicator from "$lib/components/common/SaveIndicator.svelte";
@@ -112,6 +113,8 @@
       p &&
       p.authMode !== "oauth" &&
       p.authMode !== "ambient" &&
+      // Model discovery lists chat models; a speech-only Provider has none.
+      canChat(p) &&
       (!p.service ||
         p.service === "custom" ||
         settings?.catalog.find((v: any) => v.id === p.service)?.apiSetup)
@@ -250,6 +253,8 @@
           baseUrl: preset?.baseUrl ?? "http://127.0.0.1:11434/v1",
           modelId: preset?.models[0]?.id ?? "local",
           hasApiKey: false,
+          credentialSource: "none",
+          capabilities: preset?.capabilities ?? ["chat"],
         };
         settings.providers = [...settings.providers, p];
         selected = p.id;
@@ -309,7 +314,28 @@
       ...(p.service
         ? { service: p.service, authMode: p.authMode, protocol: p.protocol }
         : {}),
+      ...(p.service === "custom" && p.capabilities
+        ? { capabilities: p.capabilities }
+        : {}),
     };
+  }
+  function canChat(p: any) {
+    return (p.capabilities ?? ["chat"]).includes("chat");
+  }
+  // A custom Provider's Capabilities are the user's to tick; at least one stays.
+  const capabilityLabels = [
+    ["chat", "Chat"],
+    ["synthesis", "Synthesis (text to speech)"],
+    ["transcription", "Transcription (speech to text)"],
+  ] as const;
+  function toggleCapability(p: any, value: string, on: boolean) {
+    const current: string[] = p.capabilities ?? ["chat"];
+    const next = capabilityLabels
+      .map(([c]) => c as string)
+      .filter((c) => (c === value ? on : current.includes(c)));
+    if (!next.length) return;
+    p.capabilities = next;
+    settings = settings; // a mutation inside a function does not invalidate
   }
   async function persistProviders() {
     const p = { ...settings.providers.find((p: any) => p.id === selected) };
@@ -673,7 +699,9 @@
                           : "Not connected"
                         : p.authMode === "ambient"
                           ? "Server credentials"
-                          : p.hasApiKey || connection[p.id]
+                          : p.credentialSource === "environment"
+                            ? `From ${p.credentialVariable}`
+                            : p.hasApiKey || connection[p.id]
                             ? "Credentials saved"
                             : p.service &&
                                 p.service !== "custom" &&
@@ -682,7 +710,7 @@
                               : "Endpoint"}</span
                     ><span aria-hidden="true">›</span></a
                   >
-                  <Button
+                  {#if canChat(p)}<Button
                     variant="ghost"
                     size="sm"
                     class="default-provider-action"
@@ -699,7 +727,7 @@
                     {settings.defaultProviderId === p.id
                       ? "Default"
                       : "Set default"}
-                  </Button>
+                  </Button>{/if}
                 </div>
               {:else}<p class="empty">No providers match “{query}”.</p>{/each}
             </div>
@@ -845,6 +873,18 @@
                           ></NativeSelect
                         ></label
                       >
+                      <fieldset class="capabilities">
+                        <legend>Capabilities</legend>
+                        {#each capabilityLabels as [value, label]}<label
+                            class="check"
+                            ><Checkbox
+                              aria-label={label}
+                              checked={(p.capabilities ?? ["chat"]).includes(value)}
+                              onCheckedChange={(on) =>
+                                toggleCapability(p, value, on === true)}
+                            />{label}</label
+                          >{/each}
+                      </fieldset>
                     {:else}
                       <dl class="connection-details">
                         <div>
@@ -892,9 +932,11 @@
                           type="password"
                           bind:value={providerKeys[p.id]}
                           autocomplete="new-password"
-                          placeholder={p.hasApiKey
-                            ? "Key saved · leave blank to keep"
-                            : "Enter API key"}
+                          placeholder={p.credentialSource === "environment"
+                            ? `Using ${p.credentialVariable} · enter a key to override`
+                            : p.hasApiKey
+                              ? "Key saved · leave blank to keep"
+                              : "Enter API key"}
                         /></label
                       >
                     {/if}
@@ -1031,6 +1073,8 @@
           onupload={upload}
           onmutate={mutate}
         />
+      {:else if tab === "speech"}
+        <SpeechSettings />
       {:else if tab === "skills"}
         <Skills />
       {:else if tab === "tools"}
@@ -1128,6 +1172,16 @@
 </AlertDialog.Root>
 
 <style>
+  .capabilities {
+    display: grid;
+    gap: 6px;
+    border: 0;
+    margin: 0;
+    padding: 0;
+  }
+  .capabilities legend {
+    margin-bottom: 4px;
+  }
   .settings-shell {
     max-width: none;
     padding: 0;

@@ -1,6 +1,9 @@
 import { randomUUID } from "node:crypto";
 import type { Credential, CredentialStore } from "@earendil-works/pi-ai";
 import { appDatabase } from "./settings";
+import { openSecret, sealSecret } from "./shared/secrets";
+// Credentials are sealed at rest, each bound to its slot (ADR-0005).
+const purpose = (slot: string) => `credential:${slot}`;
 function database() {
   const db = appDatabase();
   db.exec(
@@ -14,7 +17,8 @@ export function readCredential(slot: string): Credential | undefined {
     const row = db
       .prepare("SELECT value FROM provider_credentials WHERE slot=?")
       .get(slot) as { value: string } | undefined;
-    return row ? JSON.parse(row.value) : undefined;
+    const opened = row ? openSecret(row.value, purpose(slot)) : undefined;
+    return opened === undefined ? undefined : JSON.parse(opened);
   } finally {
     db.close();
   }
@@ -78,7 +82,7 @@ export function credentialStore(slot: string): CredentialStore {
             try {
               db.prepare(
                 "INSERT OR REPLACE INTO provider_credentials VALUES (?,?)",
-              ).run(slot, JSON.stringify(next));
+              ).run(slot, sealSecret(JSON.stringify(next), purpose(slot)));
             } finally {
               db.close();
             }

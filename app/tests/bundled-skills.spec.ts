@@ -64,3 +64,24 @@ test("missing bundled resources fail explicitly instead of silently shipping an 
   const { bundled, store } = await fixture();
   expect(() => createApplicationSkills(store, join(bundled, "missing"))).toThrow(/bundled skills/i);
 });
+
+test("in the app, the speech skills use the app tools and keep the Credential out of the agent", async () => {
+  // .scratch/speech-models/issues/10-skills-use-app-tools.md: the skill package as shipped.
+  const skills = join(import.meta.dirname, "..", "..", "skills", "boring-video");
+  const read = (path: string) => readFile(join(skills, path), "utf8");
+  const tts = await read("minimax-tts/SKILL.md");
+  const standalone = tts.indexOf("## Standalone");
+  expect(standalone).toBeGreaterThan(0);
+  const inApp = tts.slice(0, standalone);
+  expect(inApp).toContain("`list_voices`");
+  expect(inApp).toContain("`synthesize_speech`");
+  // The key and the script belong to the standalone branch only.
+  for (const outside of ["MINIMAX_API_KEY", "MINIMAX_API_BASE", "minimax_tts.py"]) {
+    expect(inApp).not.toContain(outside);
+    expect(tts.slice(standalone)).toContain(outside);
+  }
+  expect(await read("record-narration/SKILL.md")).toContain("`transcribe_audio`");
+  expect(await read("video-cut/SKILL.md")).toContain("`synthesize_speech`");
+  expect(await read("boring-video/SKILL.md")).toContain("Production's Voice");
+  expect(await read("boring-video/references/hyperframes-review-project.md")).toContain("`synthesize_speech`");
+});

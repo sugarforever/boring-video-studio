@@ -64,6 +64,10 @@ export interface AgentSession {
   watch(listener: (snapshot: ConversationSnapshot) => void): () => void;
   close(): Promise<void>;
 }
+/** The folder a session's agent works in: its working folder, else its own workspace beside its file. */
+export function sessionWorkspace(file: string, workingFolder?: string) {
+  return workingFolder ?? join(dirname(file), "workspaces", basename(file, ".sqlite"));
+}
 export async function openAgentSession(
   id: string,
   file: string,
@@ -80,9 +84,7 @@ export async function openAgentSession(
     workingFolder?: string;
   } = {},
 ): Promise<AgentSession> {
-  const workspace =
-    toolOptions.workingFolder ??
-    join(dirname(file), "workspaces", basename(file, ".sqlite"));
+  const workspace = sessionWorkspace(file, toolOptions.workingFolder);
   await mkdir(workspace, { recursive: true });
   const barrier = openMcpBarrier(`${file}.mcp.sqlite`);
   const manifestFile = `${file}.mcp-tools.json`;

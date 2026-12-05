@@ -26,7 +26,7 @@ An approved scene is the finished scene that appears in the final video: content
 
 ### Voice
 
-Resolve the selected HyperFrames route and its voice contract during `/to-scenes`. For ListenHub or MiniMax, use the installed `/listenhub-tts` or `/minimax-tts` and ingest the audio/subtitles through `/media-use`. Preserve locked narration and user-recorded audio.
+Resolve the selected HyperFrames route and its voice contract during `/to-scenes`. For ListenHub or MiniMax, use the installed `/listenhub-tts` or `/minimax-tts` and ingest the audio/subtitles through `/media-use`; in Boring Video Studio, MiniMax narration goes through the `synthesize_speech` tool once What to Say has passed. Preserve locked narration and user-recorded audio.
 
 Scratch tracks and provisional sentence cues support unfinished review. Replace them with delivery audio before passing narrated scenes. Missing or explicitly deferred audio keeps that review pending; deliberately silent scenes receive silent review. Audio/subtitle changes invalidate affected decisions.
 

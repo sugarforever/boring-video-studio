@@ -4,6 +4,7 @@ import { loadMcpServers } from "./mcp/config";
 import { loadChatConfig, loadProviders, resolveChatEndpoint } from "./settings";
 import { resolve } from "node:path";
 import { createSessionManager } from "./runtime/manager";
+import { createSpeechTools } from "./speech/tools";
 import { processSingleton } from "./shared/singleton";
 async function start() {
   const skills = applicationSkills();
@@ -15,10 +16,12 @@ async function start() {
     defaultProviderId: () => loadProviders().defaultProviderId,
     loadMcpConfigs: loadMcpServers,
     loadSkillContext: (config) => skills.context(config.excludedSkillIds),
-    createTools: (config) =>
-      config.knowledgeBaseIds.length
+    createTools: (config, session) => [
+      ...(config.knowledgeBaseIds.length
         ? [sources.createKnowledgeTool(config.knowledgeBaseIds)]
-        : [],
+        : []),
+      ...createSpeechTools({ workspace: session.workspace }),
+    ],
   });
   await manager.resume();
   return {

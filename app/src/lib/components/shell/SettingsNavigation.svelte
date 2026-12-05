@@ -3,10 +3,12 @@
     ArrowLeft,
     Cpu,
     BookOpen,
+    AudioLines,
   } from "@lucide/svelte";
   let { active }: { active: string } = $props();
   const items = [
     { id: "providers", name: "Providers", icon: Cpu },
+    { id: "speech", name: "Speech", icon: AudioLines },
     { id: "skills", name: "Skills", icon: BookOpen },
   ];
 </script>

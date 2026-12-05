@@ -1,0 +1,212 @@
+<script lang="ts">
+  import { onMount } from "svelte";
+  import { TriangleAlert } from "@lucide/svelte";
+  import Button from "$lib/components/ui/button/button.svelte";
+  import VoicePicker from "$lib/components/VoicePicker.svelte";
+  import NativeSelect from "$lib/components/ui/native-select/native-select.svelte";
+  import SpeechModelSelect, { modelKey as key, parseModelKey as parse } from "$lib/components/SpeechModelSelect.svelte";
+  import SaveIndicator from "$lib/components/common/SaveIndicator.svelte";
+  import { api } from "$lib/client";
+  import type { PublicSpeechSettings } from "$lib/contracts";
+
+  // Settings › Speech: the default Synthesis and Transcription Speech Models
+  // (.scratch/speech-models/issues/04-speech-catalog-and-settings.md), and the
+  // Voice picker (06).
+
+  const languages: [string, string][] = [
+    ["auto", "Detect automatically"],
+    ["zh", "Chinese"],
+    ["en", "English"],
+    ["ja", "Japanese"],
+    ["ko", "Korean"],
+    ["es", "Spanish"],
+    ["fr", "French"],
+    ["de", "German"],
+    ["pt", "Portuguese"],
+    ["ru", "Russian"],
+  ];
+
+  let speech = $state<PublicSpeechSettings>();
+  let error = $state("");
+  let saveState = $state("idle");
+  let lastSave: (() => Promise<void>) | undefined;
+
+  let synthesisModel = $state("");
+  let voiceId = $state("");
+  let transcriptionModel = $state("");
+  let language = $state("auto");
+
+  function adopt(next: PublicSpeechSettings) {
+    speech = next;
+    synthesisModel = next.synthesis ? key(next.synthesis.providerId, next.synthesis.modelId) : "";
+    voiceId = next.synthesis?.voiceId ?? "";
+    transcriptionModel = key(next.transcription.providerId, next.transcription.modelId);
+    language = next.transcription.language;
+  }
+
+  onMount(() => {
+    api<PublicSpeechSettings>("/api/settings/speech").then(adopt, (e) => (error = e.message));
+  });
+
+  async function save(body: Record<string, unknown>) {
+    lastSave = () => save(body);
+    saveState = "saving";
+    try {
+      const next = await api<PublicSpeechSettings>("/api/settings/speech", body);
+      speech = next;
+      saveState = "saved";
+    } catch (e) {
+      saveState = "error";
+      error = e instanceof Error ? e.message : "Could not save speech settings";
+    }
+  }
+  const saveSynthesis = () =>
+    synthesisModel ? save({ synthesis: { ...parse(synthesisModel), voiceId } }) : undefined;
+  const saveTranscription = () => save({ transcription: { ...parse(transcriptionModel), language } });
+</script>
+
+<section class="speech">
+  <div>
+    <h2>Speech</h2>
+    <p class="muted">
+      Default Speech Models for reading a Narration aloud (Synthesis) and for
+      turning recorded speech into a timed transcript (Transcription). A
+      Production can choose its own Voice later.
+    </p>
+  </div>
+  {#if error}<p class="error" role="alert">{error}</p>{/if}
+  {#if speech}
+    <div class="card" aria-labelledby="synthesis-heading">
+      <h3 id="synthesis-heading">Synthesis</h3>
+      {#if !speech.choices.synthesis.length}
+        <p>
+          None of your Providers offers Synthesis yet. Add a MiniMax or
+          MiniMax (China) Provider with its API key, or set
+          <code>MINIMAX_API_KEY</code> before starting the app, then choose a
+          default Voice here.
+        </p>
+        <Button href="/settings/providers/new/minimax" variant="outline">Add MiniMax</Button>
+      {/if}
+      {#if speech.choices.synthesis.length || speech.synthesis}
+        <label
+          >Speech Model<SpeechModelSelect
+            label="Synthesis Speech Model"
+            choices={speech.choices.synthesis}
+            saved={speech.synthesis}
+            bind:value={synthesisModel}
+            onchange={saveSynthesis}
+          /></label
+        >
+        {#if speech.synthesis && !speech.synthesis.available}
+          <p class="warning" role="status">
+            <TriangleAlert size={16} />The Provider of this default was removed
+            or no longer offers Synthesis. Choose another Speech Model.
+          </p>
+        {/if}
+        {#if speech.synthesis?.available}
+          <VoicePicker
+            providerId={speech.synthesis.providerId}
+            modelId={speech.synthesis.modelId}
+            {voiceId}
+            onchoose={(id) => {
+              voiceId = id;
+              void saveSynthesis();
+            }}
+          />
+        {/if}
+      {/if}
+    </div>
+
+    <div class="card" aria-labelledby="transcription-heading">
+      <h3 id="transcription-heading">Transcription</h3>
+      <label
+        >Speech Model<SpeechModelSelect
+          label="Transcription Speech Model"
+          choices={speech.choices.transcription}
+          saved={speech.transcription}
+          bind:value={transcriptionModel}
+          onchange={saveTranscription}
+        /></label
+      >
+      {#if !speech.transcription.available}
+        <p class="warning" role="status">
+          <TriangleAlert size={16} />The Provider of this default was removed
+          or no longer offers Transcription. Choose another Speech Model.
+        </p>
+      {/if}
+      <label
+        >Language<NativeSelect
+          class="w-full"
+          aria-label="Transcription language"
+          bind:value={language}
+          onchange={saveTranscription}
+          disabled={!speech.transcription.available}
+        >
+          {#each languages as [code, name]}<option value={code}>{name}</option>{/each}
+        </NativeSelect></label
+      >
+      <p class="muted">
+        Only Speech Models that time every word are offered: subtitles and
+        retakes depend on it. faster-whisper runs on this computer and needs
+        Python with the <code>faster-whisper</code> package.
+      </p>
+    </div>
+    <SaveIndicator state={saveState} onretry={() => void lastSave?.()} />
+  {/if}
+</section>
+
+<style>
+  .speech {
+    display: grid;
+    gap: 24px;
+    max-width: 640px;
+  }
+  h2 {
+    margin: 0 0 8px;
+    font-size: 20px;
+  }
+  h3 {
+    margin: 0;
+    font-size: 16px;
+  }
+  p {
+    margin: 0;
+    line-height: 1.6;
+  }
+  .muted {
+    color: var(--muted);
+  }
+  .card {
+    display: grid;
+    gap: 14px;
+    padding: 20px;
+    border: 1px solid var(--border);
+    border-radius: 12px;
+  }
+  .card > :global([data-slot="button"]) {
+    justify-self: start;
+  }
+  label {
+    display: grid;
+    gap: 6px;
+    font-size: 14px;
+    font-weight: 500;
+  }
+  .warning {
+    display: flex;
+    gap: 8px;
+    align-items: flex-start;
+    color: var(--warning, #b45309);
+    font-size: 14px;
+  }
+  .warning :global(svg) {
+    flex: none;
+    margin-top: 3px;
+  }
+  .error {
+    color: var(--danger, #b91c1c);
+  }
+  code {
+    font-size: 13px;
+  }
+</style>
