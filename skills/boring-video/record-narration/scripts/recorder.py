@@ -96,9 +96,10 @@ class Store:
             take = self.take(take_id)
             if not take['complete'] or take.get('segment') != sid:
                 raise ValueError('请选择本段的完整录音')
-            segment['selected'] = take_id
-            self.invalidate()
-            self.save()
+            if segment['selected'] != take_id:
+                segment['selected'] = take_id
+                self.invalidate()
+                self.save()
             return {'selected': take_id}
 
     def ready_segments(self, revision):
@@ -264,7 +265,7 @@ class Store:
                 raise ValueError('请先完成录音保存')
             if take.get('segment'):
                 raise ValueError('分段录音请按段落顺序交接')
-            self.data.update(status='ready', selected=take_id, audio=take['audio'])
+            self.data.update(status='ready', mode='whole', selected=take_id, audio=take['audio'])
             self.save()
             atomic(self.root / 'handoff.json', json.dumps({
                 'script': str(self.root / 'takes' / take_id / 'script.txt'

@@ -242,17 +242,22 @@ def prepare_session(session, output, suppress_background=False, background_thres
     if (handoff['revision'] != state['revision'] or not items or
             [(s['id'], s['selected']) for s in live] != [(s['segment'], s['take']) for s in items]):
         raise ValueError('分段交接已过期，请重新交接')
+    for item in items:
+        take = next(t for t in state['takes'] if t['id'] == item['take'])
+        if (not take['complete'] or take.get('segment') != item['segment'] or
+                Path(item['audio']).resolve() != (session / take['audio']).resolve() or
+                item['recorded_text'] != take['text']):
+            raise ValueError('分段交接与录音快照不一致')
+    # The joined audio is kept: processing.json names it as the source.
+    joined = output / 'segments.joined.wav'
+    if joined.exists():
+        raise FileExistsError(f'已有分段拼接音频，使用新输出目录：{joined}')
+    output.mkdir(parents=True, exist_ok=True)
     provenance, frames = [], 0
-    with tempfile.TemporaryDirectory(prefix='narration-join-') as tmp:
-        joined = Path(tmp) / 'joined.wav'
-        with wave.open(str(joined), 'wb') as destination:
+    try:
+        with tempfile.TemporaryDirectory(prefix='narration-join-') as tmp, wave.open(str(joined), 'wb') as destination:
             destination.setparams((1, 2, 48000, 0, 'NONE', 'not compressed'))
             for i, item in enumerate(items):
-                take = next(t for t in state['takes'] if t['id'] == item['take'])
-                if (not take['complete'] or take.get('segment') != item['segment'] or
-                        Path(item['audio']).resolve() != (session / take['audio']).resolve() or
-                        item['recorded_text'] != take['text']):
-                    raise ValueError('分段交接与录音快照不一致')
                 decoded = Path(tmp) / f'{i}.wav'
                 subprocess.run(['ffmpeg', '-v', 'error', '-y', '-i', item['audio'],
                                 '-ac', '1', '-ar', '48000', '-c:a', 'pcm_s16le', str(decoded)], check=True)
@@ -264,7 +269,10 @@ def prepare_session(session, output, suppress_background=False, background_thres
                     while block := source.readframes(48000):
                         destination.writeframesraw(block)
                     frames += count
-        target = prepare(joined, output, suppress_background, background_threshold_db)
+    except BaseException:
+        joined.unlink(missing_ok=True)
+        raise
+    target = prepare(joined, output, suppress_background, background_threshold_db)
     write_json(output / 'segments.json', {'text_source': 'recorded_text', 'segments': provenance})
     (output / 'script.recorded.txt').write_text('\n\n'.join(s['recorded_text'] for s in items), encoding='utf-8')
     return target

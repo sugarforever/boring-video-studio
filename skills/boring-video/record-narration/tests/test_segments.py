@@ -70,6 +70,17 @@ class SegmentTests(unittest.TestCase):
         with self.assertRaises(ValueError): self.store.ready(segment['id'])
         self.store.ready(whole['id'])
         self.assertEqual(json.loads((self.store.root/'handoff.json').read_text())['take'],whole['id'])
+    def test_reselecting_the_chosen_take_keeps_the_handoff_and_handoffs_name_their_mode(self):
+        for segment in self.store.data['segments']: self.record(segment)
+        a=self.store.data['segments'][0]
+        self.store.ready_segments(self.store.data['revision'])
+        self.assertEqual(self.store.data['mode'],'segments')
+        self.store.select_segment(a['id'],a['selected'])
+        self.assertEqual(self.store.data['status'],'ready')
+        self.assertTrue((self.store.root/'handoff.json').exists())
+        whole=self.store.create('audio/webm',expected_script=self.store.state()['script'])
+        self.store.chunk(whole['id'],0,b'whole'); self.store.finalize(whole['id'],1); self.store.ready(whole['id'])
+        self.assertEqual(self.store.data['mode'],'whole')
     def test_old_session_migrates_without_changing_whole_take(self):
         take=self.store.create('audio/webm',expected_script=self.store.state()['script'])
         self.store.chunk(take['id'],0,b'legacy'); self.store.finalize(take['id'],1)
@@ -103,8 +114,10 @@ class SegmentProcessingTests(unittest.TestCase):
                     w.setparams((1,2,48000,0,'NONE','not compressed')); w.writeframes(b'\0\0'*(4800*(index+1)))
                 store.chunk(take['id'],0,audio.read_bytes()); store.finalize(take['id'],1)
             store.ready_segments(0)
+            sources=[]
             def copy_audio(source,output,*args):
-                output.mkdir(); target=output/'narration.wav'; shutil.copyfile(source,target); return target
+                sources.append(Path(source))
+                output.mkdir(exist_ok=True); target=output/'narration.wav'; shutil.copyfile(source,target); return target
             out=root/'output'
             with patch.object(p,'prepare',side_effect=copy_audio):
                 target=p.prepare_session(store.root,out)
@@ -112,5 +125,10 @@ class SegmentProcessingTests(unittest.TestCase):
             provenance=json.loads((out/'segments.json').read_text())['segments']
             self.assertEqual([(s['start'],s['end']) for s in provenance],[(0,.1),(.1,.3)])
             self.assertEqual((out/'script.recorded.txt').read_text(),'A\n\nB')
+            # The joined audio that processing.json names as its source stays beside the output.
+            self.assertEqual(sources,[out/'segments.joined.wav'])
+            self.assertTrue(sources[0].is_file())
+            with patch.object(p,'prepare',side_effect=copy_audio), self.assertRaises(FileExistsError):
+                p.prepare_session(store.root,out)
             state=json.loads(store.manifest.read_text()); state['revision']=1; store.manifest.write_text(json.dumps(state))
             with self.assertRaises(ValueError): p.prepare_session(store.root,root/'stale')

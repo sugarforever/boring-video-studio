@@ -75,8 +75,14 @@ const assert = require('node:assert/strict');
     assert.equal(handoff.revision, state.revision);
     assert.deepEqual(handoff.segments.map(s => [s.segment, s.take]), state.segments.filter(s => !s.archived).map(s => [s.id, s.selected]));
     assert.deepEqual(handoff.segments.map(s => s.recorded_text), ['第一段口播。', '第二段口播。']);
+
+    // Listening to the chosen take again keeps the handoff.
+    await page.locator('#menu').click();
+    await page.locator('#takes [data-take]').first().click();
+    await page.waitForTimeout(500);
+    assert.equal(session().status, 'ready', 'listening keeps the handoff');
     assert.deepEqual(errors, []);
-    console.log('PASS: segment navigation, per-segment takes, draft edit after recording, ordered handoff');
+    console.log('PASS: segment navigation, per-segment takes, draft edit after recording, ordered handoff, listening after handoff');
   } catch (error) {
     try { console.error('Session at failure:', JSON.stringify(session(), null, 2)); } catch {}
     throw error;

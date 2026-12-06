@@ -109,7 +109,7 @@ async function refresh() {
   }
   renderSegments(state);
   selected = mode === 'segments' ? segment?.selected : state.selected;
-  handed = state.status === 'ready' ? selected : null;
+  handed = state.status === 'ready' && (state.mode || 'whole') === mode ? selected : null;
   sessionTakes = state.takes.map((take, index) => ({...take, n: index + 1,
     duration: take.id === takeId ? elapsed : undefined}));
   const handle = recover => async take => {
