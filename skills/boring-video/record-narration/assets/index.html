@@ -21,6 +21,7 @@
 </aside>
 <main class="app">
   <div id="script" class="script" tabindex="0" aria-label="口播稿">
+    <div id="segmentNav" class="segment-nav"></div>
     <div id="scriptInner" class="script-inner"><p class="para">正在读取口播稿…</p></div>
   </div>
 
@@ -94,6 +95,9 @@
   <div class="db">
     <p id="lock" class="lock" hidden>录音进行中：阅读设置可随时调整；设备切换、试听和交接需要先停止并保存。</p>
     <div class="sec">
+      <h3 class="sec-h">录制方式</h3>
+      <select id="mode" class="select"><option value="segments">逐段录制</option><option value="whole">整篇录制（兼容旧会话）</option></select>
+      <div id="segmentManager"></div>
       <h3 class="sec-h">阅读</h3>
       <label class="field"><span>靠近镜头</span><input id="readingFocus" type="checkbox" checked></label>
       <label class="field"><span>栏宽</span><input id="readingWidth" class="range" type="range" min="10" max="24" step="1" value="14"><output id="readingWidthOut" class="field-v" for="readingWidth">14 字</output></label>
