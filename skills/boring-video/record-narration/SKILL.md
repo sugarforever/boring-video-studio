@@ -32,7 +32,7 @@ Rerunning this command for the same session reuses its running service and URL w
 
 Give the user the printed browser URL, including its token fragment, and the session path. For preview-only requests, finish at the camera reference’s **Preview ready** gate; the recording and submission steps below apply when recording is requested.
 
-Ask them to choose a microphone, start recording, stop and listen, then select a take and click “使用选中版本，交给 Codex”. The default mode records individual segments; the menu also offers whole-script recording. They can pause/resume or record another version. After saving, they can drag across the waveform and play that selection to inspect short retries. Microphone permission and recording controls belong to the user.
+Ask them to choose a microphone, then record each segment: start, stop and listen, keep a version, and click “按段落顺序交接所选录音” once every segment has one. For a continuous take, they switch the menu to whole-script recording, select a take and click “使用选中版本，交给 Codex”. They can pause/resume or record another version. After saving, they can drag across the waveform and play that selection to inspect short retries. Microphone permission and recording controls belong to the user.
 
 Leave the service running and yield the chat while they record. Explain that they must return and say “录好了，继续处理”; the page saves a handoff file but does not send a chat message. If opening, saving or recording fails, read [recovery.md](references/recovery.md).
 

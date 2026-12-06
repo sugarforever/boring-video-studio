@@ -110,6 +110,8 @@ class Store:
             for segment in self.data['segments']:
                 if segment['archived']:
                     continue
+                if not segment['selected']:
+                    raise ValueError('每段都需要选择完整录音')
                 take = self.take(segment['selected'])
                 if not take['complete'] or take.get('segment') != segment['id']:
                     raise ValueError('每段都需要选择完整录音')
@@ -249,7 +251,8 @@ class Store:
                 take['video'] = take['audio']
             if take.get('segment'):
                 next(s for s in self.data['segments'] if s['id'] == take['segment'])['selected'] = take_id
-            self.data['selected'] = take_id
+            else:
+                self.data['selected'] = take_id
             self.data['status'] = 'recorded'
             self.save()
             return take
@@ -259,6 +262,8 @@ class Store:
             take = self.take(take_id)
             if not take['complete']:
                 raise ValueError('请先完成录音保存')
+            if take.get('segment'):
+                raise ValueError('分段录音请按段落顺序交接')
             self.data.update(status='ready', selected=take_id, audio=take['audio'])
             self.save()
             atomic(self.root / 'handoff.json', json.dumps({

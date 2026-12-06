@@ -59,8 +59,17 @@ class SegmentTests(unittest.TestCase):
         self.store.finalize(take['id'],1)
         self.assertEqual(self.store.take(take['id'])['text'],'重复句')
         with self.assertRaises(FileExistsError): self.store.edit_segments(0,[a])
-        with self.assertRaises(StopIteration): self.store.ready_segments(self.store.data['revision'])
+        with self.assertRaisesRegex(ValueError, '每段'): self.store.ready_segments(self.store.data['revision'])
         with self.assertRaises(ValueError): self.store.select_segment(b['id'],take['id'])
+    def test_segment_and_whole_selections_stay_apart(self):
+        a,b,c=self.store.data['segments']
+        whole=self.store.create('audio/webm',expected_script=self.store.state()['script'])
+        self.store.chunk(whole['id'],0,b'whole'); self.store.finalize(whole['id'],1)
+        segment=self.record(a)
+        self.assertEqual(self.store.data['selected'],whole['id'])
+        with self.assertRaises(ValueError): self.store.ready(segment['id'])
+        self.store.ready(whole['id'])
+        self.assertEqual(json.loads((self.store.root/'handoff.json').read_text())['take'],whole['id'])
     def test_old_session_migrates_without_changing_whole_take(self):
         take=self.store.create('audio/webm',expected_script=self.store.state()['script'])
         self.store.chunk(take['id'],0,b'legacy'); self.store.finalize(take['id'],1)
