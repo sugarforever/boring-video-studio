@@ -66,17 +66,23 @@
       queueMicrotask(() => element.scrollTo({ top: element.scrollHeight }));
   });
 
+  /** The server refused the last send because the provider cannot sign in. */
+  const SIGN_IN_REFUSALS = new Set(["AUTH_REQUIRED", "AUTH_UNREACHABLE"]);
+  let signInRefused = $state(false);
+
   async function send(event: SubmitEvent) {
     event.preventDefault();
     const content = draft.trim();
     if (!content || sending || !conversation) return;
     sending = true;
     error = "";
+    signInRefused = false;
     try {
       await conversation.send(content);
       if (draft.trim() === content) draft = "";
     } catch (e) {
       error = (e as Error).message;
+      signInRefused = SIGN_IN_REFUSALS.has((e as { code?: string }).code ?? "");
     } finally {
       sending = false;
     }
@@ -100,6 +106,11 @@
     const failed = snapshot?.status === "failed";
     await conversation?.selectModel(selection);
     if (failed) switchedAfterFailure = selection.modelId;
+    // A sign-in refusal was about the model just replaced.
+    if (signInRefused) {
+      signInRefused = false;
+      error = "";
+    }
   }
 </script>
 
@@ -116,7 +127,8 @@
     {/if}
   </header>
   {#if snapshot && !connected}<p class="line muted" role="status">Reconnecting — saved messages are kept</p>{/if}
-  {#if snapshot?.status === "failed"}
+  <!-- After a sign-in refusal, the refusal below says what to do; a retry would only be refused again. -->
+  {#if snapshot?.status === "failed" && !signInRefused}
     {#if switchedAfterFailure}
       <p class="error" role="status">The last run failed. Switched to {switchedAfterFailure}. Send a message to try again.</p>
     {:else}

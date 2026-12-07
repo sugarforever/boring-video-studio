@@ -32,7 +32,7 @@ test("剪辑仔: the agent panel keeps one connection while the page refreshes t
   expect(connects).toEqual([]);
 });
 
-test("剪辑仔: after a failed run, switching the model says the next message retries on it", async ({ page, studio }) => {
+test("剪辑仔: after a failed run, the notice follows model switches and sign-in refusals", async ({ page, studio }) => {
   // A model that refuses every chat, so the project's first run fails.
   const refusing = createServer((request, response) => {
     response.writeHead(request.method === "GET" ? 200 : 400, { "content-type": "application/json" });
@@ -47,6 +47,8 @@ test("剪辑仔: after a failed run, switching the model says the next message r
         ...settings.providers,
         { id: "refusing", name: "Refusing", service: "custom", protocol: "openai-completions", authMode: "api_key", apiKey: "x",
           baseUrl: `http://127.0.0.1:${(refusing.address() as AddressInfo).port}/v1`, modelId: "refusing-model" },
+        // Never signed in: a send on it is refused before any run, without calling OpenAI.
+        { id: "codex", name: "OpenAI Codex", service: "openai-codex", authMode: "oauth", modelId: "gpt-6.1-sol" },
       ],
       defaultProviderId: "refusing",
     });
@@ -59,8 +61,22 @@ test("剪辑仔: after a failed run, switching the model says the next message r
     const notice = panel.getByRole("status").filter({ hasText: "The last run failed" });
     await expect(notice).toContainText("pick another in the menu above first", { timeout: 30000 });
 
-    await panel.getByRole("button", { name: "Change model" }).click();
-    await page.getByRole("dialog", { name: "Choose provider and model" }).getByRole("button", { name: "local", exact: true }).click();
+    const pick = async (model: string) => {
+      await panel.getByRole("button", { name: "Change model" }).click();
+      await page.getByRole("dialog", { name: "Choose provider and model" }).getByRole("button", { name: model, exact: true }).click();
+    };
+    await pick("gpt-6.1-sol");
+    await expect(notice).toContainText("Switched to gpt-6.1-sol. Send a message to try again.");
+
+    // A refusal names the provider and what to do, and the notice stops inviting a retry.
+    await panel.getByLabel("Message 剪辑仔").fill("继续");
+    await panel.getByRole("button", { name: "Send" }).click();
+    const refusal = panel.getByRole("alert");
+    await expect(refusal).toHaveText("OpenAI Codex isn't signed in. Sign in under Settings › Providers, or pick another model.");
+    await expect(notice).toBeHidden();
+
+    await pick("local");
+    await expect(refusal).toBeHidden();
     await expect(notice).toContainText("Switched to local. Send a message to try again.");
 
     await panel.getByLabel("Message 剪辑仔").fill("继续");
