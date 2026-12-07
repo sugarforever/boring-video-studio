@@ -38,8 +38,11 @@
   );
   const noSources = new Set<string>();
 
+  // Pages pass a fresh agent object on every refresh; only a different id may
+  // reconnect, or each reconnect reads as activity and refreshes the page again.
+  const id = $derived(conversationId);
   $effect(() => {
-    const stream = new ConversationStream(conversationId, { onsnapshot: (next) => onactivity?.(next) });
+    const stream = new ConversationStream(id, { onsnapshot: (next) => onactivity?.(next) });
     conversation = stream;
     error = "";
     void Promise.all([stream.connect(), api<{ providers: PublicProvider[]; catalog: typeof catalog }>("/api/settings")])
@@ -106,7 +109,7 @@
   </header>
   {#if snapshot && !connected}<p class="line muted" role="status">Reconnecting — saved messages are kept</p>{/if}
   {#if snapshot?.status === "failed"}
-    <p class="error" role="status">The last run failed. Check the model and its sign-in in <a href="/settings/providers">Settings</a>, then send a message.</p>
+    <p class="error" role="status">The last run failed. Pick a working model in the menu above, then send a message. This conversation keeps its own model: the default in <a href="/settings/providers">Settings</a> applies to new ones.</p>
   {:else if snapshot?.status === "interrupted"}
     <p class="notice" role="status">The last run was interrupted. Send a message to continue.</p>
   {/if}
