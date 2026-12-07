@@ -90,8 +90,16 @@
     }
   }
 
+  /** The model picked since the last run failed; the next message runs on it. */
+  let switchedAfterFailure = $state<string>();
+  $effect(() => {
+    if (snapshot?.status !== "failed") switchedAfterFailure = undefined;
+  });
+
   async function selectModel(selection: ProviderSelection) {
+    const failed = snapshot?.status === "failed";
     await conversation?.selectModel(selection);
+    if (failed) switchedAfterFailure = selection.modelId;
   }
 </script>
 
@@ -109,7 +117,11 @@
   </header>
   {#if snapshot && !connected}<p class="line muted" role="status">Reconnecting — saved messages are kept</p>{/if}
   {#if snapshot?.status === "failed"}
-    <p class="error" role="status">The last run failed. Pick a working model in the menu above, then send a message. This conversation keeps its own model: the default in <a href="/settings/providers">Settings</a> applies to new ones.</p>
+    {#if switchedAfterFailure}
+      <p class="error" role="status">The last run failed. Switched to {switchedAfterFailure}. Send a message to try again.</p>
+    {:else}
+      <p class="error" role="status">The last run failed. Send a message to try again; if the model was the cause, pick another in the menu above first. This conversation keeps its own model: the default in <a href="/settings/providers">Settings</a> applies to new ones.</p>
+    {/if}
   {:else if snapshot?.status === "interrupted"}
     <p class="notice" role="status">The last run was interrupted. Send a message to continue.</p>
   {/if}

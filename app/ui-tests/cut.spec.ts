@@ -1,3 +1,5 @@
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { test, expect, MODEL_REPLY } from "./harness";
 
 test("剪辑仔: reachable from the mode switcher, starts at the intake", async ({ page, studio }) => {
@@ -28,4 +30,45 @@ test("剪辑仔: the agent panel keeps one connection while the page refreshes t
   connects.length = 0;
   await page.waitForTimeout(5000);
   expect(connects).toEqual([]);
+});
+
+test("剪辑仔: after a failed run, switching the model says the next message retries on it", async ({ page, studio }) => {
+  // A model that refuses every chat, so the project's first run fails.
+  const refusing = createServer((request, response) => {
+    response.writeHead(request.method === "GET" ? 200 : 400, { "content-type": "application/json" });
+    response.end(JSON.stringify(request.method === "GET" ? { data: [{ id: "refusing-model", created: 1 }] } : { error: { message: "refused" } }));
+  });
+  await new Promise<void>((done) => refusing.listen(0, "127.0.0.1", done));
+  try {
+    const post = (path: string, data: unknown) => page.request.post(`${studio.origin}${path}`, { headers: { origin: studio.origin }, data });
+    const settings = await (await page.request.get(`${studio.origin}/api/settings`)).json();
+    const saved = await post("/api/settings", {
+      providers: [
+        ...settings.providers,
+        { id: "refusing", name: "Refusing", service: "custom", protocol: "openai-completions", authMode: "api_key", apiKey: "x",
+          baseUrl: `http://127.0.0.1:${(refusing.address() as AddressInfo).port}/v1`, modelId: "refusing-model" },
+      ],
+      defaultProviderId: "refusing",
+    });
+    expect(saved.ok(), await saved.text()).toBe(true);
+    const { id } = await (await post("/api/cut/sessions", {
+      title: "Failed first run", brief: "test", aspectRatio: "16:9", length: "", sources: ["https://example.com/a.mp4"],
+    })).json();
+    await page.goto(`${studio.origin}/cut?project=${id}`);
+    const panel = page.getByRole("complementary", { name: "剪辑仔 assistant" });
+    const notice = panel.getByRole("status").filter({ hasText: "The last run failed" });
+    await expect(notice).toContainText("pick another in the menu above first", { timeout: 30000 });
+
+    await panel.getByRole("button", { name: "Change model" }).click();
+    await page.getByRole("dialog", { name: "Choose provider and model" }).getByRole("button", { name: "local", exact: true }).click();
+    await expect(notice).toContainText("Switched to local. Send a message to try again.");
+
+    await panel.getByLabel("Message 剪辑仔").fill("继续");
+    await panel.getByRole("button", { name: "Send" }).click();
+    await expect(panel.getByText(MODEL_REPLY)).toBeVisible();
+    await expect(notice).toBeHidden();
+  } finally {
+    refusing.closeAllConnections();
+    await new Promise((done) => refusing.close(done));
+  }
 });
