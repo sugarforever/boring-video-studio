@@ -12,6 +12,7 @@ import {
   runtimeProvider,
   runtimeCredentialStore,
   runtimeAuthContext,
+  checkSignIn,
 } from "./provider";
 import { createModels } from "@earendil-works/pi-ai/models";
 import {
@@ -40,6 +41,8 @@ const InputReceipts = defineDoc({
 });
 const fingerprint = (value: string) => createHash("sha256").update(value).digest("hex");
 export type ChatEndpointConfig = {
+  /** The provider's name, for messages about it. */
+  name?: string;
   baseUrl: string;
   apiKey: string;
   modelId: string;
@@ -343,26 +346,8 @@ export async function openAgentSession(
               context,
             );
           }
-          if (
-            endpoint.service &&
-            endpoint.service !== "custom" &&
-            !["running", "cancelling"].includes(snapshot().status)
-          ) {
-            try {
-              if (
-                !(await models.getAuth("chat", {
-                  signal: AbortSignal.timeout(30000),
-                }))
-              )
-                throw Error("Not configured");
-            } catch {
-              throw new ApiError(
-                401,
-                "AUTH_REQUIRED",
-                "Connect this provider in Settings before sending",
-              );
-            }
-          }
+          if (!["running", "cancelling"].includes(snapshot().status))
+            await checkSignIn(models, endpoint);
           if (
             toolOptions.loadSkillContext &&
             !["running", "cancelling"].includes(snapshot().status)
