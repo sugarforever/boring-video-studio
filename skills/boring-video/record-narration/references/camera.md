@@ -8,7 +8,7 @@ Have the user enable “摄像头” and select a device in the bottom toolbar. 
 
 The default “靠近镜头” view keeps roughly three lines near the top-center lens position. Adjust “栏宽” to reduce horizontal eye movement, or turn this view off for the full script. Font and scrolling controls apply to both views.
 
-The preview supports dragging and keyboard arrows when focused. Ratio, centering, layering and visibility controls are in the bottom toolbar. “摄像头居中” aligns it beneath the laptop lens. “文字置顶” places it under readable, translucent text; turn that option off temporarily to drag a covered preview. The camera icon changes visibility only; turning off “摄像头” releases the preview stream.
+The preview supports dragging and keyboard arrows when focused. Ratio, layering and visibility controls are in the bottom toolbar. “文字置顶” places the preview under readable, translucent text; turn that option off temporarily to drag a covered preview. The camera icon changes visibility only. Turning off “摄像头” releases the preview stream.
 
 Reading and preview preferences are saved locally and affect neither original footage nor exported composition. Only the live preview is mirrored; the original keeps its camera orientation and dimensions.
 

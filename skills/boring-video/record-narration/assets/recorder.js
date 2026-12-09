@@ -58,7 +58,6 @@ function controls() {
   $('cameraEnabled').disabled = busy || active;
   $('camera').disabled = busy || active || !$('cameraEnabled').checked;
   $('cameraAspect').disabled = !$('cameraEnabled').checked;
-  $('cameraCenter').disabled = !$('cameraEnabled').checked;
   $('cameraBehind').disabled = !$('cameraEnabled').checked;
   waveform.setOptions({interact: !busy && !active});
   $('playSelection').disabled = busy || active || !activeRegion;
