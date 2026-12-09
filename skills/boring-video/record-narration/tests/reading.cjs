@@ -20,7 +20,11 @@ const assert = require('node:assert/strict');
     browser = await chromium.launch({channel: 'chrome', headless: true, args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream']});
     const page = await browser.newPage({viewport: {width: 1400, height: 1000}});
     // These flows cover whole-script takes; segments.cjs covers the default segment mode.
-    await page.addInitScript(() => localStorage.getItem('narration-mode') || localStorage.setItem('narration-mode', 'whole'));
+    await page.addInitScript(() => {
+      if (localStorage.getItem('narration-mode')) return;
+      localStorage.setItem('narration-mode', 'whole');
+      localStorage.setItem('narration-camera-layout', JSON.stringify({x: 580, y: 80, centered: true}));
+    });
     page.setDefaultTimeout(10000);
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
@@ -64,7 +68,7 @@ const assert = require('node:assert/strict');
     await page.locator('#camera').selectOption(device);
     await page.waitForFunction(() => document.querySelector('#cameraPreview').srcObject && document.querySelector('#cameraPreview').srcObject !== window.firstPreview);
     assert.equal(await page.evaluate(() => window.firstPreview.getTracks().every(t => t.readyState === 'ended')), true);
-    for (const id of ['camera', 'cameraAspect', 'cameraCenter', 'cameraBehind', 'mic']) {
+    for (const id of ['camera', 'cameraAspect', 'cameraBehind', 'mic']) {
       assert.equal(await page.locator('#' + id).evaluate(el => !!el.closest('#bar')), true);
     }
 
@@ -86,15 +90,19 @@ const assert = require('node:assert/strict');
     await page.locator('#toggleCameraPreview').click();
     assert.equal(await page.locator('#cameraMonitor').isVisible(), true);
     assert.equal(await page.evaluate(() => document.querySelector('#cameraPreview').srcObject === window.originalStream), true);
-    await page.locator('#cameraCenter').click();
-    await page.locator('#cameraBehind').check();
     const monitor = await page.locator('#cameraMonitor').boundingBox();
-    assert.ok(Math.abs(monitor.x + monitor.width/2 - 700) < 2);
+    assert.ok(monitor.x > 1000, 'old centered preference uses the default position');
+    await page.mouse.move(monitor.x + 10, monitor.y + 20);
+    await page.mouse.down();
+    await page.mouse.move(700 - monitor.width / 2 + 10, monitor.y + 20, {steps: 5});
+    await page.mouse.up();
+    const moved = await page.locator('#cameraMonitor').boundingBox();
+    assert.ok(Math.abs(moved.x + moved.width / 2 - 700) < 2, 'preview moves by direct drag');
     const onTop = await page.evaluate(() => {
       const box = document.querySelector('#cameraMonitor').getBoundingClientRect();
       return !!document.elementFromPoint(box.x + box.width/2, box.y + 30)?.closest('#script');
     });
-    assert.equal(onTop, true, 'reading text stays above centered camera');
+    assert.equal(onTop, true, 'reading text stays above the moved preview');
     if (process.env.READING_SCREENSHOT) await page.screenshot({path: process.env.READING_SCREENSHOT});
     await page.locator('#cameraBehind').uncheck();
     assert.equal(await page.evaluate(() => {
