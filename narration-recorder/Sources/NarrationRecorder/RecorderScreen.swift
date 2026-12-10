@@ -151,13 +151,29 @@ struct RecorderScreen: View {
                     Spacer()
                     ToolbarButton(title: "Back", symbol: "arrow.uturn.backward") { model.dismissPlayback() }
                 }
+                if let edit = model.edits[take.id] {
+                    Picker("Playback version", selection: Binding(
+                        get: { model.previewEdited }, set: { model.playVariant(edited: $0) }
+                    )) {
+                        Text("Original").tag(false)
+                        Text("Edited").tag(true)
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.segmented)
+                    if model.previewEdited, edit.cutCount == 0 {
+                        Text("No automatic cuts")
+                            .font(.system(size: 12))
+                            .foregroundStyle(muted)
+                    }
+                }
                 if take.mode == .video {
                     RecordedVideoView(player: player)
                         .background(ink)
                         .frame(minHeight: 125, maxHeight: .infinity)
                 } else {
-                    AudioReview(player: player, durationMs: take.durationMs)
-                        .id(take.id)
+                    AudioReview(player: player, durationMs: model.previewEdited
+                        ? model.edits[take.id]?.durationMs ?? take.durationMs : take.durationMs)
+                        .id(player)
                         .frame(height: 124)
                 }
             } else if capture.previewing {
@@ -249,7 +265,7 @@ struct RecorderScreen: View {
                         .foregroundStyle(model.selected?.id == take.id ? signal : muted)
                     Text("Take \(number)")
                         .font(.system(size: 13, weight: .medium))
-                    Text(take.mode == .video ? "Video" : "Audio")
+                    Text(model.editingTakeIDs.contains(take.id) ? "Editing…" : take.mode == .video ? "Video" : "Audio")
                         .font(.system(size: 12))
                         .foregroundStyle(muted)
                 }
@@ -313,7 +329,7 @@ struct RecorderScreen: View {
                                   symbol: model.manifest == nil ? "arrow.up.right" : "doc.text") {
                         if model.manifest == nil { model.submit() } else { model.revealSession() }
                     }
-                    .disabled(model.busy)
+                    .disabled(model.busy || (model.manifest == nil && model.selectedIsEditing))
                 }
                 Button {
                     Task { await model.start() }

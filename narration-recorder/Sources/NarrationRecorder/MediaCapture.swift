@@ -5,11 +5,16 @@ import OSLog
 import RecorderCore
 import Speech
 
+struct CapturedMedia: Sendable {
+    let durationMs: Int
+    let hasSourceTiming: Bool
+}
+
 @MainActor
 final class MediaCapture: NSObject, ObservableObject {
     var session: AVCaptureSession { worker.session }
     @Published private(set) var previewing = false
-    var onFinish: ((Result<Int, Error>) -> Void)?
+    var onFinish: ((Result<CapturedMedia, Error>) -> Void)?
 
     private let worker = CaptureWorker()
     private var previewRequest: UUID?
@@ -18,7 +23,7 @@ final class MediaCapture: NSObject, ObservableObject {
     private var capturingVideo = false
     private var recordingSubmitted = false
     private var stopRequested = false
-    private var earlyFinish: (Result<Int, Error>, Bool)?
+    private var earlyFinish: (Result<CapturedMedia, Error>, Bool)?
 
     func preparePreview() async throws {
         guard recordingID == nil, previewRequest == nil else { throw CaptureError.busy }
@@ -110,7 +115,7 @@ final class MediaCapture: NSObject, ObservableObject {
         guard granted else { throw CaptureError.permission(type == .video ? "Camera" : "Microphone") }
     }
 
-    private func receivedFinish(id: UUID, result: Result<Int, Error>, restoringPreview: Bool) {
+    private func receivedFinish(id: UUID, result: Result<CapturedMedia, Error>, restoringPreview: Bool) {
         guard recordingID == id else { return }
         guard recordingSubmitted else {
             earlyFinish = (result, restoringPreview)
@@ -119,7 +124,7 @@ final class MediaCapture: NSObject, ObservableObject {
         finish(result: result, restoringPreview: restoringPreview)
     }
 
-    private func finish(result: Result<Int, Error>, restoringPreview: Bool) {
+    private func finish(result: Result<CapturedMedia, Error>, restoringPreview: Bool) {
         recordingID = nil
         recordingSubmitted = false
         capturingVideo = false
@@ -149,9 +154,13 @@ private final class CaptureWorker: @unchecked Sendable {
         let id: UUID
         let video: Bool
         let delegate: FileDelegate
-        let complete: @Sendable (Result<Int, Error>, Bool) -> Void
+        let complete: @Sendable (Result<CapturedMedia, Error>, Bool) -> Void
         var stopping = false
         var paused = false
+        var startPTS: CMTime?
+        var usedUntimedAudio = false
+        var wasPaused = false
+        var preRollPTS: CMTime?
     }
 
     init() {
@@ -192,7 +201,7 @@ private final class CaptureWorker: @unchecked Sendable {
         id: UUID,
         video: Bool,
         url: URL,
-        complete: @escaping @Sendable (Result<Int, Error>, Bool) -> Void
+        complete: @escaping @Sendable (Result<CapturedMedia, Error>, Bool) -> Void
     ) async throws -> AsyncStream<AnalyzerInput>? {
         try await onQueue { worker in
             guard worker.recording == nil else { throw CaptureError.busy }
@@ -213,9 +222,22 @@ private final class CaptureWorker: @unchecked Sendable {
                 fileOutput = AVCaptureAudioFileOutput()
             }
 
-            let tap = PromptAudioTap { [weak worker] in
-                guard let worker, let recording = worker.recording, recording.id == id else { return false }
-                return !recording.paused && !recording.stopping && worker.output?.isRecording == true
+            let tap = PromptAudioTap { [weak worker] presentationTime in
+                guard let worker, let recording = worker.recording, recording.id == id,
+                      !recording.paused, !recording.stopping, worker.output?.isRecording == true
+                else { return nil }
+                guard let start = recording.startPTS, !recording.usedUntimedAudio else {
+                    // A missing file start timestamp still allows follow-along without source-time edits.
+                    if !recording.usedUntimedAudio {
+                        let first = recording.preRollPTS ?? presentationTime
+                        worker.recording?.preRollPTS = first
+                        if (presentationTime - first).seconds < 0.25 { return nil }
+                        worker.recording?.usedUntimedAudio = true
+                    }
+                    return .invalid
+                }
+                let time = presentationTime - start
+                return time.isNumeric && time >= .zero ? time : nil
             }
             do {
                 try worker.configure(video: video, audio: true, output: fileOutput, speech: tap)
@@ -244,9 +266,15 @@ private final class CaptureWorker: @unchecked Sendable {
                 throw error
             }
 
-            let delegate = FileDelegate { [weak worker] url, error in
+            let delegate = FileDelegate(start: { [weak worker] time in
+                guard let worker else { return }
+                worker.queue.async {
+                    guard worker.recording?.id == id else { return }
+                    worker.recording?.startPTS = time.isNumeric ? time : nil
+                }
+            }, finish: { [weak worker] url, error in
                 worker?.fileFinished(id: id, url: url, error: error)
-            }
+            })
             worker.recording = ActiveRecording(id: id, video: video, delegate: delegate, complete: complete)
             if let audio = fileOutput as? AVCaptureAudioFileOutput {
                 audio.startRecording(to: url, outputFileType: .wav, recordingDelegate: delegate)
@@ -264,6 +292,7 @@ private final class CaptureWorker: @unchecked Sendable {
             guard let recording = self.recording, !recording.stopping, recording.paused != paused else { return }
             self.recording?.paused = paused
             if paused {
+                self.recording?.wasPaused = true
                 self.output?.pauseRecording()
             } else {
                 self.output?.resumeRecording()
@@ -365,7 +394,7 @@ private final class CaptureWorker: @unchecked Sendable {
             guard let recording = self.recording, recording.id == id else { return }
             let restoringPreview = self.restorePreview()
             Task {
-                let result: Result<Int, Error>
+                let result: Result<CapturedMedia, Error>
                 do {
                     if let error = error as NSError?,
                        error.userInfo[AVErrorRecordingSuccessfullyFinishedKey] as? Bool != true {
@@ -374,7 +403,10 @@ private final class CaptureWorker: @unchecked Sendable {
                         throw failure
                     }
                     let duration = try await Self.recordedDuration(url: url, video: recording.video)
-                    result = .success(duration)
+                    result = .success(CapturedMedia(
+                        durationMs: duration,
+                        hasSourceTiming: recording.startPTS != nil && !recording.usedUntimedAudio && !recording.wasPaused
+                    ))
                 } catch {
                     result = .failure(error)
                 }
@@ -411,10 +443,19 @@ private final class CaptureWorker: @unchecked Sendable {
 }
 
 private final class FileDelegate: NSObject, AVCaptureFileOutputRecordingDelegate, Sendable {
+    private let start: @Sendable (CMTime) -> Void
     private let finish: @Sendable (URL, Error?) -> Void
 
-    init(finish: @escaping @Sendable (URL, Error?) -> Void) {
+    init(start: @escaping @Sendable (CMTime) -> Void, finish: @escaping @Sendable (URL, Error?) -> Void) {
+        self.start = start
         self.finish = finish
+    }
+
+    func fileOutput(
+        _ output: AVCaptureFileOutput, didStartRecordingTo fileURL: URL,
+        startPTS: CMTime, from connections: [AVCaptureConnection]
+    ) {
+        start(startPTS)
     }
 
     func fileOutput(

@@ -22,6 +22,7 @@ final class RecorderModel: ObservableObject {
         let script: String
         let temporary: URL
         let final: URL
+        let journal: SegmentJournal
     }
 
     let capture = MediaCapture()
@@ -32,6 +33,9 @@ final class RecorderModel: ObservableObject {
     @Published private(set) var takes: [RecordingTake] = []
     @Published private(set) var selected: RecordingTake?
     @Published private(set) var previewTake: RecordingTake?
+    @Published private(set) var edits: [String: EditedTake] = [:]
+    @Published private(set) var editingTakeIDs: Set<String> = []
+    @Published private(set) var previewEdited = false
     @Published private(set) var player: AVPlayer?
     @Published private(set) var manifest: URL?
     @Published private(set) var alertText: String?
@@ -58,6 +62,10 @@ final class RecorderModel: ObservableObject {
 
     var busy: Bool {
         [.preparing, .recording, .paused, .saving].contains(phase)
+    }
+
+    var selectedIsEditing: Bool {
+        selected.map { editingTakeIDs.contains($0.id) } ?? false
     }
 
     var canStart: Bool {
@@ -189,6 +197,7 @@ final class RecorderModel: ObservableObject {
         workspace = nil
         draft = ""
         takes = []
+        edits = [:]
         selected = nil
         manifest = nil
         phase = .idle
@@ -241,9 +250,12 @@ final class RecorderModel: ObservableObject {
             let final = try current.makeTakeURL(id: id, mode: mode)
             let temporary = final.deletingLastPathComponent()
                 .appendingPathComponent("capture-\(UUID().uuidString)").appendingPathExtension(final.pathExtension)
-            let recording = ActiveTake(id: id, store: current, mode: mode, script: draft, temporary: temporary, final: final)
+            let progress = PromptProgress(script: draft)
+            let journal = SegmentJournal(directory: final.deletingLastPathComponent(), cues: progress.cues)
+            let recording = ActiveTake(
+                id: id, store: current, mode: mode, script: draft, temporary: temporary, final: final, journal: journal
+            )
             activeTake = recording
-            let progress = PromptProgress(script: recording.script)
             promptProgress = progress.cues.isEmpty ? nil : progress
             confirmedPrompt = promptProgress
             latestPrompt = nil
@@ -292,7 +304,7 @@ final class RecorderModel: ObservableObject {
         guard phase == .recording || phase == .paused else { return }
         accumulate()
         phase = .saving
-        promptTask?.cancel()
+        if promptState != .ready { promptTask?.cancel() }
         capture.stop()
     }
 
@@ -303,25 +315,33 @@ final class RecorderModel: ObservableObject {
             try refresh()
             phase = manifest != nil ? .submitted : .review
             if !listen { dismissPlayback(); return }
-            let url = store.directory.appendingPathComponent(take.media)
-            let player = AVPlayer(url: url)
-            self.player?.pause()
-            self.player = player
             previewTake = take
-            player.play()
+            playVariant(edited: edits[take.id] != nil)
         } catch { report(error) }
+    }
+
+    func playVariant(edited: Bool) {
+        guard let store, let take = previewTake else { return }
+        let edit = edited ? edits[take.id] : nil
+        let url = store.directory.appendingPathComponent(edit?.media ?? take.media)
+        player?.pause()
+        previewEdited = edit != nil
+        let next = AVPlayer(url: url)
+        player = next
+        next.play()
     }
 
     func dismissPlayback() {
         player?.pause()
         player = nil
         previewTake = nil
+        previewEdited = false
     }
 
     func submit() {
-        guard !busy, let store, selected != nil else { return }
+        guard !busy, !selectedIsEditing, let store, let selected else { return }
         do {
-            manifest = try store.submit()
+            manifest = try store.submit(useEdited: edits[selected.id] != nil)
             phase = .submitted
             alertText = nil
         } catch { report(error) }
@@ -356,6 +376,9 @@ final class RecorderModel: ObservableObject {
         guard let store else { return }
         let state = try store.state()
         takes = state.takes
+        edits = Dictionary(uniqueKeysWithValues: takes.compactMap { take in
+            (try? store.editedTake(id: take.id)).map { (take.id, $0) }
+        })
         selected = takes.first { $0.id == state.selectedTakeId }
         manifest = state.manifestPath.map { store.directory.appendingPathComponent($0) }
     }
@@ -365,23 +388,79 @@ final class RecorderModel: ObservableObject {
         startedAt = nil
     }
 
-    private func finish(_ result: Result<Int, Error>) {
-        guard let activeTake else { return }
-        self.activeTake = nil
-        endPrompt()
+    private func finish(_ result: Result<CapturedMedia, Error>) {
+        guard let take = activeTake else { return }
         accumulate()
+        phase = .saving
         do {
-            let duration = try result.get()
-            try FileManager.default.moveItem(at: activeTake.temporary, to: activeTake.final)
-            try activeTake.store.completeTake(id: activeTake.id, mode: activeTake.mode, durationMs: duration, script: activeTake.script)
+            let media = try result.get()
+            try FileManager.default.moveItem(at: take.temporary, to: take.final)
+            try take.store.completeTake(id: take.id, mode: take.mode, durationMs: media.durationMs, script: take.script)
             try refresh()
-            elapsed = Double(duration) / 1000
-            phase = .review
+            elapsed = Double(media.durationMs) / 1000
+            editingTakeIDs.insert(take.id)
+            if let speech = promptTask {
+                // Capture has closed the stream. Give Speech a bounded window to flush the last paragraph.
+                let timeout = Task {
+                    try await Task.sleep(for: .seconds(3))
+                    self.finalizeCapture(take, media: media)
+                }
+                Task {
+                    await speech.value
+                    timeout.cancel()
+                    self.finalizeCapture(take, media: media)
+                }
+            } else {
+                finalizeCapture(take, media: media)
+            }
         } catch {
-            try? activeTake.store.setPhase(.failed, failure: error.localizedDescription)
+            activeTake = nil
+            endPrompt()
+            try? take.store.setPhase(.failed, failure: error.localizedDescription)
             try? refresh()
             phase = takes.isEmpty ? .idle : .review
             report(error)
+        }
+    }
+
+    private func finalizeCapture(_ take: ActiveTake, media: CapturedMedia) {
+        guard activeTake?.id == take.id else { return }
+        activeTake = nil
+        endPrompt()
+        phase = .review
+        prepareEdit(for: take, media: media)
+    }
+
+    private func prepareEdit(for take: ActiveTake, media: CapturedMedia) {
+        let work = Task.detached(priority: .utility) {
+            let timeline = try await take.journal.finish(durationMs: media.durationMs, sourceTiming: media.hasSourceTiming)
+            let output = take.final.deletingLastPathComponent()
+                .appendingPathComponent("edited-\(UUID().uuidString.lowercased())")
+                .appendingPathExtension(take.final.pathExtension)
+            do {
+                let duration = try await EditedMedia.export(
+                    original: take.final, output: output, mode: take.mode, timeline: timeline
+                )
+                try take.store.publishEditedTake(
+                    id: take.id, file: output, durationMs: duration, cutCount: timeline.appliedCutCount
+                )
+            } catch {
+                try? FileManager.default.removeItem(at: output)
+                throw error
+            }
+        }
+        Task {
+            defer { editingTakeIDs.remove(take.id) }
+            do {
+                try await work.value
+                if store?.directory == take.store.directory, let edit = try take.store.editedTake(id: take.id) {
+                    edits[take.id] = edit
+                }
+            } catch {
+                if store?.directory == take.store.directory {
+                    alertText = "Could not prepare the edited version. The original is available. \(error.localizedDescription)"
+                }
+            }
         }
     }
 
@@ -406,13 +485,17 @@ final class RecorderModel: ObservableObject {
     }
 
     private func receivePrompt(_ update: PromptSpeech.Update, takeID: String) {
-        guard activeTake?.id == takeID, phase == .recording || phase == .paused else { return }
+        guard let take = activeTake, take.id == takeID,
+              phase == .recording || phase == .paused || phase == .saving else { return }
         switch update {
         case .ready: promptState = .ready
-        case let .transcript(text, isFinal):
+        case let .transcript(text, isFinal, timing):
             guard var progress = confirmedPrompt else { return }
-            progress.receive(text, isFinal: isFinal)
-            if isFinal { confirmedPrompt = progress }
+            progress.receive(text, isFinal: isFinal, timing: timing)
+            if isFinal {
+                confirmedPrompt = progress
+                take.journal.append(text: text, timing: timing, events: progress.events)
+            }
             latestPrompt = progress
             if phase == .recording { showPrompt(progress) }
         }

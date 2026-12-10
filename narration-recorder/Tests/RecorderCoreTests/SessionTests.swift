@@ -113,6 +113,32 @@ final class SessionTests: XCTestCase {
         XCTAssertEqual(takes?.compactMap { $0.mediaURL?.pathExtension }, ["wav", "mov"])
     }
 
+    func testEditedHandoffIncludesOriginalAndTimeline() throws {
+        let workspace = try makeWorkspace()
+        let store = try SessionStore.prepare(request: makeRequest(), workspace: workspace)
+        try completeTake("first", script: "第一遍", in: store)
+        let original = try XCTUnwrap(try store.state().takes.first)
+        let folder = store.directory.appendingPathComponent(original.media).deletingLastPathComponent()
+        let edited = folder.appendingPathComponent("edited-test.wav")
+        try Data([4, 5]).write(to: edited)
+        try Data([1]).write(to: folder.appendingPathComponent("segment-timeline.json"))
+        try Data([2]).write(to: folder.appendingPathComponent("transcript.jsonl"))
+        try store.publishEditedTake(id: original.id, file: edited, durationMs: 125, cutCount: 1)
+        let manifestURL = try store.submit(useEdited: true)
+
+        let reopened = try SessionStore(requestURL: store.requestURL)
+        let delivered = try XCTUnwrap(try reopened.snapshot().handoff?.selections.first)
+        XCTAssertEqual(delivered.media, "takes/first/edited-test.wav")
+        XCTAssertEqual(delivered.originalMedia, original.media)
+        XCTAssertEqual(delivered.editTimeline, "takes/first/segment-timeline.json")
+        XCTAssertEqual(delivered.timedTranscript, "takes/first/transcript.jsonl")
+        XCTAssertEqual(delivered.durationMs, 125)
+        XCTAssertEqual(try reopened.submit(), manifestURL)
+        let library = try XCTUnwrap(RecordingLibrary.scan(workspaces: [workspace]).projects.first?.takes.first)
+        XCTAssertEqual(library.editedMediaURL, edited)
+        XCTAssertEqual(library.editedDurationMs, 125)
+    }
+
     func testMaterialRemovedAfterSubmissionIsReportedAsFailed() throws {
         let workspace = try makeWorkspace()
         let store = try SessionStore.prepare(request: makeRequest(), workspace: workspace)

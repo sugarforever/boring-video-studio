@@ -138,6 +138,7 @@ private struct RecordedProjectDetail: View {
     let project: RecordedProject
     @State private var takeID: String
     @State private var showOriginal = false
+    @State private var playOriginal = false
     @State private var player: AVPlayer?
 
     init(project: RecordedProject) {
@@ -175,33 +176,47 @@ private struct RecordedProjectDetail: View {
         }
         .onChange(of: take?.id) { stopPlayback() }
         .onChange(of: take?.mediaURL) { stopPlayback() }
+        .onChange(of: take?.editedMediaURL) { stopPlayback() }
+        .onChange(of: playOriginal) { stopPlayback() }
         .onDisappear { stopPlayback() }
     }
 
     private func media(for take: LibraryTake) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
+        let edited = !playOriginal && take.editedMediaURL != nil
+        let duration = edited ? take.editedDurationMs ?? take.durationMs : take.durationMs
+        let url = edited ? take.editedMediaURL : take.mediaURL
+        return VStack(alignment: .leading, spacing: 10) {
             Picker("Takes", selection: $takeID) {
                 ForEach(Array(project.takes.enumerated()), id: \.element.id) { index, version in
                     Text("Take \(index + 1)").tag(version.id)
                 }
             }
             .fixedSize()
+            if take.editedMediaURL != nil {
+                Picker("Playback version", selection: $playOriginal) {
+                    Text("Original").tag(true)
+                    Text("Edited").tag(false)
+                }
+                .labelsHidden()
+                .pickerStyle(.segmented)
+                .fixedSize()
+            }
             HStack(spacing: 8) {
                 Text(take.mode == .video ? "MOV · Video and audio" : "WAV · Audio")
                 Text("·").accessibilityHidden(true)
-                Text(displayDuration(take.durationMs)).monospacedDigit()
+                Text(displayDuration(duration)).monospacedDigit()
                 Text("·").accessibilityHidden(true)
                 Text(recordingDate(take.recordedAt)).monospacedDigit()
             }
             .font(.system(size: 12))
             .foregroundStyle(muted)
-            if let url = take.mediaURL {
+            if let url {
                 if let player {
                     if take.mode == .video {
                         RecordedVideoView(player: player)
                             .frame(height: 245)
                     } else {
-                        AudioReview(player: player, durationMs: take.durationMs)
+                        AudioReview(player: player, durationMs: duration)
                             .frame(height: 115)
                     }
                 }

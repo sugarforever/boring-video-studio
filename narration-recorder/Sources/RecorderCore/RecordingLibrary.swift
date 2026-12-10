@@ -6,6 +6,8 @@ public struct LibraryTake: Identifiable, Sendable {
     public let durationMs: Int
     public let recordedAt: Date?
     public let mediaURL: URL?
+    public let editedMediaURL: URL?
+    public let editedDurationMs: Int?
     let scriptURL: URL?
 
     public func scriptText() throws -> String {

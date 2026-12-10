@@ -1,20 +1,21 @@
 @preconcurrency import AVFoundation
 import Foundation
 import Speech
+import RecorderCore
 
 /// Copies each microphone sample before passing it off the capture queue.
 final class PromptAudioTap: NSObject, AVCaptureAudioDataOutputSampleBufferDelegate, Sendable {
     let stream: AsyncStream<AnalyzerInput>
     private let continuation: AsyncStream<AnalyzerInput>.Continuation
-    private let isRecording: @Sendable () -> Bool
+    private let sourceTime: @Sendable (CMTime) -> CMTime?
 
-    init(isRecording: @escaping @Sendable () -> Bool) {
+    init(sourceTime: @escaping @Sendable (CMTime) -> CMTime?) {
         (stream, continuation) = AsyncStream.makeStream(bufferingPolicy: .bufferingNewest(256))
-        self.isRecording = isRecording
+        self.sourceTime = sourceTime
     }
 
     func captureOutput(_ output: AVCaptureOutput, didOutput sample: CMSampleBuffer, from connection: AVCaptureConnection) {
-        guard isRecording(), let description = sample.formatDescription,
+        guard let time = sourceTime(sample.presentationTimeStamp), let description = sample.formatDescription,
               let count = Int32(exactly: sample.numSamples), count > 0,
               let buffer = AVAudioPCMBuffer(
                 pcmFormat: AVAudioFormat(cmAudioFormatDescription: description), frameCapacity: AVAudioFrameCount(count)
@@ -24,7 +25,7 @@ final class PromptAudioTap: NSObject, AVCaptureAudioDataOutputSampleBufferDelega
         guard CMSampleBufferCopyPCMDataIntoAudioBufferList(
             sample, at: 0, frameCount: count, into: buffer.mutableAudioBufferList
         ) == noErr else { return }
-        continuation.yield(AnalyzerInput(buffer: buffer))
+        continuation.yield(AnalyzerInput(buffer: buffer, bufferStartTime: time.isNumeric ? time : nil))
     }
 
     func finish() { continuation.finish() }
@@ -33,7 +34,7 @@ final class PromptAudioTap: NSObject, AVCaptureAudioDataOutputSampleBufferDelega
 enum PromptSpeech {
     enum Update: Sendable {
         case ready
-        case transcript(String, isFinal: Bool)
+        case transcript(String, isFinal: Bool, timing: [PromptProgress.TimedText])
     }
 
     enum Unavailable: Error {
@@ -45,11 +46,27 @@ enum PromptSpeech {
         audio: AsyncStream<AnalyzerInput>,
         update: @escaping @MainActor @Sendable (Update) -> Void
     ) async throws {
-        guard SpeechTranscriber.isAvailable,
-              let supportedLocale = await SpeechTranscriber.supportedLocale(equivalentTo: locale)
-        else { throw Unavailable.language }
+        if let supported = await DictationTranscriber.supportedLocale(equivalentTo: locale) {
+            // Frequent finalization preserves restarts and gives the planner stable paragraph updates.
+            let transcriber = DictationTranscriber(
+                locale: supported, contentHints: [], transcriptionOptions: [.punctuation],
+                reportingOptions: [.volatileResults, .frequentFinalization], attributeOptions: [.audioTimeRange]
+            )
+            try await analyze(transcriber, audio: audio, update: update)
+        } else if SpeechTranscriber.isAvailable,
+                  let supported = await SpeechTranscriber.supportedLocale(equivalentTo: locale) {
+            let transcriber = SpeechTranscriber(locale: supported, preset: .timeIndexedProgressiveTranscription)
+            try await analyze(transcriber, audio: audio, update: update)
+        } else {
+            throw Unavailable.language
+        }
+    }
 
-        let transcriber = SpeechTranscriber(locale: supportedLocale, preset: .timeIndexedProgressiveTranscription)
+    private static func analyze<Module: SpeechModule>(
+        _ transcriber: Module,
+        audio: AsyncStream<AnalyzerInput>,
+        update: @escaping @MainActor @Sendable (Update) -> Void
+    ) async throws where Module.Results.Element: RecognizedText {
         if let assets = try await AssetInventory.assetInstallationRequest(supporting: [transcriber]) {
             try await assets.downloadAndInstall()
         }
@@ -61,9 +78,7 @@ enum PromptSpeech {
         try await analyzer.prepareToAnalyze(in: format)
         try Task.checkCancellation()
         let conversion = PromptAudioConversion(format: format)
-        let input = audio.compactMap { sample in
-            try conversion.convert(sample).map { AnalyzerInput(buffer: $0) }
-        }
+        let input = audio.compactMap { try conversion.convert($0) }
 
         try await withTaskCancellationHandler {
             try await withThrowingTaskGroup(of: Void.self) { group in
@@ -77,7 +92,16 @@ enum PromptSpeech {
                 group.addTask {
                     await update(.ready)
                     for try await result in transcriber.results {
-                        await update(.transcript(String(result.text.characters), isFinal: result.isFinal))
+                        let timing: [PromptProgress.TimedText] = result.isFinal ? result.text.runs.map { run in
+                            let span = run.audioTimeRange.flatMap { time -> PromptProgress.CaptureSpan? in
+                                guard let start = Int(exactly: (time.start.seconds * 1000).rounded()),
+                                      let end = Int(exactly: (time.end.seconds * 1000).rounded()), start >= 0, end > start
+                                else { return nil }
+                                return .init(startMs: start, endMs: end)
+                            }
+                            return PromptProgress.TimedText(text: String(result.text[run.range].characters), span: span)
+                        } : []
+                        await update(.transcript(String(result.text.characters), isFinal: result.isFinal, timing: timing))
                     }
                 }
                 do {
@@ -94,14 +118,33 @@ enum PromptSpeech {
     }
 }
 
+private protocol RecognizedText: SpeechModuleResult, Sendable {
+    var text: AttributedString { get }
+}
+
+extension DictationTranscriber.Result: RecognizedText {}
+extension SpeechTranscriber.Result: RecognizedText {}
+
 /// Mutated only by the analyzer's single audio-sequence consumer.
 private final class PromptAudioConversion: @unchecked Sendable {
     let format: AVAudioFormat
     private var converter: AVAudioConverter?
+    private var nextSample: CMTime = .zero
 
     init(format: AVAudioFormat) { self.format = format }
 
-    func convert(_ sample: AnalyzerInput) throws -> AVAudioPCMBuffer? {
+    func convert(_ sample: AnalyzerInput) throws -> AnalyzerInput? {
+        guard let buffer = try convertBuffer(sample) else { return nil }
+        guard let sourceStart = sample.bufferStartTime else { return AnalyzerInput(buffer: buffer) }
+        // Resampling can round a buffer up by a frame. Keep the analyzer's sample ranges disjoint.
+        let rate = Int32(buffer.format.sampleRate)
+        let requested = sourceStart.convertScale(rate, method: .roundHalfAwayFromZero)
+        let start = max(requested, nextSample)
+        nextSample = start + CMTime(value: Int64(buffer.frameLength), timescale: rate)
+        return AnalyzerInput(buffer: buffer, bufferStartTime: start)
+    }
+
+    private func convertBuffer(_ sample: AnalyzerInput) throws -> AVAudioPCMBuffer? {
         let buffer = sample.buffer
         if buffer.format == format { return buffer }
         if converter?.inputFormat != buffer.format {

@@ -1,8 +1,35 @@
 import Foundation
 import NaturalLanguage
 
-/// Aligns the transcript with the manuscript. Retakes and edits affect the display only.
+/// Aligns the transcript with the manuscript. Reports stable alignment events for the edit timeline.
 public struct PromptProgress: Sendable {
+    public struct CaptureSpan: Codable, Equatable, Sendable {
+        public let startMs: Int
+        public let endMs: Int
+
+        public init(startMs: Int, endMs: Int) {
+            self.startMs = startMs
+            self.endMs = endMs
+        }
+    }
+
+    public struct TimedText: Codable, Equatable, Sendable {
+        public let text: String
+        public let span: CaptureSpan?
+
+        public init(text: String, span: CaptureSpan?) {
+            self.text = text
+            self.span = span
+        }
+    }
+
+    public enum Event: Sendable {
+        case matched(cue: Int, word: Int, span: CaptureSpan?)
+        case changed(cue: Int)
+        case retake(cue: Int, abandoned: Bool, restart: CaptureSpan?)
+        case completed(cue: Int, matchedEnding: Bool)
+    }
+
     public struct Cue: Sendable, Equatable {
         public let text: String
         public let startsParagraph: Bool
@@ -21,6 +48,7 @@ public struct PromptProgress: Sendable {
     }
 
     public let cues: [Cue]
+    public private(set) var events: [Event] = []
     public private(set) var current = 0
     public private(set) var read: Set<Int> = []
     public private(set) var states: [CueState]
@@ -33,6 +61,7 @@ public struct PromptProgress: Sendable {
         let key: String
         let isHan: Bool
         let endsSentence: Bool
+        let span: CaptureSpan?
         let range: Range<String.Index>
     }
 
@@ -71,9 +100,10 @@ public struct PromptProgress: Sendable {
         paragraphHeads = allCues.indices.filter { allCues[$0].startsParagraph }
     }
 
-    public mutating func receive(_ text: String, isFinal: Bool = false) {
+    public mutating func receive(_ text: String, isFinal: Bool = false, timing: [TimedText] = []) {
+        events.removeAll(keepingCapacity: true)
         guard !cues.isEmpty else { return }
-        pending.append(contentsOf: Self.tokenize(text))
+        pending.append(contentsOf: Self.tokenize(text, timing: timing))
         var waitingForRetake = false
         let isSentenceEnd = isFinal && text.trimmingCharacters(in: .whitespacesAndNewlines).last
             .map { ".!?。！？".contains($0) } == true
@@ -82,6 +112,7 @@ public struct PromptProgress: Sendable {
             let forward = current < cues.count ? prefix(in: words[current], from: offset, spoken: pending) : 0
             let restart = retakeCandidate(forwardMatch: forward)
             if let cue = restart.cue {
+                events.append(.retake(cue: cue, abandoned: cue == current && offset >= 2, restart: first.span))
                 rewind(to: cue)
                 continue
             }
@@ -102,12 +133,16 @@ public struct PromptProgress: Sendable {
             let expected = words[current]
             if forward > 0 {
                 states[current].spoken.formUnion(offset..<(offset + forward))
+                for (index, word) in pending.prefix(forward).enumerated() {
+                    events.append(.matched(cue: current, word: offset + index, span: word.span))
+                }
                 pending.removeFirst(forward)
-                advance(by: forward)
+                advance(by: forward, matchedEnding: true)
             } else if let next = nextCueAnchor() {
                 if offset >= 2, next.cue == current + 1 {
                     addChange(cue: current, removed: expected[offset...], added: pending.prefix(next.skipped))
                     read.insert(current)
+                    events.append(.completed(cue: current, matchedEnding: false))
                 }
                 current = next.cue
                 offset = 0
@@ -145,10 +180,11 @@ public struct PromptProgress: Sendable {
         }
     }
 
-    private mutating func advance(by count: Int) {
+    private mutating func advance(by count: Int, matchedEnding: Bool = false) {
         offset += count
         if offset == words[current].count {
             read.insert(current)
+            events.append(.completed(cue: current, matchedEnding: matchedEnding))
             current += 1
             offset = 0
         }
@@ -244,6 +280,7 @@ public struct PromptProgress: Sendable {
         let spoken = Self.spokenText(added)
         if !original.isEmpty || !spoken.isEmpty {
             states[cue].changes.append(Change(range: range, original: original, spoken: spoken))
+            events.append(.changed(cue: cue))
         }
     }
 
@@ -258,19 +295,36 @@ public struct PromptProgress: Sendable {
         return spoken
     }
 
-    private static func tokenize(_ text: String) -> [Word] {
+    private static func tokenize(_ text: String, timing: [TimedText] = []) -> [Word] {
         let range = NSRange(text.startIndex..., in: text)
         let ranges = wordsPattern.matches(in: text, range: range).compactMap { Range($0.range, in: text) }
+        // Only the first word of a timed run has a known start when it covers several words.
+        var position = 0
+        let timestamps = timing.compactMap { run -> (NSRange, CaptureSpan)? in
+            defer { position += run.text.utf16.count }
+            guard let span = run.span,
+                  let first = Self.wordsPattern.firstMatch(in: run.text, range: NSRange(0..<run.text.utf16.count))
+            else { return nil }
+            return (NSRange(location: position + first.range.location, length: first.range.length), span)
+        }
+        let timingMatches = timing.isEmpty || timing.map(\.text).joined() == text
+        var spanIndex = 0
         return ranges.enumerated().map { index, range in
             let surface = String(text[range])
             let nextStart = index + 1 < ranges.count ? ranges[index + 1].lowerBound : text.endIndex
             let endsSentence = text[range.upperBound..<nextStart].contains { ".!?。！？".contains($0) }
             let key = surface.folding(options: [.diacriticInsensitive, .widthInsensitive, .caseInsensitive], locale: nil)
                 .filter { $0.isLetter || $0.isNumber }
+            let wordRange = NSRange(range, in: text)
+            while spanIndex < timestamps.count, NSMaxRange(timestamps[spanIndex].0) <= wordRange.location {
+                spanIndex += 1
+            }
+            let timestamp = timingMatches && spanIndex < timestamps.count &&
+                NSIntersectionRange(timestamps[spanIndex].0, wordRange) == wordRange ? timestamps[spanIndex].1 : nil
             return Word(
                 text: surface, key: numberKeys[key] ?? key,
                 isHan: surface.range(of: #"^\p{Han}$"#, options: .regularExpression) != nil,
-                endsSentence: endsSentence, range: range
+                endsSentence: endsSentence, span: timestamp, range: range
             )
         }
     }

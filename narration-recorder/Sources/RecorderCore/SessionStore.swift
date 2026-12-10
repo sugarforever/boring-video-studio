@@ -38,6 +38,12 @@ public struct SessionState: Codable, Sendable {
     }
 }
 
+public struct EditedTake: Codable, Equatable, Sendable {
+    public let media: String
+    public let durationMs: Int
+    public let cutCount: Int
+}
+
 public struct HandoffManifest: Codable, Sendable {
     public struct Selection: Codable, Equatable, Sendable {
         public let cardId: String
@@ -47,6 +53,9 @@ public struct HandoffManifest: Codable, Sendable {
         public let mediaType: String
         public let tracks: [String]
         public let durationMs: Int
+        public let originalMedia: String?
+        public let editTimeline: String?
+        public let timedTranscript: String?
     }
 
     public let schemaVersion: Int
@@ -205,7 +214,46 @@ public struct SessionStore: Sendable {
         }
     }
 
-    public func submit() throws -> URL {
+    public func editedTake(id: String) throws -> EditedTake? {
+        try Self.locked(in: directory) {
+            try loadEditedTake(id: id)
+        }
+    }
+
+    public func publishEditedTake(id: String, file: URL, durationMs: Int, cutCount: Int) throws {
+        try Self.locked(in: directory) {
+            guard durationMs > 0, cutCount >= 0,
+                  let take = try storedState().takes.first(where: { $0.id == id })
+            else { throw RecorderError.invalidTake("The edited take has no finalized original.") }
+            let folder = try takeDirectory(id: id, create: false)
+            let name = file.lastPathComponent
+            try Self.checkComponent(name)
+            guard file == folder.appendingPathComponent(name), name.hasPrefix("edited-"),
+                  file.pathExtension == take.mode.fileExtension
+            else { throw RecorderError.invalidPath(file.path) }
+            try Self.requireNonemptyFile(at: file)
+            try Self.requireNonemptyFile(at: folder.appendingPathComponent("segment-timeline.json"))
+            let edit = EditedTake(media: "takes/\(id)/\(name)", durationMs: durationMs, cutCount: cutCount)
+            try Self.writeOnce(Self.encode(edit), to: folder.appendingPathComponent("edit.json"))
+        }
+    }
+
+    private func loadEditedTake(id: String) throws -> EditedTake? {
+        let folder = try takeDirectory(id: id, create: false)
+        let metadata = folder.appendingPathComponent("edit.json")
+        guard try Self.itemType(at: metadata) != nil else { return nil }
+        let edit = try Self.decode(EditedTake.self, at: metadata)
+        let name = String(edit.media.split(separator: "/").last ?? "")
+        try Self.checkComponent(name)
+        guard edit.durationMs > 0, edit.cutCount >= 0, name.hasPrefix("edited-"),
+              edit.media == "takes/\(id)/\(name)"
+        else { throw RecorderError.invalidTake("The edited take metadata is invalid.") }
+        try Self.requireNonemptyFile(at: folder.appendingPathComponent(name))
+        try Self.requireNonemptyFile(at: folder.appendingPathComponent("segment-timeline.json"))
+        return edit
+    }
+
+    public func submit(useEdited: Bool = false) throws -> URL {
         try Self.locked(in: directory) {
             var state = try currentState()
             if state.phase == .submitted, let path = state.manifestPath {
@@ -214,7 +262,7 @@ public struct SessionStore: Sendable {
             guard state.phase == .review || state.phase == .failed,
                   let take = state.takes.first(where: { $0.id == state.selectedTakeId })
             else { throw RecorderError.noSelection }
-            let selection = try selection(for: take)
+            let selection = try selection(for: take, useEdited: useEdited)
             let handoff = HandoffManifest(
                 schemaVersion: 1,
                 recordingId: id,
@@ -238,16 +286,23 @@ public struct SessionStore: Sendable {
         }
     }
 
-    private func selection(for take: RecordingTake) throws -> HandoffManifest.Selection {
+    private func selection(for take: RecordingTake, useEdited: Bool = false) throws -> HandoffManifest.Selection {
         let folder = try takeDirectory(id: take.id, create: false)
         guard take.durationMs > 0, take.media == mediaPath(for: take.id, mode: take.mode) else {
             throw RecorderError.invalidTake("The take record has invalid media metadata.")
         }
         try Self.requireNonemptyFile(at: folder.appendingPathComponent("original.\(take.mode.fileExtension)"))
         try Self.requireNonemptyFile(at: folder.appendingPathComponent("script.txt"))
+        let edited = useEdited ? try loadEditedTake(id: take.id) : nil
+        let transcript = folder.appendingPathComponent("transcript.jsonl")
         return HandoffManifest.Selection(
             cardId: "whole", takeId: take.id, script: "takes/\(take.id)/script.txt",
-            media: take.media, mediaType: take.mode.mediaType, tracks: take.mode.tracks, durationMs: take.durationMs
+            media: edited?.media ?? take.media, mediaType: take.mode.mediaType, tracks: take.mode.tracks,
+            durationMs: edited?.durationMs ?? take.durationMs,
+            originalMedia: edited == nil ? nil : take.media,
+            editTimeline: edited.map { _ in "takes/\(take.id)/segment-timeline.json" },
+            timedTranscript: edited != nil && (try? Self.requireNonemptyFile(at: transcript)) != nil
+                ? "takes/\(take.id)/transcript.jsonl" : nil
         )
     }
 
@@ -308,7 +363,7 @@ public struct SessionStore: Sendable {
         guard manifest.schemaVersion == 1, manifest.recordingId == id,
               manifest.handoffId + ".json" == path, manifest.layout == "whole",
               let take = takes.first(where: { $0.id == manifest.selections.first?.takeId }),
-              manifest.selections == [try selection(for: take)]
+              manifest.selections == [try selection(for: take, useEdited: manifest.selections.first?.originalMedia != nil)]
         else { throw RecorderError.invalidTake("The handoff manifest does not match a finalized take.") }
         return (manifest, url)
     }
@@ -446,10 +501,12 @@ extension SessionStore {
                 let file = folder.appendingPathComponent("original.\(take.mode.fileExtension)")
                 if (try? Self.requireNonemptyFile(at: file)) != nil { media = file }
             }
+            let edit = try? loadEditedTake(id: take.id)
             return LibraryTake(
                 id: take.id, mode: take.mode, durationMs: take.durationMs,
                 recordedAt: take.recordedAt ?? media.flatMap(Self.fileDate),
-                mediaURL: media, scriptURL: script.flatMap { try? Self.regularFile($0) }
+                mediaURL: media, editedMediaURL: edit.map { directory.appendingPathComponent($0.media) },
+                editedDurationMs: edit?.durationMs, scriptURL: script.flatMap { try? Self.regularFile($0) }
             )
         }
         return RecordedProject(

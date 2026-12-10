@@ -1,0 +1,78 @@
+import AVFoundation
+import Foundation
+
+public enum EditedMedia {
+    public static func export(
+        original: URL, output: URL, mode: RecordingMode, timeline: SegmentTimeline
+    ) async throws -> Int {
+        let kept = timeline.retained
+        guard let duration = timeline.durationMs, !kept.isEmpty else {
+            throw RecorderError.invalidTake("The edit timeline has no playable media.")
+        }
+        if kept == [.init(startMs: 0, endMs: duration)] {
+            try FileManager.default.copyItem(at: original, to: output)
+            return duration
+        }
+
+        switch mode {
+        case .audio:
+            return try exportWave(original: original, output: output, kept: kept, duration: duration)
+        case .video:
+            let composition = AVMutableComposition()
+            let asset = AVURLAsset(url: original)
+            let assetDuration = try await asset.load(.duration)
+            for media in [AVMediaType.video, .audio] {
+                guard let track = try await asset.loadTracks(withMediaType: media).first,
+                      let target = composition.addMutableTrack(withMediaType: media, preferredTrackID: kCMPersistentTrackID_Invalid)
+                else { throw RecorderError.invalidTake("The original media tracks are unavailable.") }
+                if media == .video { target.preferredTransform = try await track.load(.preferredTransform) }
+                var cursor = CMTime.zero
+                for span in kept {
+                    let start = CMTime(value: Int64(span.startMs), timescale: 1000)
+                    let end = span.endMs == duration ? assetDuration : CMTime(value: Int64(span.endMs), timescale: 1000)
+                    let range = CMTimeRange(start: start, end: end)
+                    try target.insertTimeRange(range, of: track, at: cursor)
+                    cursor = cursor + range.duration
+                }
+            }
+            guard let exporter = AVAssetExportSession(asset: composition, presetName: AVAssetExportPresetHighestQuality) else {
+                throw RecorderError.invalidTake("Video export is unavailable.")
+            }
+            try await exporter.export(to: output, as: .mov)
+            let exported = try await AVURLAsset(url: output).load(.duration)
+            guard let milliseconds = Int(exactly: (exported.seconds * 1000).rounded()), milliseconds > 0 else {
+                throw RecorderError.invalidTake("The edited video has no duration.")
+            }
+            return milliseconds
+        }
+    }
+
+    private static func exportWave(
+        original: URL, output: URL, kept: [PromptProgress.CaptureSpan], duration: Int
+    ) throws -> Int {
+        let reader = try AVAudioFile(forReading: original)
+        let format = reader.processingFormat
+        let writer = try AVAudioFile(
+            forWriting: output, settings: reader.fileFormat.settings,
+            commonFormat: format.commonFormat, interleaved: format.isInterleaved
+        )
+        defer { writer.close() }
+        let block: AVAudioFrameCount = 8192
+        guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: block) else {
+            throw RecorderError.invalidTake("Could not allocate an audio buffer.")
+        }
+        for span in kept {
+            reader.framePosition = min(reader.length, AVAudioFramePosition((Double(span.startMs) * format.sampleRate / 1000).rounded()))
+            let end = span.endMs == duration ? reader.length
+                : min(reader.length, AVAudioFramePosition((Double(span.endMs) * format.sampleRate / 1000).rounded()))
+            while reader.framePosition < end {
+                try Task.checkCancellation()
+                let count = AVAudioFrameCount(min(AVAudioFramePosition(block), end - reader.framePosition))
+                try reader.read(into: buffer, frameCount: count)
+                guard buffer.frameLength > 0 else { throw RecorderError.invalidTake("The original WAV ended early.") }
+                try writer.write(from: buffer)
+            }
+        }
+        return Int((Double(writer.framePosition) * 1000 / format.sampleRate).rounded())
+    }
+}
