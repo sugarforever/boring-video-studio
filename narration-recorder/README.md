@@ -1,0 +1,31 @@
+# Narration Recorder
+
+A native narration app for Apple silicon Macs running macOS 26. Building from source requires the Xcode 26 Swift toolchain.
+
+```sh
+cd narration-recorder
+swift test
+./scripts/package.sh
+./scripts/smoke.sh
+open 'dist/Narration Recorder.app'
+```
+
+Paste or import a script and choose a save location. With the camera off, the app records microphone audio to WAV. Turn on the camera to preview and record video with sound to MOV. You can pause, resume, and save multiple takes in the same project. Review them and click **Send to Agent** to deliver the selected take.
+
+During recording, on-device speech recognition turns matched words red as you read and scrolls as you move through the script. If you restart a recent sentence or paragraph, the highlight rewinds when the app recognizes its opening. Edits appear inline. Omitted words have a strike-through, and additions appear in green at the point where you said them. Speech that cannot be placed appears separately. These cues are for review while recording. The app saves the full take and its original script. macOS may download a speech model on first use for a language. You can still record and scroll manually while recognition is unavailable.
+
+Open **Projects** to browse earlier recordings by date, switch takes, view the original script or the script used for a take, and play back the media. The app remembers recording folders. Use **Add Folder** to find recordings saved in another location.
+
+## Codex and Claude Code
+
+Click **Connect an Agent** to copy instructions with the full path to the bundled command. An agent on the same Mac can run the command from the video project folder.
+
+```sh
+narration-recorder record --script /path/to/narration.md
+```
+
+The command accepts TXT, Markdown, SRT, and VTT. It uses the current directory as the project folder unless you specify `--workspace`. It opens the app with the script and waits for you to finish recording and send a take. When the status is `submitted`, the result includes the absolute `mediaPath` and `scriptPath`. The `tracks` field identifies which tracks were recorded.
+
+The default wait is 30 minutes. Use `--timeout` to choose another duration in seconds. To resume waiting for the same project, run `record --id <recordingId>` from the same folder. Callers can also use `open --request`, `status`, or `wait` individually. Recordings and script snapshots are saved under `narration/recordings/` in the project.
+
+This build supports whole-script recording and live follow-along. See the [standalone recorder design](../docs/plans/2026-12-10-standalone-narration-recorder.md) for plans for retake editing and camera effects. The packaging script produces a local development build. Public distribution requires Developer ID signing and notarization.
