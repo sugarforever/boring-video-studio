@@ -59,21 +59,13 @@ The planner seeks quiet boundaries constrained by kept neighbours. Ambiguous cut
   --result /absolute/path/agent-edit-v1 --output /absolute/path/alignment-v1
 ```
 
-This re-times the retained text against the edited WAV using local attention/DTW alignment, then applies the existing subtitle layout. Read `QC.json`: timing, probability and layout warnings require dispositions. Shared timed units preserve zero-duration text without inventing individual boundaries.
+This re-times the retained text against the edited WAV using local attention/DTW alignment. Read `QC.json`: timing and probability warnings require dispositions.
 
-To regenerate QC/review files from saved alignment without rerunning the model:
+Separately transcribe the edited WAV with `process_audio.py transcribe`; reconcile wording under [retakes.md](retakes.md). Re-align any changed wording into a new directory.
 
-```bash
-/path/to/venv/bin/python scripts/narration_review.py resume \
-  --alignment /absolute/path/alignment-v1/transcript.aligned.json \
-  --result /absolute/path/agent-edit-v1 --output /absolute/path/resumed-review
-```
+Then phrase and export the delivery subtitles from `transcript.aligned.json` under [subtitles.md](subtitles.md).
 
-Separately transcribe the edited WAV with `process_audio.py transcribe`; reconcile wording under [retakes.md](retakes.md). Re-align any changed wording.
-
-Resume retries the same layout; unresolved errors remain pending. Changed wording returns to `align` rather than overwriting saved evidence.
-
-**Subtitles ready for delivery review:** bindings are current, timing/layout errors are resolved and warnings have evidence-backed dispositions. A subtitle failure leaves the WAV available for audio review.
+**Subtitles ready for delivery review:** bindings are current, timing errors are resolved and warnings have evidence-backed dispositions. A subtitle failure leaves the WAV available for audio review.
 
 ## 5. Compare and hand off
 
