@@ -80,8 +80,8 @@ class AcousticTests(unittest.TestCase):
         import tempfile,json
         from pathlib import Path
         from process_audio import export_initial
-        data={'words':[{'word':'SessionRequestPermission','start':.5,'end':2.}],
-              'segments':[{'id':1,'start':.5,'end':2.,'text':'SessionRequestPermission'}]}
+        data={'words':[{'word':'SessionRequestPermissionDeniedWithoutExplicitApproval','start':.5,'end':2.}],
+              'segments':[{'id':1,'start':.5,'end':2.,'text':'SessionRequestPermissionDeniedWithoutExplicitApproval'}]}
         with tempfile.TemporaryDirectory() as tmp:
             result=export_initial(data,Path(tmp))
             self.assertIsNone(result)

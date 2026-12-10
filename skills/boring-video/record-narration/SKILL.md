@@ -11,9 +11,9 @@ For webcam preview or capture, a handoff containing `video`, or camera export, r
 
 ## 1. Establish the session
 
-Resolve the script and project directory from the request. For a new recording, choose `<project>/narration/recording-YYYYMMDD-HHMMSS`. For a continuation, including draft revisions and repeated recording, reuse the previously supplied session path. The session's `script.txt` is the current draft; each take retains its own script snapshot. For segmented submissions, use the assembled reference defined in [segments.md](references/segments.md). For continuous recordings, set the recording’s reference script once: for a submitted session take, use its script path in `handoff.json`; for directly imported audio, use the supplied matching script, or the backup take’s snapshot as defined in [recovery.md](references/recovery.md). Use that reference for retake review, correction and delivery.
+Resolve the script and project directory from the request. For a new recording, choose `<project>/narration/recording-YYYYMMDD-HHMMSS`. For a continuation, including draft revisions and repeated recording, reuse the existing session path. The session's `script.txt` is the current draft; each take retains its own script snapshot. For segmented submissions, use the assembled reference defined in [segments.md](references/segments.md). For continuous recordings, set the recording’s reference script once: for a submitted session take, use its script path in `handoff.json`; for directly imported audio, use the supplied matching script, or the backup take’s snapshot as defined in [recovery.md](references/recovery.md). Use that reference for retake review, correction and delivery.
 
-**Ready to proceed:** the script and session path are known, and a continuation uses the existing session rather than a replacement.
+**Ready to proceed:** the script and session path are known.
 
 ## 2. Open the recorder and let the user record
 
@@ -26,9 +26,9 @@ python3 scripts/recorder.py --script /absolute/path/NARRATION.md \
   --session /absolute/path/project/narration/recording-YYYYMMDD-HHMMSS
 ```
 
-Rerunning this command for the same session reuses its running service and URL without opening another tab. When the user revises the draft, run the same command with `--update-script`; the existing page picks up the new text while idle. Finish or recover incomplete takes before updating; for unrecoverable takes, follow [recovery.md](references/recovery.md). Keep the session directory and `recorder-server.json` private; the latter contains the local access token. If the service has stopped, restart it on the same port. An occupied port is an error to resolve, rather than a reason to silently select a new port.
+Rerunning this command for the same session reuses its running service and URL without opening another tab. When the user revises the draft, run the same command with `--update-script`; the existing page picks up the new text while idle. Finish or recover incomplete takes before updating; for unrecoverable takes, follow [recovery.md](references/recovery.md). Keep the session directory and `recorder-server.json` private; the latter contains the local access token. If the service has stopped, restart it on the same port. Resolve an occupied port rather than selecting a new one.
 
-**Recorder ready:** the service is reachable for the intended session. After a draft update, verify that the existing page displays the requested text and previous takes retain their script snapshots. If the page cannot be inspected, report the display check as pending rather than claiming the new draft is visible.
+**Recorder ready:** the service is reachable for the intended session. After a draft update, verify that the existing page displays the requested text and previous takes retain their script snapshots. If the page cannot be inspected, report the display check as pending.
 
 Give the user the printed browser URL, including its token fragment, and the session path. For preview-only requests, finish at the camera reference’s **Preview ready** gate; the recording and submission steps below apply when recording is requested.
 
@@ -36,7 +36,7 @@ Ask them to choose a microphone, then record each segment: start, stop and liste
 
 Leave the service running and yield the chat while they record. Explain that they must return and say “录好了，继续处理”; the page saves a handoff file but does not send a chat message. If opening, saving or recording fails, read [recovery.md](references/recovery.md).
 
-**Recording submitted:** after the user resumes, `session.json` has status `ready`, its selected take is complete, and `handoff.json` names that same take and an existing audio file. Otherwise report the current state and help them finish selecting/submitting; a verbal “done” alone is insufficient. Once submitted, processing can continue without the recorder service.
+**Recording submitted:** after the user resumes, `session.json` has status `ready`, its selected take is complete, and `handoff.json` names that same take and an existing audio file. Otherwise report the current state and help them finish selecting/submitting. Once submitted, processing can continue without the recorder service.
 
 ## 3. Prepare audio and transcribe
 
@@ -52,7 +52,7 @@ Tell the user that first use may download model weights; audio processing runs l
   --transcribe --language zh
 ```
 
-This uses ffmpeg-normalize to measure and apply a uniform gain, then transcribes `narration.wav`. Preserve the loudness report: peak headroom can require a quieter target. A dynamic fallback stops export rather than amplifying quiet passages separately. Normalization preserves relative levels; it does not remove noise. Optional background suppression is a separate preceding stage with its own review gate. Use `scripts/process_audio.py --help` and its subcommand help for alternate inputs or model settings.
+This uses ffmpeg-normalize to measure and apply a uniform gain, then transcribes `narration.wav`. Preserve the loudness report: peak headroom can require a quieter target. A dynamic fallback stops export rather than amplifying quiet passages separately. Use `--help` on the subcommand for alternate inputs or model settings.
 
 **In Boring Video Studio** (the `transcribe_audio` tool exists), the app transcribes with the Transcription Speech Model and language the user chose, on this computer or at a Provider. Wherever this skill runs `process_audio.py transcribe`, call `transcribe_audio` with the audio and an output folder that holds no transcript yet, both relative to the working folder; leave `language` out unless the user named one for this recording. Here, run `prepare` without `--transcribe`, then transcribe its `narration.wav` into the same output directory. When that directory then lacks `initial-layout-status.json`, lay out the initial subtitles:
 
@@ -63,13 +63,11 @@ This uses ffmpeg-normalize to measure and apply a uniform gain, then transcribes
 
 For audio outside the working folder, use the script as above.
 
-**Ready for editing:** the WAV is decodable, raw cues locate speech, and `transcript.raw.json` plus the raw SRT are saved. Initial subtitles either export or `initial-layout-status.json` records the pending issue. Retain raw zero-duration tokens and their shared-timing notes. Continue evidence-based editing from successful recognition; use [recovery.md](references/recovery.md) for other export failures. Final subtitle checks belong to step 6.
+**Ready for editing:** the WAV is decodable, raw cues locate speech, and `transcript.raw.json` plus the raw SRT are saved. Initial subtitles, a proofreading draft, either export or `initial-layout-status.json` records why not. Retain raw zero-duration tokens and their shared-timing notes. For other export failures, read [recovery.md](references/recovery.md).
 
 ## 4. Resolve retakes before correcting subtitles
 
-For transcript-based decisions, acoustic cuts and local review previews, follow [agent-edit.md](references/agent-edit.md).
-
-Before subtitle correction, follow [retakes.md](references/retakes.md), even when transcription is fluent. Preserve raw recognition as evidence. For segmented submissions, apply the same review to the assembled audio.
+Follow [retakes.md](references/retakes.md) even when transcription is fluent; for segmented submissions, review the assembled audio. For transcript-based decisions, acoustic cuts and local review previews, use [agent-edit.md](references/agent-edit.md).
 
 **Supported edits exported:** cuts have an edit report and a fresh transcript; without cuts, reuse step 3's artifacts. The audio-review ledger accounts for candidates, user reports and remaining gaps; `REVIEW.md` summarizes its status. Correct only the final audio's transcript.
 
@@ -92,12 +90,12 @@ python3 scripts/process_audio.py correct \
   --output /absolute/path/processed-v1/reviewed
 ```
 
-**Correction complete:** every cue has been considered; reviewed cue IDs and times match the raw cues, all text changes have evidence, and unresolved differences are documented. The corrected JSON's `segments` contain reviewed text; its `words` retain raw recognition evidence. Downstream subtitles must use the reviewed segments or exported SRT.
+**Correction complete:** every cue has been considered; reviewed cue IDs and times match the raw cues, all text changes have evidence, and unresolved differences are documented. The corrected JSON's `segments` hold the reviewed text; its `words` keep the raw recognition and its timing.
 
-## 6. Verify and hand off
+## 6. Phrase subtitles and hand off
 
-Read [subtitles.md](references/subtitles.md) and generate delivery subtitles from the corrected transcript. This required pass defines the single-line policy, natural boundary review, reading-speed checks and timing provenance. Follow its acceptance criteria before claiming subtitle delivery is complete. Record its results in `REVIEW.md` alongside the audio review defined in the retake reference.
+Read [subtitles.md](references/subtitles.md), write the subtitle lines yourself by meaning, and export the delivery subtitles to its completion criterion. Record the results in `REVIEW.md` alongside the audio review.
 
-Deliver clickable absolute paths to the final WAV, final subtitle SRT and corresponding transcript JSON, script snapshot and review notes; include the edit report when cuts were made. If cues were merged, link the delivery exports and retain the reviewed originals as provenance. Keep original takes and chunks available. Follow [processing.md](references/processing.md) to deliver the processing report and obtain explicit acceptance of this audio version before downstream production. Replacing an existing project's audio requires the user's requested scope to cover that change.
+Deliver clickable absolute paths to the final WAV, final subtitle SRT and corresponding transcript JSON, script snapshot and review notes; include the edit report when cuts were made. Keep original takes and chunks available. Follow [processing.md](references/processing.md) to deliver the processing report and obtain explicit acceptance of this audio version before downstream production. Replacing an existing project's audio requires the user's requested scope to cover that change.
 
-**Delivery status:** report the audio-review result under the retake reference's completion criteria alongside subtitle verification. Unfinished speech review remains incomplete work in both `REVIEW.md` and the final response.
+**Delivery status:** report the audio review, under the retake reference's completion criteria, and the subtitle review separately. Unfinished review is named as incomplete in both `REVIEW.md` and the final response.

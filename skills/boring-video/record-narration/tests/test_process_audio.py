@@ -41,40 +41,31 @@ class ProcessingTests(unittest.TestCase):
         text = '现在把音频交给程序处理然后生成完整字幕最后逐条检查字幕内容'
         words = self.words(text)
         data = {'words': words, 'segments': [{'id': 1, 'start': 0, 'end': words[-1]['end'], 'text': text}]}
-        result = p.delivery(data)
+        result = p.auto_layout(data)
         self.assertEqual(''.join(c['text'] for c in result['segments']), text)
-        self.assertTrue(all(len(c['text']) <= 16 for c in result['segments']))
+        self.assertTrue(all(p.display_width(c['text']) <= p.MAX_WIDTH for c in result['segments']))
         self.assertEqual(result['subtitle_layout']['max_lines'], 1)
-        self.assertEqual(result['subtitle_layout']['max_chars'], 16)
+        self.assertEqual(result['subtitle_layout']['max_width'], p.MAX_WIDTH)
         self.assertEqual(result['words'], words)
 
-    def test_delivery_flattens_embedded_line_breaks(self):
+    def test_auto_layout_flattens_embedded_line_breaks(self):
         text = '检查字幕内容'
         words = self.words(text)
         data = {'words': words, 'segments': [{'id': 1, 'start': 0, 'end': words[-1]['end'], 'text': '检查字幕\n内容'}]}
-        result = p.delivery(data)
+        result = p.auto_layout(data)
         self.assertTrue(all(len(c['text'].splitlines()) == 1 for c in result['segments']))
         self.assertEqual(''.join(c['text'] for c in result['segments']).replace(' ', ''), text)
         self.assertEqual(data['segments'][0]['text'], '检查字幕\n内容')
 
     def test_reading_speed_issues_keep_text_and_timing(self):
-        for end, expected in [(1.0, 'checks-passed'), (.4, 'needs-review')]:
-            words = [{'word': '检查字幕', 'start': 0, 'end': end}]
-            data = {'words': words, 'segments': [{'id': 1, 'start': 0, 'end': end, 'text': '检查字幕'}]}
-            result = p.delivery(data)
-            review = result['subtitle_review']
-            self.assertEqual(review['status'], expected)
-            self.assertEqual(review['max_cps'], 9)
-            self.assertEqual(result['segments'][0]['end'], end)
-            self.assertEqual(result['segments'][0]['text'], '检查字幕')
-            if expected == 'needs-review':
-                self.assertEqual(review['issues'][0]['cue_id'], 1)
-                self.assertEqual(review['issues'][0]['kind'], 'reading-speed')
-                self.assertEqual(review['issues'][0]['cps'], 10)
+        for end, expected in [(1.0, []), (.4, [('reading-speed', 10), ('short', .4)])]:
+            result = self.deliver([{'word': '检查字幕', 'start': 0, 'end': end}], ['检查字幕'])
+            self.assertEqual([(i['kind'], i['value']) for i in result['subtitle_review']['issues']], expected)
+            self.assertEqual((result['segments'][0]['end'], result['segments'][0]['text']), (end, '检查字幕'))
 
     def test_subtitles_keep_chinese_words_and_short_lines(self):
         text = '现在把它们放进同一个流程，然后生成字幕，再参照原稿检查识别错误。'
-        cues = p.word_cues(self.words(text), max_chars=12)
+        cues = p.word_cues(self.words(text), max_width=12)
         self.assertEqual(''.join(c['text'] for c in cues), text)
         self.assertTrue(all(len(c['text']) <= 12 for c in cues))
         self.assertFalse(any(c['text'].endswith('流') or c['text'].startswith('程') for c in cues))
@@ -94,13 +85,13 @@ class ProcessingTests(unittest.TestCase):
                  {'word': ' trans', 'start': .3, 'end': .6},
                  {'word': 'cription', 'start': .6, 'end': 1.0},
                  {'word': ' works.', 'start': 1, 'end': 1.5}]
-        cues = p.word_cues(words, max_chars=14)
+        cues = p.word_cues(words, max_width=8)
         self.assertEqual([c['text'] for c in cues], ['Hello', 'transcription', 'works.'])
-    def test_delivery_resegments_corrected_text_and_preserves_evidence(self):
+    def test_auto_layout_resegments_corrected_text_and_preserves_evidence(self):
         raw = self.words('整理音量，声称字幕，再称照原稿检查识别错误。')
         data = {'words': raw, 'segments': [{'id': 1, 'start': 0, 'end': raw[-1]['end'],
                 'text': '整理音量，生成字幕，再参照原稿检查识别错误。'}]}
-        result = p.delivery(data, max_chars=12)
+        result = p.auto_layout(data, max_width=12)
         self.assertEqual(''.join(c['text'] for c in result['segments']), data['segments'][0]['text'])
         self.assertEqual(result['words'], raw)
         self.assertTrue(all(len(c['text']) <= 12 for c in result['segments']))
@@ -110,23 +101,78 @@ class ProcessingTests(unittest.TestCase):
         words = self.words('打开页面就能看到口播稿准备好了点击开始录音')
         data = {'words': words, 'segments': [{'id': 1, 'start': 0, 'end': words[-1]['end'],
                 'text': '打开页面，就能看到口播稿。准备好了，点击开始录音。'}]}
-        result = p.delivery(data)
+        result = p.auto_layout(data)
         self.assertEqual([c['text'] for c in result['segments']],
                          ['打开页面，就能看到口播稿。', '准备好了，点击开始录音。'])
         self.assertEqual(result['segments'][1]['start'], words[11]['start'])
-    def test_delivery_restores_original_english_word_boundary(self):
+    def test_auto_layout_restores_original_english_word_boundary(self):
         for following, expected in [('cription', 'transcription'), (' cription', 'trans cription')]:
             data = {'words': [{'word': 'trans', 'start': 0, 'end': .5},
                               {'word': following, 'start': .5, 'end': 1}],
                     'segments': [{'id': 1, 'start': 0, 'end': .5, 'text': 'trans'},
                                  {'id': 2, 'start': .5, 'end': 1, 'text': 'cription'}]}
-            self.assertEqual([c['text'] for c in p.delivery(data)['segments']],
+            self.assertEqual([c['text'] for c in p.auto_layout(data)['segments']],
                              [expected] if following == 'cription' else ['trans', 'cription'])
         ambiguous = {'words': [{'word': 'hello', 'start': 0, 'end': .4}],
                      'segments': [{'id': 1, 'start': 0, 'end': .4, 'text': 'hello'},
                                   {'id': 2, 'start': .6, 'end': 1, 'text': 'world'}]}
         with self.assertRaisesRegex(ValueError, '词界'):
-            p.delivery(ambiguous)
+            p.auto_layout(ambiguous)
+    def deliver(self, words, lines, text=None):
+        return p.delivery({'words': words, 'segments': [{'id': 1, 'start': 0, 'end': words[-1]['end'],
+                                                         'text': text or ''.join(lines)}]}, lines)
+    def test_display_width_counts_latin_as_half(self):
+        self.assertEqual(p.display_width('打开 Worktree'), 6.5)
+    def test_delivery_keeps_given_breaks_and_measured_times(self):
+        words = self.words('打开页面就能看到口播稿准备好了', pause_after=3)
+        lines = ['打开页面，', '就能看到口播稿', '准备好了']
+        result = self.deliver(words, lines)
+        self.assertEqual([c['text'] for c in result['segments']], lines)
+        self.assertEqual([c['start'] for c in result['segments']], [words[i]['start'] for i in (0, 4, 11)])
+        self.assertEqual(result['segments'][0]['end'], words[4]['start'])
+        self.assertEqual(result['segments'][-1]['end'], words[-1]['end'])
+        self.assertEqual(result['subtitle_review']['status'], 'checks-passed')
+    def test_delivery_clears_the_screen_in_a_long_pause(self):
+        words = self.words('打开页面')
+        words += [{**w, 'start': w['start'] + 3, 'end': w['end'] + 3} for w in self.words('准备好了')]
+        self.assertEqual(self.deliver(words, ['打开页面', '准备好了'])['segments'][0]['end'], words[3]['end'])
+    def test_delivery_rejects_changed_wording(self):
+        words = self.words('打开页面准备好了')
+        with self.assertRaisesRegex(ValueError, '不一致'):
+            self.deliver(words, ['打开页面', '准备好'], '打开页面准备好了')
+        self.deliver(words, ['打开页面，', '准备好了'], '打开页面。准备好了。')
+    def test_delivery_times_corrected_and_unrecognized_wording(self):
+        words = self.words('然后交给扣得克斯处理结果')
+        result = self.deliver(words, ['然后交给', 'Codex 处理结果'])
+        self.assertAlmostEqual(result['segments'][1]['start'], words[4]['start'])
+        self.assertIn('estimated-timing', [i['kind'] for i in result['subtitle_review']['issues']])
+        result = self.deliver(words, ['然后交给扣得克斯', '再继续', '处理结果'])
+        starts = [c['start'] for c in result['segments']]
+        self.assertTrue(starts[0] < starts[1] < starts[2])
+        self.assertEqual({i['cue_id'] for i in result['subtitle_review']['issues'] if i['kind'] == 'estimated-timing'}, {1, 2})
+        with self.assertRaisesRegex(ValueError, '语音时间'):
+            self.deliver(words, ['大家好', '然后交给扣得克斯处理结果'])
+    def test_delivery_times_aligned_words_without_segments(self):
+        words = self.words('打开页面准备好了')
+        self.assertEqual(len(p.delivery({'words': words}, ['打开页面', '准备好了'])['segments']), 2)
+    def test_delivery_reports_wide_cues_without_moving_breaks(self):
+        text = '这是一条明显超过二十个汉字宽度但是说话的人没有停顿的字幕'
+        result = self.deliver(self.words(text), [text])
+        self.assertEqual([c['text'] for c in result['segments']], [text])
+        self.assertIn('width', [i['kind'] for i in result['subtitle_review']['issues']])
+    def test_delivery_command_writes_srt_once(self):
+        words = self.words('打开页面准备好了')
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            (tmp / 'transcript.json').write_text(json.dumps({'words': words, 'segments': [
+                {'id': 1, 'start': 0, 'end': words[-1]['end'], 'text': '打开页面准备好了'}]}), encoding='utf-8')
+            (tmp / 'lines.txt').write_text('打开页面\n\n准备好了\n', encoding='utf-8')
+            run = lambda: subprocess.run([sys.executable, str(SCRIPT), 'delivery', '--transcript', str(tmp / 'transcript.json'),
+                                          '--lines', str(tmp / 'lines.txt'), '--output', str(tmp / 'out')], capture_output=True, text=True)
+            first = run()
+            self.assertEqual(first.returncode, 0, first.stderr)
+            self.assertEqual((tmp / 'out/subtitles.srt').read_text().count('-->'), 2)
+            self.assertEqual(run().returncode, 1)
     def test_transcribe_saves_evidence_before_subtitle_layout(self):
         word = SimpleNamespace(start=0, end=0, word='原始识别即使词时间异常也应完整保存', probability=.9)
         segment = SimpleNamespace(start=0, end=8, text=word.word, words=[word])
@@ -141,7 +187,7 @@ class ProcessingTests(unittest.TestCase):
             self.assertEqual(json.loads(raw.read_text())['words'][0]['word'], word.word)
             self.assertEqual(result['segments'][0]['end'], 8)
             self.assertTrue((Path(tmp)/'subtitles.raw.srt').is_file())
-            with self.assertRaises(ValueError): p.delivery(result)
+            with self.assertRaises(ValueError): p.auto_layout(result)
             self.assertEqual(json.loads(raw.read_text())['words'][0]['end'], 0)
     def test_source_clauses_survive_without_measured_word_gap(self):
         clauses = ['处理页面请求的代码', '通过集中的入口获取来源说明']
@@ -150,7 +196,7 @@ class ProcessingTests(unittest.TestCase):
         data = {'words': words, 'segments': [
             {'id': 1, 'start': 0, 'end': words[split-1]['end'], 'text': clauses[0]},
             {'id': 2, 'start': words[split]['start'], 'end': words[-1]['end'], 'text': clauses[1]}]}
-        self.assertEqual([c['text'] for c in p.delivery(data)['segments']], clauses)
+        self.assertEqual([c['text'] for c in p.auto_layout(data)['segments']], clauses)
     def test_transcribe_exports_limited_initial_subtitles(self):
         text = '现在打开页面准备录音然后生成字幕再检查完整的字幕内容'
         words = self.words(text)
@@ -158,14 +204,13 @@ class ProcessingTests(unittest.TestCase):
             words=[SimpleNamespace(**w, probability=.9) for w in words])
         engine = SimpleNamespace(transcribe=lambda *a, **kw: (iter([segment]), SimpleNamespace(language='zh')))
         with tempfile.TemporaryDirectory() as tmp, patch.dict('sys.modules', {'faster_whisper': SimpleNamespace(WhisperModel=lambda *a, **kw: engine)}):
-            raw = p.transcribe('fixture.wav', tmp, max_chars=12)
+            raw = p.transcribe('fixture.wav', tmp, max_width=12)
             initial = json.loads((Path(tmp)/'transcript.initial.json').read_text())
             self.assertEqual(len(raw['segments']), 1)
             self.assertEqual(''.join(c['text'] for c in initial['segments']), text)
             self.assertTrue(all(len(c['text']) <= 12 for c in initial['segments']))
             self.assertTrue((Path(tmp)/'subtitles.initial.srt').is_file())
             self.assertEqual(initial['subtitle_layout']['max_lines'], 1)
-            self.assertEqual(initial['subtitle_review']['max_cps'], 9)
     def test_initial_lays_out_a_saved_transcript_once(self):
         text = '现在打开页面准备录音然后生成字幕再检查完整的字幕内容'
         words = self.words(text)
@@ -174,7 +219,7 @@ class ProcessingTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             transcript = Path(tmp) / 'transcript.raw.json'
             transcript.write_text(json.dumps(data, ensure_ascii=False), encoding='utf-8')
-            run = lambda: subprocess.run([sys.executable, str(SCRIPT), 'initial', '--transcript', str(transcript), '--max-chars', '12'],
+            run = lambda: subprocess.run([sys.executable, str(SCRIPT), 'initial', '--transcript', str(transcript), ],
                                          capture_output=True, text=True)
             first = run()
             self.assertEqual(first.returncode, 0, first.stderr)
@@ -194,10 +239,10 @@ class ProcessingTests(unittest.TestCase):
             self.assertTrue((Path(tmp)/'transcript.raw.json').is_file())
     def test_subtitle_limits_require_real_timing(self):
         with self.assertRaises(ValueError):
-            p.word_cues([{'word': '这是一段没有内部时间的超长识别结果', 'start': 0, 'end': 8}], max_chars=10)
-        with self.assertRaises(ValueError): p.word_cues(self.words('测试'), max_chars=0)
+            p.word_cues([{'word': '这是一段没有内部时间的超长识别结果', 'start': 0, 'end': 8}], max_width=10)
+        with self.assertRaises(ValueError): p.word_cues(self.words('测试'), max_width=0)
         with self.assertRaises(ValueError): p.word_cues([{'word': '字', 'start': 0, 'end': 0}])
-        with self.assertRaises(ValueError): p.delivery({'words': [], 'segments': [{'text': '测试'}]})
+        with self.assertRaises(ValueError): p.auto_layout({'words': [], 'segments': [{'text': '测试'}]})
     @unittest.skipUnless(shutil.which('ffmpeg') and shutil.which('ffprobe'), 'FFmpeg required')
     def test_real_normalization_and_no_overwrite(self):
         with tempfile.TemporaryDirectory() as tmp:

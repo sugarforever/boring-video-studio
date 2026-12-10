@@ -126,7 +126,7 @@ def layout_alignment(words,duration):
         structural=[x for x in alignment_issues(units,duration) if x['reason'].startswith('invalid')]
         if structural:return {'subtitle_exported':False,'shared_timing_units':notes,'structural':structural}
         from process_audio import word_cues
-        segments=word_cues(units,max_chars=16,max_duration=5.,pause_gap=.45)
+        segments=word_cues(units)
         return {'subtitle_exported':True,'shared_timing_units':notes,'structural':[],'segments':segments}
     except ValueError as error:
         return {'subtitle_exported':False,'shared_timing_units':[], 'structural':[], 'layout_error':str(error)}
