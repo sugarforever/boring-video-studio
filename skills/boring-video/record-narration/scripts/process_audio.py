@@ -67,158 +67,6 @@ def correct(data, changes):
     return result
 
 
-def word_cues(words, max_width=MAX_WIDTH, max_duration=5.0, pause_gap=.45, segment_ends=()):
-    """Regroup at lexical/ASR boundaries, prioritizing punctuation and pauses."""
-    if (not math.isfinite(max_width) or max_width < 1 or
-            not math.isfinite(max_duration) or max_duration <= 0 or
-            not math.isfinite(pause_gap) or pause_gap <= 0):
-        raise ValueError('Subtitle limits must be positive')
-    cleaned, previous_end = [], 0.0
-    for index, original in enumerate(words):
-        word = dict(original)
-        word['word'] = ' '.join(word['word'].splitlines())
-        start, end = float(word['start']), float(word['end'])
-        if not math.isfinite(start) or not math.isfinite(end) or start < 0:
-            raise ValueError('Invalid word timestamp')
-        word['start'], word['end'] = max(previous_end, start), end
-        if not word['word'].strip():
-            continue
-        if end <= word['start']:
-            raise ValueError('识别词缺少有效时长；需要重新对齐，避免字幕漏字')
-        word['source_word_indices'] = word.get('source_word_indices', [index])
-        cleaned.append(word)
-        previous_end = end
-    if not cleaned:
-        return []
-    text = ''.join(w['word'] for w in cleaned)
-    try:
-        import jieba
-    except ImportError as error:
-        raise RuntimeError('字幕分词需要 jieba：安装此 Skill 的 requirements.txt') from error
-    jieba.setLogLevel(30)
-    lexical_ends = {end for _, _, end in jieba.tokenize(text, HMM=False)}
-    # ASR "words" can be single Chinese characters or partial English words.
-    # Only boundaries shared by lexical tokens and timed units can be used.
-    atoms, group, offset = [], [], 0
-    for i, word in enumerate(cleaned):
-        group.append(word)
-        offset += len(word['word'])
-        following = text[offset:].lstrip()
-        safe = offset in lexical_ends and not (following and following[0] in '，。！？；：、,.!?;:）】》”’')
-        if safe or i == len(cleaned) - 1:
-            atoms.append({'word': ''.join(w['word'] for w in group), 'start': group[0]['start'],
-                          'end': group[-1]['end'], 'source_word_indices': sorted({j for w in group for j in w['source_word_indices']})})
-            group = []
-    # Preserve source clauses where their boundary is also a complete lexical unit.
-    from bisect import bisect_right
-    buckets = [bisect_right(segment_ends, (a["start"] + a["end"]) / 2) for a in atoms]
-    n = len(atoms)
-    costs, choices = [float('inf')] * (n + 1), [None] * n
-    costs[n] = 0
-    target = max_width * .75
-    for i in range(n - 1, -1, -1):
-        combined = ''
-        for j in range(i, n):
-            if j > i:
-                prev = atoms[j - 1]['word'].rstrip()
-                gap = atoms[j]['start'] - atoms[j - 1]['end']
-                if buckets[j] != buckets[j - 1] or gap >= pause_gap or prev.endswith(('。', '！', '？', '!', '?', '；', ';')):
-                    break
-            combined += atoms[j]['word']
-            length = display_width(combined.strip())
-            duration = atoms[j]['end'] - atoms[i]['start']
-            if length > max_width or duration > max_duration:
-                break
-            ending = combined.rstrip()
-            gap = atoms[j + 1]['start'] - atoms[j]['end'] if j + 1 < n else 0
-            natural = (j == n - 1 or buckets[j + 1] != buckets[j] or gap >= pause_gap or ending.endswith(('。', '！', '？', '!', '?', '；', ';')))
-            penalty = 0 if natural else 1 if ending.endswith(('，', ',', '：', ':', '、')) else 4
-            # Balance clauses so a hard limit does not strand a tiny final cue.
-            cost = 2 + ((length - target) / max(1, target)) ** 2 + penalty
-            if length < min(4, max_width) and not natural:
-                cost += 3
-            if cost + costs[j + 1] < costs[i]:
-                costs[i], choices[i] = cost + costs[j + 1], j + 1
-    if choices[0] is None:
-        raise ValueError('无法在完整词和已有时间边界内满足字幕长度/时长限制；需要更细的词时间或人工对齐')
-    cues, i = [], 0
-    while i < n:
-        end = choices[i]
-        group = atoms[i:end]
-        cues.append({'id': len(cues) + 1, 'start': group[0]['start'], 'end': group[-1]['end'],
-                     'text': ''.join(w['word'] for w in group).strip(),
-                     'source_word_indices': sorted({j for w in group for j in w['source_word_indices']})})
-        i = end
-    return cues
-
-
-def auto_layout(data, max_width=MAX_WIDTH, max_duration=5.0, pause_gap=.45):
-    """Draft cues: project text onto raw timing and break at pauses and lexical boundaries."""
-    from difflib import SequenceMatcher
-    import re
-    words = data.get('words', [])
-    if not words:
-        raise ValueError('重新分段需要原始 words 时间；请保留原始转写或重新对齐')
-    raw = ''.join(w['word'] for w in words)
-    owners = [i for i, word in enumerate(words) for _ in word['word']]
-    reviewed, previous_cue = '', None
-    for cue in data['segments']:
-        text = ' '.join(cue['text'].splitlines()).strip()
-        if reviewed and text and re.match(r'[A-Za-z0-9]', text) and re.search(r'[A-Za-z0-9]$', reviewed):
-            left = [i for i, w in enumerate(words) if w['start'] < previous_cue['end'] and w['end'] > previous_cue['start']]
-            right = [i for i, w in enumerate(words) if w['start'] < cue['end'] and w['end'] > cue['start']]
-            if not left or not right or right[0] not in (left[-1], left[-1] + 1):
-                raise ValueError('英文跨条目词界无法确定；请依据原始词时间或音频确认后再导出')
-            if right[0] != left[-1] and (words[left[-1]]['word'][-1:].isspace() or words[right[0]]['word'][:1].isspace()):
-                reviewed += ' '
-        reviewed += text
-        previous_cue = cue
-    projected = []
-    for op, a, b, c, d in SequenceMatcher(None, raw, reviewed, autojunk=False).get_opcodes():
-        if op == 'delete':
-            continue
-        if op == 'equal':
-            projected.extend((char, [owners[a + k]]) for k, char in enumerate(reviewed[c:d]))
-        else:
-            # Replacements/insertions share the complete neighboring timed span;
-            # treating that span atomically avoids fabricated character timing.
-            if op == 'insert' and not any(char.isalnum() for char in reviewed[c:d]):
-                # Added punctuation belongs to the preceding spoken word, so
-                # its clause boundary remains available without new timing.
-                ids = owners[max(0, a - 1):max(1, a)]
-            else:
-                ids = sorted(set(owners[a:b] or owners[max(0, a - 1):min(len(owners), a + 1)]))
-            if not ids:
-                raise ValueError('校对文字无法映射回原始词时间')
-            projected.extend((char, ids) for char in reviewed[c:d])
-    aligned, group_text, group_ids = [], '', set()
-    for char, ids in projected:
-        if group_ids and min(ids) > max(group_ids):
-            aligned.append({'word': group_text, 'start': words[min(group_ids)]['start'],
-                            'end': words[max(group_ids)]['end'], 'source_word_indices': sorted(group_ids)})
-            group_text, group_ids = '', set()
-        group_text += char
-        group_ids.update(ids)
-    if group_text:
-        aligned.append({'word': group_text, 'start': words[min(group_ids)]['start'],
-                        'end': words[max(group_ids)]['end'], 'source_word_indices': sorted(group_ids)})
-    result = copy.deepcopy(data)
-    result['segmentation'] = 'initial-layout'
-    result['source_segments'] = copy.deepcopy(data['segments'])
-    boundaries = sorted({s['end'] for s in data['segments'][:-1]})
-    result['segments'] = word_cues(aligned, max_width, max_duration, pause_gap, boundaries)
-    if not result['segments']:
-        raise ValueError('没有可导出的字幕')
-    if re.sub(r'\s+', '', ''.join(cue['text'] for cue in result['segments'])) != re.sub(r'\s+', '', reviewed):
-        raise ValueError('重新分段改变了校对正文，停止交付')
-    for cue in result['segments']:
-        cue['source_cue_ids'] = [s['id'] for s in data['segments'] if s['start'] < cue['end'] and s['end'] > cue['start']]
-    result['subtitle_layout'] = {'max_lines': 1, 'max_width': max_width, 'max_duration': max_duration,
-                                 'pause_gap': pause_gap, 'tokenizer': 'jieba', 'timing': 'raw-word-spans', 'preserve_source_boundaries': True}
-    srt(result)
-    return result
-
-
 def review_cues(cues, estimated):
     """Report cues worth a second look; the agent decides what to change."""
     issues = []
@@ -453,40 +301,14 @@ def prepare(source, output, suppress_background=False, background_threshold_db=-
     return target
 
 
-def initial_layout(data, max_width=MAX_WIDTH, max_duration=5.0, pause_gap=.45):
-    """Keep raw ASR immutable; shared timed units let initial subtitles retain zero-time text."""
-    from audio_evidence import coalesce_zero_duration
-    working=copy.deepcopy(data)
-    working['words'],notes=coalesce_zero_duration(working['words'])
-    result=auto_layout(working,max_width,max_duration,pause_gap)
-    result['input_timing_notes']=notes
-    return result
-
-
-def export_initial(data, output, max_width=MAX_WIDTH, max_duration=5.0, pause_gap=.45):
-    """A subtitle-layout problem must not discard or repeat successful recognition."""
-    output=Path(output)
-    try:
-        initial=initial_layout(data,max_width,max_duration,pause_gap)
-    except ValueError as error:
-        write_json(output/'initial-layout-status.json',{'status':'needs_alignment_or_layout_review',
-            'error':str(error),'recognition':'preserved in transcript.raw.json; continue audio review'})
-        print(f'Initial subtitle layout pending: {error}',flush=True)
-        return None
-    write_json(output/'transcript.initial.json',initial)
-    (output/'subtitles.initial.srt').write_text(srt(initial),encoding='utf-8')
-    write_json(output/'initial-layout-status.json',{'status':'exported','input_timing_notes':initial['input_timing_notes']})
-    return initial
-
-
-def transcribe(audio, output, model='small', language='zh', max_width=MAX_WIDTH, max_duration=5.0, pause_gap=.45):
+def transcribe(audio, output, model='small', language='zh'):
     try:
         from faster_whisper import WhisperModel
     except ImportError as error:
         raise RuntimeError('缺少本地转写依赖。使用 Python 3.11/3.12 虚拟环境安装：pip install "faster-whisper>=1.1,<2"') from error
     output = Path(output)
     output.mkdir(parents=True, exist_ok=True)
-    for name in ('transcript.raw.json', 'subtitles.raw.srt', 'transcript.initial.json', 'subtitles.initial.srt'):
+    for name in ('transcript.raw.json', 'subtitles.raw.srt'):
         if (output / name).exists():
             raise FileExistsError(f'{name} 已存在，请使用新目录保留旧转写')
     print(f'Loading local Whisper model: {model} (first use may download model weights)', flush=True)
@@ -507,7 +329,6 @@ def transcribe(audio, output, model='small', language='zh', max_width=MAX_WIDTH,
         raise ValueError('未识别出语音；请试听录音并检查麦克风或语言设置')
     subtitle = srt(data)
     (output / 'subtitles.raw.srt').write_text(subtitle, encoding='utf-8')
-    export_initial(data, output, max_width, max_duration, pause_gap)
     return data
 
 
@@ -528,9 +349,6 @@ def main():
     for command in (prep, tx):
         command.add_argument('--model', default='small', help='Multilingual faster-whisper model name or local model directory')
         command.add_argument('--language', default='zh', help='Language code or auto')
-    initial = commands.add_parser('initial', help='Lay out initial subtitles for a saved raw transcript, such as one from the app')
-    initial.add_argument('--transcript', type=Path, required=True)
-    initial.add_argument('--output', type=Path, help='Defaults to the transcript folder')
     correction = commands.add_parser('correct', help='Apply agent-reviewed cue text without changing timing')
     correction.add_argument('--transcript', type=Path, required=True)
     correction.add_argument('--corrections', type=Path, required=True)
@@ -539,9 +357,6 @@ def main():
     layout.add_argument('--transcript', type=Path, required=True)
     layout.add_argument('--lines', type=Path, required=True, help='UTF-8 text, one subtitle cue per line')
     layout.add_argument('--output', type=Path, required=True)
-    for command in (prep, tx, initial):
-        command.add_argument('--max-duration', type=float, default=5.0, help='Maximum cue duration in seconds')
-        command.add_argument('--pause-gap', type=float, default=.45, help='Split at word gaps at least this many seconds')
     args = parser.parse_args()
     try:
         if args.command == 'prepare':
@@ -553,17 +368,9 @@ def main():
             if args.suppress_background:
                 print('Background suppression: listening review pending; compare saved before/suppressed WAVs.', flush=True)
             if args.transcribe:
-                transcribe(target, args.output, args.model, args.language, max_duration=args.max_duration, pause_gap=args.pause_gap)
+                transcribe(target, args.output, args.model, args.language)
         elif args.command == 'transcribe':
-            transcribe(args.audio, args.output, args.model, args.language, max_duration=args.max_duration, pause_gap=args.pause_gap)
-        elif args.command == 'initial':
-            data = json.loads(args.transcript.read_text(encoding='utf-8'))
-            output = args.output or args.transcript.parent
-            output.mkdir(parents=True, exist_ok=True)
-            for name in ('transcript.initial.json', 'subtitles.initial.srt', 'initial-layout-status.json'):
-                if (output / name).exists():
-                    raise FileExistsError(f'{name} 已存在，请使用新目录保留旧版式')
-            export_initial(data, output, max_duration=args.max_duration, pause_gap=args.pause_gap)
+            transcribe(args.audio, args.output, args.model, args.language)
         elif args.command == 'delivery':
             data = json.loads(args.transcript.read_text(encoding='utf-8'))
             result = delivery(data, args.lines.read_text(encoding='utf-8').splitlines())

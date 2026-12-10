@@ -54,16 +54,11 @@ Tell the user that first use may download model weights; audio processing runs l
 
 This uses ffmpeg-normalize to measure and apply a uniform gain, then transcribes `narration.wav`. Preserve the loudness report: peak headroom can require a quieter target. A dynamic fallback stops export rather than amplifying quiet passages separately. Use `--help` on the subcommand for alternate inputs or model settings.
 
-**In Boring Video Studio** (the `transcribe_audio` tool exists), the app transcribes with the Transcription Speech Model and language the user chose, on this computer or at a Provider. Wherever this skill runs `process_audio.py transcribe`, call `transcribe_audio` with the audio and an output folder that holds no transcript yet, both relative to the working folder; leave `language` out unless the user named one for this recording. Here, run `prepare` without `--transcribe`, then transcribe its `narration.wav` into the same output directory. When that directory then lacks `initial-layout-status.json`, lay out the initial subtitles:
-
-```bash
-/path/to/venv/bin/python scripts/process_audio.py initial \
-  --transcript /absolute/path/processed-v1/transcript.raw.json
-```
+**In Boring Video Studio** (the `transcribe_audio` tool exists), the app transcribes with the Transcription Speech Model and language the user chose, on this computer or at a Provider. Wherever this skill runs `process_audio.py transcribe`, call `transcribe_audio` with the audio and an output folder that holds no transcript yet, both relative to the working folder; leave `language` out unless the user named one for this recording. Here, run `prepare` without `--transcribe`, then transcribe its `narration.wav` into the same output directory.
 
 For audio outside the working folder, use the script as above.
 
-**Ready for editing:** the WAV is decodable, raw cues locate speech, and `transcript.raw.json` plus the raw SRT are saved. Initial subtitles, a proofreading draft, either export or `initial-layout-status.json` records why not. Retain raw zero-duration tokens and their shared-timing notes. For other export failures, read [recovery.md](references/recovery.md).
+**Ready for editing:** the WAV is decodable, raw cues locate speech, and `transcript.raw.json` plus the raw SRT are saved. Retain raw zero-duration tokens. For other export failures, read [recovery.md](references/recovery.md).
 
 ## 4. Resolve retakes before correcting subtitles
 

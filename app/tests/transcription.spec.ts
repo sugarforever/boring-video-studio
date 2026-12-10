@@ -95,38 +95,30 @@ test("record-narration's own scripts read the Groq transcript unchanged", async 
   await writeFile(audio, "fixture");
   const output = join(dir, "transcript");
   await groqTranscription({ baseUrl: server.baseUrl, apiKey: KEY, modelId: "whisper-large-v3" }).transcribe({ audio, output, language: "en" });
-  // jieba (the skill's tokenizer) is stood in for by a word splitter, as the skill's tests stub
-  // faster-whisper; NumPy too when missing, since the layout never calls it.
+  // NumPy is stood in for when missing: only acoustic analysis uses it.
   const program = `
-import json, re, sys, types
+import json, sys, types
 sys.path.insert(0, sys.argv[1])
-jieba = types.ModuleType("jieba")
-jieba.setLogLevel = lambda *a: None
-jieba.tokenize = lambda text, HMM=False: [(m.group(), m.start(), m.end()) for m in re.finditer(r"\\w+|\\s+|[^\\w\\s]", text)]
-sys.modules["jieba"] = jieba
 try:
     import numpy
 except ImportError:
-    sys.modules["numpy"] = types.ModuleType("numpy")  # only acoustic analysis uses it, not the layout
+    sys.modules["numpy"] = types.ModuleType("numpy")
 import process_audio
 from pathlib import Path
 out = Path(sys.argv[2])
 data = json.loads((out / "transcript.raw.json").read_text(encoding="utf-8"))
 assert process_audio.srt(data) == (out / "subtitles.raw.srt").read_text(encoding="utf-8")
-process_audio.export_initial(data, out)
-print(json.loads((out / "initial-layout-status.json").read_text(encoding="utf-8"))["status"])
+lines = [segment["text"] for segment in data["segments"]]
+print(json.dumps([cue["text"] for cue in process_audio.delivery(data, lines)["segments"]] == lines))
 `;
-  const status = await new Promise<string>((done, fail) =>
+  const timed = await new Promise<string>((done, fail) =>
     execFile("python3", ["-c", program, SCRIPTS, output], (error, stdout, stderr) =>
       error ? fail(new Error(stderr || error.message)) : done(stdout.trim().split("\n").at(-1)!),
     ),
   );
-  expect(status).toBe("exported");
+  expect(timed).toBe("true");
   expect((await readdir(output)).sort()).toEqual([
-    "initial-layout-status.json",
-    "subtitles.initial.srt",
     "subtitles.raw.srt",
-    "transcript.initial.json",
     "transcript.raw.json",
   ]);
 });

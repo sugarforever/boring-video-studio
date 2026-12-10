@@ -4,7 +4,7 @@ You decide where each cue breaks, by meaning. The script times your breaks again
 
 ## Write one cue per line
 
-Read the whole corrected transcript, then write `subtitle-lines.txt`: the same wording, one cue per line. The initial subtitles are a proofreading draft with automatic breaks; phrase afresh from the text.
+Read the whole corrected transcript, then write `subtitle-lines.txt`: the same wording, one cue per line.
 
 - **One complete thought per cue.** Break where a speaker would: between clauses, or after a topic the next cue comments on.
 - **Keep names whole:** products, buttons, commands, file names, and numbers with their units.

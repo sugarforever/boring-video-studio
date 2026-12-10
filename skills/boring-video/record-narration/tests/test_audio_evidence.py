@@ -53,18 +53,17 @@ class AcousticTests(unittest.TestCase):
         self.assertEqual((result[0]['start'],result[0]['end']),(1.,1.2))
         self.assertTrue(notes)
 
-    def test_initial_layout_retains_raw_zero_duration_evidence(self):
+    def test_delivery_retains_raw_zero_duration_evidence(self):
         import copy
-        from process_audio import initial_layout
+        from process_audio import delivery
         data={'words':[{'word':'应','start':.5,'end':1.},
                        {'word':'用','start':1.,'end':1.},
                        {'word':'运行','start':1.2,'end':2.}],
               'segments':[{'id':1,'start':.5,'end':2.,'text':'应用运行'}]}
         before=copy.deepcopy(data)
-        initial=initial_layout(data)
+        result=delivery(data,['应用运行'])
         self.assertEqual(data,before)
-        self.assertEqual(''.join(x['text'] for x in initial['segments']),'应用运行')
-        self.assertTrue(initial['input_timing_notes'])
+        self.assertEqual(''.join(x['text'] for x in result['segments']),'应用运行')
 
     def test_dominant_long_pause_beats_tiny_breath_gaps(self):
         e=self.engine();x=np.full(48000*5,10,dtype=np.int16)
@@ -75,18 +74,5 @@ class AcousticTests(unittest.TestCase):
         self.assertEqual(r['status'],'ready')
         self.assertGreater(r['end'],1.8)
         self.assertLess(r['end'],3.3)
-
-    def test_initial_layout_failure_is_recorded_without_repeating_recognition(self):
-        import tempfile,json
-        from pathlib import Path
-        from process_audio import export_initial
-        data={'words':[{'word':'SessionRequestPermissionDeniedWithoutExplicitApproval','start':.5,'end':2.}],
-              'segments':[{'id':1,'start':.5,'end':2.,'text':'SessionRequestPermissionDeniedWithoutExplicitApproval'}]}
-        with tempfile.TemporaryDirectory() as tmp:
-            result=export_initial(data,Path(tmp))
-            self.assertIsNone(result)
-            status=json.loads((Path(tmp)/'initial-layout-status.json').read_text())
-            self.assertEqual(status['status'],'needs_alignment_or_layout_review')
-            self.assertFalse((Path(tmp)/'subtitles.initial.srt').exists())
 
 if __name__=='__main__':unittest.main()
