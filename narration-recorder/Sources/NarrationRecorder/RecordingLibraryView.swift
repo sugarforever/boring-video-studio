@@ -23,13 +23,14 @@ struct RecordingLibraryView: View {
                     .font(.system(size: 28, weight: .semibold))
                     .accessibilityAddTraits(.isHeader)
                 Spacer()
-                ToolbarButton(title: "Add Folder", symbol: "folder.badge.plus") {
+                ToolbarButton(title: "Add Project Folder", symbol: "folder.badge.plus", caption: "Add") {
                     model.addLibraryFolder()
                     revision += 1
                 }
-                ToolbarButton(title: "Refresh", symbol: "arrow.clockwise") { revision += 1 }
+                ToolbarButton(title: "Refresh Projects", symbol: "arrow.clockwise", iconOnly: true) { revision += 1 }
                     .disabled(request.folders.isEmpty)
-                ToolbarButton(title: "Done", symbol: "xmark") { dismiss() }
+                ToolbarButton(title: "Close Projects", symbol: "xmark", iconOnly: true) { dismiss() }
+                    .keyboardShortcut(.cancelAction)
             }
             .padding(.horizontal, 24)
             .padding(.vertical, 16)
@@ -160,7 +161,7 @@ private struct RecordedProjectDetail: View {
                         .accessibilityAddTraits(.isHeader)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .textSelection(.enabled)
-                    ToolbarButton(title: "Show in Finder", symbol: "folder") {
+                    ToolbarButton(title: "Show Project in Finder", symbol: "folder", iconOnly: true) {
                         NSWorkspace.shared.activateFileViewerSelecting([project.id])
                     }
                 }
@@ -217,7 +218,8 @@ private struct RecordedProjectDetail: View {
                             .frame(height: 245)
                     } else {
                         AudioReview(player: player, durationMs: duration)
-                            .frame(height: 115)
+                            .id(player)
+                            .frame(height: 139)
                     }
                 }
                 HStack(spacing: 8) {
@@ -228,7 +230,7 @@ private struct RecordedProjectDetail: View {
                             playback.play()
                         }
                     }
-                    ToolbarButton(title: "Show Media File", symbol: "doc") {
+                    ToolbarButton(title: "Show Media File in Finder", symbol: "doc", iconOnly: true) {
                         NSWorkspace.shared.activateFileViewerSelecting([url])
                     }
                 }

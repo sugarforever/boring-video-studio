@@ -63,15 +63,15 @@ struct RecorderScreen: View {
                 .accessibilityAddTraits(.isHeader)
             Spacer(minLength: 10)
             HStack(spacing: 8) {
-                ToolbarButton(title: "Connect an Agent", symbol: "link") { showingAgentGuide = true }
+                ToolbarButton(title: "Connect an Agent", symbol: "link", caption: "Agent") { showingAgentGuide = true }
                 ToolbarButton(title: "Projects", symbol: "archivebox") { model.browseProjects() }
-                ToolbarButton(title: "New", symbol: "plus") { model.newDraft() }
+                ToolbarButton(title: "New Recording", symbol: "plus", iconOnly: true) { model.newDraft() }
             }
             .disabled(model.busy || model.previewBusy)
         }
         .padding(.horizontal, 28)
-        .padding(.top, 29)
-        .padding(.bottom, 22)
+        .padding(.top, 27)
+        .padding(.bottom, 18)
     }
 
     private var scriptPane: some View {
@@ -82,20 +82,25 @@ struct RecorderScreen: View {
                 if model.busy, model.promptProgress != nil {
                     switch model.promptState {
                     case .preparing:
-                        Text("Preparing speech recognition…")
-                            .font(.system(size: 12))
-                            .foregroundStyle(muted)
+                        ProgressView().controlSize(.small)
+                            .accessibilityLabel("Preparing speech recognition")
                     case .ready:
-                        Text("Live Follow-Along")
-                            .font(.system(size: 12))
-                            .foregroundStyle(muted)
+                        if let progress = model.promptProgress, !progress.cues.isEmpty {
+                            ProgressView(value: Double(progress.read.count), total: Double(progress.cues.count))
+                                .progressViewStyle(.linear)
+                                .frame(width: 76)
+                                .accessibilityLabel("Script progress")
+                                .accessibilityValue("\(progress.read.count) of \(progress.cues.count) sentences reached")
+                                .help("Script progress")
+                        }
                     case .unavailable:
-                        Text("Follow-along unavailable. Scroll to keep reading.")
+                        Label("Manual scroll", systemImage: "text.line.first.and.arrowtriangle.forward")
                             .font(.system(size: 12))
                             .foregroundStyle(muted)
+                            .help("Speech recognition is unavailable. Scroll to keep reading.")
                     }
                 } else {
-                    ToolbarButton(title: "Import", symbol: "arrow.down.doc") { model.importScript() }
+                    ToolbarButton(title: "Import Script", symbol: "arrow.down.doc", caption: "Import") { model.importScript() }
                         .disabled(model.busy)
                 }
             }
@@ -161,7 +166,7 @@ struct RecorderScreen: View {
                 HStack {
                     sectionTitle("Playback")
                     Spacer()
-                    ToolbarButton(title: "Back", symbol: "arrow.uturn.backward") { model.dismissPlayback() }
+                    ToolbarButton(title: "Back to Recording", symbol: "chevron.backward", iconOnly: true) { model.dismissPlayback() }
                 }
                 if let edit = model.edits[take.id] {
                     Picker("Playback version", selection: Binding(
@@ -186,14 +191,19 @@ struct RecorderScreen: View {
                     AudioReview(player: player, durationMs: model.previewEdited
                         ? model.edits[take.id]?.durationMs ?? take.durationMs : take.durationMs)
                         .id(player)
-                        .frame(height: 124)
+                        .frame(height: 139)
                 }
             } else if capture.previewing {
                 HStack {
                     sectionTitle("Camera")
                     Spacer()
-                    ToolbarButton(title: "Enlarge Preview", symbol: "arrow.up.left.and.arrow.down.right") {
+                    ToolbarButton(title: "Enlarge Preview", symbol: "arrow.up.left.and.arrow.down.right", iconOnly: true) {
                         model.showLargePreview = true
+                    }
+                    if !model.busy {
+                        ToolbarButton(title: "Turn Off Camera", symbol: "video.slash", iconOnly: true) {
+                            Task { await model.togglePreview() }
+                        }
                     }
                 }
                 livePreview
@@ -206,10 +216,10 @@ struct RecorderScreen: View {
             VStack(alignment: .leading, spacing: 9) {
                 sectionTitle("Takes")
                 if model.takes.isEmpty {
-                    Text("Play and select saved takes here.")
+                    Text("No takes yet")
                         .font(.system(size: 12))
                         .foregroundStyle(muted)
-                        .frame(maxWidth: .infinity, minHeight: 32, alignment: .leading)
+                        .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
                 } else {
                     ScrollView {
                         VStack(spacing: 0) {
@@ -228,42 +238,31 @@ struct RecorderScreen: View {
     }
 
     private var compactCameraControls: some View {
-        HStack(spacing: 8) {
-            VStack(alignment: .leading, spacing: 4) {
-                sectionTitle("Camera")
-                Text(model.previewBusy ? "Starting camera…" : "Off · Audio only")
-                    .font(.system(size: 12))
-                    .foregroundStyle(muted)
-            }
+        HStack(spacing: 10) {
+            Image(systemName: "mic")
+                .font(.system(size: 15, weight: .medium))
+                .frame(width: 28)
+                .accessibilityHidden(true)
+            Text("Audio only")
+                .font(.system(size: 13, weight: .medium))
             Spacer(minLength: 0)
             if model.previewBusy {
                 ProgressView()
                     .controlSize(.small)
-                    .accessibilityHidden(true)
+                    .accessibilityLabel("Starting camera")
             } else if !model.busy {
-                ToolbarButton(title: "Turn On Camera", symbol: "video") {
+                ToolbarButton(title: "Turn On Camera", symbol: "video", caption: "Camera") {
                     Task { await model.togglePreview() }
                 }
-                .fixedSize(horizontal: true, vertical: false)
             }
         }
         .frame(minHeight: 35)
     }
 
     private var livePreview: some View {
-        ZStack(alignment: .bottomTrailing) {
-            ink
-            PreviewLayer(session: capture.session).accessibilityLabel("Live camera preview")
-            if !model.busy {
-                Button {
-                    Task { await model.togglePreview() }
-                } label: {
-                    actionLabel("Turn Off Camera", "video.slash")
-                }
-                .buttonStyle(FilledButton(background: Color(red: 0.23, green: 0.23, blue: 0.21)))
-                .padding(13)
-            }
-        }
+        PreviewLayer(session: capture.session)
+            .background(ink)
+            .accessibilityLabel("Live camera preview")
     }
 
     private func takeRow(_ take: RecordingTake, number: Int) -> some View {
@@ -277,9 +276,15 @@ struct RecorderScreen: View {
                         .foregroundStyle(model.selected?.id == take.id ? signal : muted)
                     Text("Take \(number)")
                         .font(.system(size: 13, weight: .medium))
-                    Text(model.editingTakeIDs.contains(take.id) ? "Editing…" : take.mode == .video ? "Video" : "Audio")
-                        .font(.system(size: 12))
-                        .foregroundStyle(muted)
+                    if model.editingTakeIDs.contains(take.id) {
+                        ProgressView().controlSize(.mini)
+                            .accessibilityLabel("Editing")
+                    } else {
+                        Image(systemName: take.mode == .video ? "video" : "waveform")
+                            .font(.system(size: 12))
+                            .foregroundStyle(muted)
+                            .accessibilityLabel(take.mode == .video ? "Video" : "Audio")
+                    }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(Rectangle())
@@ -289,16 +294,9 @@ struct RecorderScreen: View {
             Text(displayDuration(take.durationMs))
                 .font(.system(size: 12).monospacedDigit())
                 .foregroundStyle(muted)
-            Button {
+            ToolbarButton(title: "Play Take \(number)", symbol: "play.fill", iconOnly: true) {
                 model.select(take, listen: true)
-            } label: {
-                Image(systemName: "play.fill")
-                    .font(.system(size: 10, weight: .semibold))
-                    .frame(width: 30, height: 30)
-                    .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Play Take \(number)")
         }
         .frame(minHeight: 35)
         .overlay(alignment: .bottom) {
@@ -311,17 +309,21 @@ struct RecorderScreen: View {
         HStack(spacing: 14) {
             ToolbarButton(
                 title: model.store != nil ? "Recording Folder" : "Save Location",
-                symbol: "folder"
+                symbol: "folder", iconOnly: true
             ) {
                 if model.store == nil { model.chooseFolder() } else { model.revealSession() }
             }
             .disabled(model.busy)
-            .help(model.sessionFolder?.path ?? "Choose a save folder")
+            .help(model.sessionFolder.map { "Recording folder: \($0.path)" } ?? "Choose a save folder")
 
             Spacer(minLength: 10)
 
             HStack(spacing: 8) {
-                Circle().fill(model.phase == .recording ? signal : grid).frame(width: 7, height: 7)
+                Image(systemName: statusSymbol)
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(model.phase == .recording ? signal : muted)
+                    .frame(width: 14)
+                    .accessibilityHidden(true)
                 Text(model.statusLabel).font(.system(size: 12, weight: .medium))
                 TimelineView(.periodic(from: .now, by: 1)) { context in
                     Text(model.elapsedTime(at: context.date))
@@ -332,13 +334,17 @@ struct RecorderScreen: View {
 
             if model.phase == .recording || model.phase == .paused {
                 ToolbarButton(title: model.phase == .paused ? "Resume" : "Pause",
-                              symbol: model.phase == .paused ? "play" : "pause") { model.togglePause() }
-                Button { model.stop() } label: { actionLabel("Stop & Save", "stop.fill") }
+                              symbol: model.phase == .paused ? "play.fill" : "pause.fill",
+                              iconOnly: true) { model.togglePause() }
+                Button { model.stop() } label: { actionLabel("Stop", "stop.fill") }
                     .buttonStyle(FilledButton(background: signal))
+                    .accessibilityLabel("Stop and save recording")
+                    .help("Stop and save recording")
             } else {
                 if model.selected != nil {
                     ToolbarButton(title: model.manifest == nil ? "Send to Agent" : "Show Handoff",
-                                  symbol: model.manifest == nil ? "arrow.up.right" : "doc.text") {
+                                  symbol: model.manifest == nil ? "paperplane" : "doc.text",
+                                  caption: model.manifest == nil ? "Send" : "Handoff") {
                         if model.manifest == nil { model.submit() } else { model.revealSession() }
                     }
                     .disabled(model.busy || (model.manifest == nil && model.selectedIsEditing))
@@ -346,9 +352,11 @@ struct RecorderScreen: View {
                 Button {
                     Task { await model.start() }
                 } label: {
-                    actionLabel(startTitle, "circle.fill")
+                    actionLabel("Record", "circle.fill")
                 }
                 .buttonStyle(FilledButton(background: signal))
+                .accessibilityLabel(capture.previewing ? "Record video" : "Record audio")
+                .help(capture.previewing ? "Record video (⌘R)" : "Record audio (⌘R)")
                 .disabled(!model.canStart)
                 .keyboardShortcut("r", modifiers: [.command])
             }
@@ -357,9 +365,15 @@ struct RecorderScreen: View {
         .padding(.vertical, 16)
     }
 
-    private var startTitle: String {
-        if capture.previewing { return model.takes.isEmpty ? "Record Video" : "Record Video Again" }
-        return model.takes.isEmpty ? "Record Audio" : "Record Audio Again"
+    private var statusSymbol: String {
+        switch model.phase {
+        case .recording: "record.circle"
+        case .paused: "pause.circle"
+        case .preparing, .saving: "hourglass"
+        case .review: "checkmark.circle"
+        case .submitted: "paperplane.circle"
+        case .idle: "circle"
+        }
     }
 }
 
@@ -372,7 +386,7 @@ private struct CameraPreviewSheet: View {
             HStack {
                 Text("Camera Preview").font(.system(size: 25, weight: .semibold))
                 Spacer()
-                ToolbarButton(title: "Done", symbol: "xmark") { dismiss() }
+                ToolbarButton(title: "Close Preview", symbol: "xmark", iconOnly: true) { dismiss() }
                     .keyboardShortcut(.cancelAction)
             }
             PreviewLayer(session: capture.session)
@@ -382,37 +396,6 @@ private struct CameraPreviewSheet: View {
         .padding(22)
         .frame(idealWidth: 790)
         .background(paper)
-    }
-}
-
-struct AudioReview: View {
-    let player: AVPlayer
-    let durationMs: Int
-    @State private var playing = true
-
-    var body: some View {
-        VStack(spacing: 12) {
-            Image(systemName: "waveform").font(.system(size: 27, weight: .light))
-            Text(displayDuration(durationMs)).font(.system(size: 18).monospacedDigit())
-            HStack(spacing: 8) {
-                ToolbarButton(title: playing ? "Pause" : "Play", symbol: playing ? "pause.fill" : "play.fill") {
-                    playing.toggle()
-                    if playing { player.play() } else { player.pause() }
-                }
-                ToolbarButton(title: "Replay", symbol: "arrow.counterclockwise") {
-                    player.seek(to: .zero)
-                    player.play()
-                    playing = true
-                }
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .onReceive(NotificationCenter.default.publisher(for: .AVPlayerItemDidPlayToEndTime, object: player.currentItem)) { _ in
-            playing = false
-            player.seek(to: .zero)
-        }
-        .background(Color.white.opacity(0.43))
-        .overlay(Rectangle().strokeBorder(grid, lineWidth: 1))
     }
 }
 
@@ -470,18 +453,32 @@ private func actionLabel(_ title: String, _ symbol: String) -> some View {
 struct ToolbarButton: View {
     let title: String
     let symbol: String
+    var caption: String? = nil
+    var iconOnly = false
     let action: () -> Void
+    @FocusState private var focused: Bool
+    @State private var hovering = false
+    @Environment(\.isEnabled) private var enabled
 
     var body: some View {
         Button(action: action) {
-            actionLabel(title, symbol)
-                .foregroundStyle(ink)
-                .padding(.horizontal, 11)
-                .frame(minHeight: 35)
-                .overlay(Rectangle().strokeBorder(grid, lineWidth: 1))
-                .contentShape(Rectangle())
+            HStack(spacing: 6) {
+                Image(systemName: symbol).frame(width: 15)
+                if !iconOnly { Text(caption ?? title).lineLimit(1) }
+            }
+            .font(.system(size: 13, weight: .medium))
+            .foregroundStyle(ink)
+            .padding(.horizontal, iconOnly ? 0 : 10)
+            .frame(minWidth: 34, minHeight: 34)
+            .background(hovering && enabled ? ink.opacity(0.06) : .clear)
+            .overlay(Rectangle().strokeBorder(focused ? ink : grid, lineWidth: focused ? 2 : 1))
+            .contentShape(Rectangle())
         }
         .buttonStyle(PlainFeedback())
+        .focused($focused)
+        .onHover { hovering = $0 }
+        .accessibilityLabel(title)
+        .help(title)
     }
 }
 

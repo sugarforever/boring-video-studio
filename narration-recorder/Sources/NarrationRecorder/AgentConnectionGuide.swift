@@ -24,7 +24,7 @@ struct AgentConnectionGuide: View {
                     .font(.system(size: 26, weight: .semibold))
                     .accessibilityAddTraits(.isHeader)
                 Spacer()
-                ToolbarButton(title: "Done", symbol: "xmark") { dismiss() }
+                ToolbarButton(title: "Close Agent Guide", symbol: "xmark", iconOnly: true) { dismiss() }
                     .keyboardShortcut(.cancelAction)
             }
             Text("Give these instructions to an agent on this Mac, or save them in the project’s AGENTS.md or CLAUDE.md.")
@@ -42,7 +42,7 @@ struct AgentConnectionGuide: View {
             .background(Color.white.opacity(0.55))
             .overlay(Rectangle().strokeBorder(grid, lineWidth: 1))
             HStack {
-                ToolbarButton(title: "Copy Instructions", symbol: "doc.on.doc") {
+                ToolbarButton(title: "Copy Instructions", symbol: "doc.on.doc", caption: "Copy") {
                     let pasteboard = NSPasteboard.general
                     pasteboard.clearContents()
                     copied = pasteboard.setString(instructions, forType: .string)
