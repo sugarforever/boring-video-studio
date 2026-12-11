@@ -466,12 +466,11 @@ final class RecorderModel: ObservableObject {
                 timeline = source
                 analysis = .source
             }
-            let reviewMandarin = take.locale.language.languageCode?.identifier == "zh"
-            let shortenPauses = take.mode == .audio
-            if timeline.appliedCutCount > 0 || timeline.needsParagraphReview || reviewMandarin || shortenPauses {
-                let boundaries = try? await SourceAudioActivity.boundaries(at: take.final, durationMs: media.durationMs)
-                timeline = timeline.verifyingSplices(with: boundaries)
-                if analysis == .live, let boundaries, timeline.needsParagraphReview,
+            let directory = take.final.deletingLastPathComponent()
+            let boundaries = try? await SourceAudioActivity.boundaries(at: take.final, durationMs: media.durationMs)
+            timeline = timeline.verifyingSplices(with: boundaries)
+            if let boundaries {
+                if analysis == .live, timeline.needsParagraphReview,
                    let source = try? await Self.reanalyzeSource(for: take, durationMs: media.durationMs, reviewingFile: true) {
                     let recovered = timeline.incorporatingVerifiedParagraphs(from: source.verifyingSplices(with: boundaries))
                     if recovered.appliedCutCount > timeline.appliedCutCount {
@@ -479,27 +478,24 @@ final class RecorderModel: ObservableObject {
                         analysis = .source
                     }
                 }
-                if reviewMandarin, let boundaries,
+                if take.locale.language.languageCode?.identifier == "zh",
                    let recovered = try? await MandarinRetakeReview.apply(
                        to: timeline, original: take.final, script: take.script, locale: take.locale,
-                       boundaries: boundaries, sidecarsAt: take.final.deletingLastPathComponent()
+                       boundaries: boundaries, sidecarsAt: directory
                    ), recovered.appliedCutCount > timeline.appliedCutCount {
                     timeline = recovered
                     analysis = .source
                 }
-                let directory = take.final.deletingLastPathComponent()
-                if shortenPauses, let boundaries {
-                    let transcript = directory.appendingPathComponent(analysis.transcriptName)
-                    // Only source-clock transcripts can corroborate that brief
-                    // sounds at the edges are outside the spoken material.
-                    let timedSpeech = timeline.timingVerified ? (try? SegmentJournal.speechSpans(at: transcript)) ?? [] : []
-                    timeline = timeline.shorteningPauses(with: boundaries, speech: timedSpeech)
-                }
-                let path = directory.appendingPathComponent(analysis.timelineName)
-                let encoder = JSONEncoder()
-                encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-                try encoder.encode(timeline).write(to: path, options: .atomic)
+                let transcript = directory.appendingPathComponent(analysis.transcriptName)
+                // Only source-clock transcripts can corroborate that brief
+                // sounds at the edges are outside the spoken material.
+                let timedSpeech = timeline.timingVerified ? (try? SegmentJournal.speechSpans(at: transcript)) ?? [] : []
+                timeline = timeline.shorteningPauses(with: boundaries, speech: timedSpeech)
             }
+            let path = directory.appendingPathComponent(analysis.timelineName)
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+            try encoder.encode(timeline).write(to: path, options: .atomic)
             let output = take.final.deletingLastPathComponent()
                 .appendingPathComponent("edited-\(UUID().uuidString.lowercased())")
                 .appendingPathExtension(take.final.pathExtension)

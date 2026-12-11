@@ -77,9 +77,9 @@ enum PromptSpeech {
     }
 
     static func sourceAudio(
-        at url: URL, floatPCM: Bool = false
+        at url: URL, floatPCM: Bool = false, window: PromptProgress.CaptureSpan? = nil
     ) async throws -> AsyncThrowingStream<AnalyzerInput, Error> {
-        let input = try await RecordedSpeechInput(url: url, floatPCM: floatPCM)
+        let input = try await RecordedSpeechInput(url: url, floatPCM: floatPCM, window: window)
         return AsyncThrowingStream(unfolding: { try await input.next() })
     }
 
@@ -157,11 +157,17 @@ private actor RecordedSpeechInput {
     private let reader: AVAssetReader
     private let output: AVAssetReaderTrackOutput
 
-    init(url: URL, floatPCM: Bool) async throws {
+    init(url: URL, floatPCM: Bool, window: PromptProgress.CaptureSpan?) async throws {
         let asset = AVURLAsset(url: url, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
         guard let track = try await asset.loadTracks(withMediaType: .audio).first
         else { throw PromptSpeech.Unavailable.sourceAudio }
         let reader = try AVAssetReader(asset: asset)
+        if let window {
+            reader.timeRange = CMTimeRange(
+                start: CMTime(value: Int64(window.startMs), timescale: 1000),
+                end: CMTime(value: Int64(window.endMs), timescale: 1000)
+            )
+        }
         var settings: [String: Any] = [AVFormatIDKey: kAudioFormatLinearPCM]
         if floatPCM {
             settings[AVLinearPCMBitDepthKey] = 32

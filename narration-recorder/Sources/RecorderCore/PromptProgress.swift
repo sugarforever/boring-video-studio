@@ -798,53 +798,107 @@ extension PromptProgress {
         public let repeatRead: Rendition
     }
 
-    /// Independent file recognition can recover adjacent whole-sentence retakes
-    /// that live recognition missed. Require the complete cue twice, with no
-    /// intervening recognized speech and only isolated homophone substitutions.
-    public func adjacentMandarinRetakes(in transcript: [TimedText]) -> [MandarinRetake] {
+    public struct MandarinRetakeWindow: Sendable {
+        public let audio: CaptureSpan
+        fileprivate let cue: Int
+        fileprivate let earlierEnd: Int
+        fileprivate let repeatRead: MandarinRetake.Rendition
+    }
+
+    /// Requires two complete, adjacent renditions for a cut. A long exact
+    /// suffix before a complete retake can request another listen, but is
+    /// insufficient on its own to remove the earlier audio.
+    public func mandarinRetakeEvidence(
+        in transcript: [TimedText]
+    ) -> (retakes: [MandarinRetake], windows: [MandarinRetakeWindow]) {
         let eligible = words.indices.filter { words[$0].count >= 8 && words[$0].allSatisfy(\.isHan) }
         let bySound = Dictionary(grouping: eligible) { cue in
             words[cue].map { Self.mandarinSound($0.text) ?? $0.key }.joined(separator: " ")
         }
         let unique = bySound.values.filter { $0.count == 1 }.compactMap(\.first)
-        let openings = Dictionary(grouping: unique) { cue in
-            Array(words[cue].prefix(2).map(\.key))
-        }
+        let openings = Dictionary(grouping: unique) { cue in Array(words[cue].prefix(2).map(\.key)) }
         let speech = Self.tokenize(transcript.map(\.text).joined(), timing: transcript)
         var previous: (cue: Int, end: Int, rendition: MandarinRetake.Rendition)?
         var retakes: [MandarinRetake] = []
+        var windows: [MandarinRetakeWindow] = []
         var position = 0
 
         while position + 1 < speech.count {
             let key = [speech[position].key, speech[position + 1].key]
-            let matches = (openings[key] ?? []).filter { cue in
-                let expected = words[cue]
-                let following = position + expected.count
-                guard following <= speech.count, speech[following - 1].key == expected.last?.key else { return false }
-                let mismatches = zip(expected, speech[position..<following]).filter { $0.key != $1.key }
-                guard mismatches.count <= max(1, expected.count / 10) else { return false }
-                let near = mismatches.filter { !Self.sameMandarinSound($0.0, $0.1) }
-                return near.isEmpty || (near.count == 1 && near.allSatisfy { Self.closeMandarinVowel($0.0, $0.1) })
+            let matches = (openings[key] ?? []).compactMap { cue in
+                mandarinRendition(cue: cue, at: position, speech: speech).map { (cue, $0) }
             }
-            guard matches.count == 1, let cue = matches.first else {
+            guard matches.count == 1, let (cue, rendition) = matches.first else {
                 position += 1
                 continue
             }
             let end = position + words[cue].count
-            defer { position = end }
-            guard let opening = speech[position].startSpan, let endMs = speech[end - 1].endMs,
-                  opening.endMs <= endMs else { continue }
-            let rendition = MandarinRetake.Rendition(opening: opening, endMs: endMs)
             if let previous, previous.cue == cue, previous.end == position,
-               previous.rendition.endMs <= opening.startMs,
-               opening.startMs - previous.rendition.endMs <= 8_000 {
-                retakes.append(MandarinRetake(
-                    paragraph: paragraphForCue[cue], previous: previous.rendition, repeatRead: rendition
-                ))
+               previous.rendition.endMs <= rendition.opening.startMs,
+               rendition.opening.startMs - previous.rendition.endMs <= 8_000 {
+                retakes.append(MandarinRetake(paragraph: paragraphForCue[cue], previous: previous.rendition, repeatRead: rendition))
+            } else if let window = mandarinReviewWindow(cue: cue, before: position, repeatRead: rendition, speech: speech) {
+                windows.append(window)
             }
             previous = (cue, end, rendition)
+            position = end
         }
-        return retakes
+        return (retakes, windows)
+    }
+
+    public func confirmMandarinRetake(
+        _ window: MandarinRetakeWindow, in transcript: [TimedText]
+    ) -> MandarinRetake? {
+        let speech = Self.tokenize(transcript.map(\.text).joined(), timing: transcript)
+        for position in speech.indices {
+            if let earlier = mandarinRendition(cue: window.cue, at: position, speech: speech),
+               abs(earlier.endMs - window.earlierEnd) <= 650,
+               earlier.endMs <= window.repeatRead.opening.startMs {
+                return MandarinRetake(
+                    paragraph: paragraphForCue[window.cue], previous: earlier, repeatRead: window.repeatRead
+                )
+            }
+        }
+        return nil
+    }
+
+    private func mandarinRendition(cue: Int, at position: Int, speech: [Word]) -> MandarinRetake.Rendition? {
+        let expected = words[cue]
+        let end = position + expected.count
+        guard end <= speech.count, let opening = speech[position].startSpan, let endMs = speech[end - 1].endMs,
+              opening.endMs <= endMs, speech[end - 1].key == expected.last?.key,
+              speech[position..<(position + 2)].map(\.key) == expected.prefix(2).map(\.key) else { return nil }
+        let mismatches = zip(expected, speech[position..<end]).filter { $0.key != $1.key }
+        guard mismatches.count <= max(1, expected.count / 10) else { return nil }
+        let near = mismatches.filter { !Self.sameMandarinSound($0.0, $0.1) }
+        guard near.isEmpty || (near.count == 1 && near.allSatisfy { Self.closeMandarinVowel($0.0, $0.1) }) else { return nil }
+        return .init(opening: opening, endMs: endMs)
+    }
+
+    private func mandarinReviewWindow(
+        cue: Int, before position: Int, repeatRead: MandarinRetake.Rendition, speech: [Word]
+    ) -> MandarinRetakeWindow? {
+        let expected = words[cue]
+        guard expected.count >= 12, position >= 9, let end = speech[position - 1].endMs,
+              end <= repeatRead.opening.startMs, repeatRead.opening.startMs - end < 8_000,
+              speech[..<position].suffix(4).map(\.key) == expected.suffix(4).map(\.key) else { return nil }
+        for skipped in 0...3 {
+            let start = position - expected.count + skipped
+            guard start >= 0, let onset = speech[start].startSpan?.startMs else { continue }
+            let mismatches = zip(expected.dropFirst(skipped), speech[start..<position]).filter {
+                !Self.sameMandarinSound($0, $1)
+            }
+            guard mismatches.count <= 2 else { continue }
+            let previousEnd = start > 0 ? speech[start - 1].endMs ?? 0 : 0
+            let lower = max(previousEnd, onset - 1_600, 0)
+            let upper = min(end + 650, repeatRead.opening.startMs)
+            if upper > lower, upper - lower < 20_000 {
+                return MandarinRetakeWindow(
+                    audio: .init(startMs: lower, endMs: upper), cue: cue, earlierEnd: end, repeatRead: repeatRead
+                )
+            }
+        }
+        return nil
     }
 
     private static func closeMandarinVowel(_ expected: Word, _ spoken: Word) -> Bool {

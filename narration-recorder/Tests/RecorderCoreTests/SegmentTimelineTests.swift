@@ -254,7 +254,7 @@ final class SegmentTimelineTests: XCTestCase {
         let live = planner.finish(durationMs: 5300)
         let transcript = timedHan("清晨的渡船港靠岸", at: 100, openingDuration: 800) +
             timedHan("清晨的舵船刚靠岸", at: 2700, openingDuration: 800)
-        let retakes = prompt.adjacentMandarinRetakes(in: transcript)
+        let retakes = prompt.mandarinRetakeEvidence(in: transcript).retakes
         XCTAssertEqual(retakes.count, 1)
         let quiet = AcousticBoundaries(quiet: [
             .init(startMs: 0, endMs: 420), .init(startMs: 610, endMs: 750),
@@ -274,10 +274,23 @@ final class SegmentTimelineTests: XCTestCase {
         let changed = timedHan("我们会拍两张照片", at: 2500)
         let aside = timedHan("先等一下", at: 1800)
         let repeatRead = timedHan(line, at: 3000)
-        XCTAssertTrue(prompt.adjacentMandarinRetakes(in: first + changed).isEmpty)
-        XCTAssertTrue(prompt.adjacentMandarinRetakes(in: first + aside + repeatRead).isEmpty)
+        XCTAssertTrue(prompt.mandarinRetakeEvidence(in: first + changed).retakes.isEmpty)
+        XCTAssertTrue(prompt.mandarinRetakeEvidence(in: first + aside + repeatRead).retakes.isEmpty)
         let repeatedScript = PromptProgress(script: line + "。\n" + line + "。")
-        XCTAssertTrue(repeatedScript.adjacentMandarinRetakes(in: first + repeatRead).isEmpty)
+        XCTAssertTrue(repeatedScript.mandarinRetakeEvidence(in: first + repeatRead).retakes.isEmpty)
+    }
+
+    func testMissingMandarinOpeningNeedsAnIndependentReadOfTheEarlierAudio() throws {
+        let line = "店员把刚出炉的面包摆上木架整条街都闻得到香味"
+        let prompt = PromptProgress(script: line + "。")
+        let incomplete = timedHan("把刚出炉的面包摆上木架这条街都闻得到香味", at: 1300)
+        let repeatRead = timedHan(line, at: 6000)
+        let evidence = prompt.mandarinRetakeEvidence(in: incomplete + repeatRead)
+        XCTAssertTrue(evidence.retakes.isEmpty)
+        let window = try XCTUnwrap(evidence.windows.first)
+        XCTAssertNil(prompt.confirmMandarinRetake(window, in: incomplete))
+        XCTAssertNil(prompt.confirmMandarinRetake(window, in: repeatRead))
+        XCTAssertNotNil(prompt.confirmMandarinRetake(window, in: timedHan(line, at: 1000)))
     }
 
     private func timedHan(_ text: String, at start: Int, openingDuration: Int = 150) -> [PromptProgress.TimedText] {
