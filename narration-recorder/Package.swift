@@ -10,9 +10,14 @@ let package = Package(
         .executable(name: "narration-recorder", targets: ["RecorderCLI"]),
     ],
     targets: [
-        .target(name: "RecorderCore"),
+        .target(
+            name: "CRapidFuzz", exclude: ["VENDOR.md", "vendor/LICENSE"],
+            cxxSettings: [.headerSearchPath("vendor")]
+        ),
+        .target(name: "RecorderCore", dependencies: ["CRapidFuzz"]),
         .executableTarget(name: "NarrationRecorder", dependencies: ["RecorderCore"]),
         .executableTarget(name: "RecorderCLI", dependencies: ["RecorderCore"]),
         .testTarget(name: "RecorderCoreTests", dependencies: ["RecorderCore"]),
-    ]
+    ],
+    cxxLanguageStandard: .cxx17
 )

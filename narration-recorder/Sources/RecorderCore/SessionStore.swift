@@ -38,10 +38,32 @@ public struct SessionState: Codable, Sendable {
     }
 }
 
+public enum EditAnalysis: String, Codable, Equatable, Sendable {
+    case live, source
+
+    public var timelineName: String {
+        self == .live ? "segment-timeline.json" : "source-timeline.json"
+    }
+
+    public var transcriptName: String {
+        self == .live ? "transcript.jsonl" : "source-transcript.jsonl"
+    }
+}
+
 public struct EditedTake: Codable, Equatable, Sendable {
     public let media: String
     public let durationMs: Int
     public let cutCount: Int
+    private let analysis: EditAnalysis?
+
+    var selectedAnalysis: EditAnalysis { analysis ?? .live }
+
+    init(media: String, durationMs: Int, cutCount: Int, analysis: EditAnalysis) {
+        self.media = media
+        self.durationMs = durationMs
+        self.cutCount = cutCount
+        self.analysis = analysis == .live ? nil : analysis
+    }
 }
 
 public struct HandoffManifest: Codable, Sendable {
@@ -220,7 +242,9 @@ public struct SessionStore: Sendable {
         }
     }
 
-    public func publishEditedTake(id: String, file: URL, durationMs: Int, cutCount: Int) throws {
+    public func publishEditedTake(
+        id: String, file: URL, durationMs: Int, cutCount: Int, analysis: EditAnalysis = .live
+    ) throws {
         try Self.locked(in: directory) {
             guard durationMs > 0, cutCount >= 0,
                   let take = try storedState().takes.first(where: { $0.id == id })
@@ -232,8 +256,8 @@ public struct SessionStore: Sendable {
                   file.pathExtension == take.mode.fileExtension
             else { throw RecorderError.invalidPath(file.path) }
             try Self.requireNonemptyFile(at: file)
-            try Self.requireNonemptyFile(at: folder.appendingPathComponent("segment-timeline.json"))
-            let edit = EditedTake(media: "takes/\(id)/\(name)", durationMs: durationMs, cutCount: cutCount)
+            try Self.requireNonemptyFile(at: folder.appendingPathComponent(analysis.timelineName))
+            let edit = EditedTake(media: "takes/\(id)/\(name)", durationMs: durationMs, cutCount: cutCount, analysis: analysis)
             try Self.writeOnce(Self.encode(edit), to: folder.appendingPathComponent("edit.json"))
         }
     }
@@ -249,7 +273,7 @@ public struct SessionStore: Sendable {
               edit.media == "takes/\(id)/\(name)"
         else { throw RecorderError.invalidTake("The edited take metadata is invalid.") }
         try Self.requireNonemptyFile(at: folder.appendingPathComponent(name))
-        try Self.requireNonemptyFile(at: folder.appendingPathComponent("segment-timeline.json"))
+        try Self.requireNonemptyFile(at: folder.appendingPathComponent(edit.selectedAnalysis.timelineName))
         return edit
     }
 
@@ -294,15 +318,16 @@ public struct SessionStore: Sendable {
         try Self.requireNonemptyFile(at: folder.appendingPathComponent("original.\(take.mode.fileExtension)"))
         try Self.requireNonemptyFile(at: folder.appendingPathComponent("script.txt"))
         let edited = useEdited ? try loadEditedTake(id: take.id) : nil
-        let transcript = folder.appendingPathComponent("transcript.jsonl")
+        let analysis = edited?.selectedAnalysis ?? .live
+        let transcript = folder.appendingPathComponent(analysis.transcriptName)
         return HandoffManifest.Selection(
             cardId: "whole", takeId: take.id, script: "takes/\(take.id)/script.txt",
             media: edited?.media ?? take.media, mediaType: take.mode.mediaType, tracks: take.mode.tracks,
             durationMs: edited?.durationMs ?? take.durationMs,
             originalMedia: edited == nil ? nil : take.media,
-            editTimeline: edited.map { _ in "takes/\(take.id)/segment-timeline.json" },
+            editTimeline: edited.map { _ in "takes/\(take.id)/\(analysis.timelineName)" },
             timedTranscript: edited != nil && (try? Self.requireNonemptyFile(at: transcript)) != nil
-                ? "takes/\(take.id)/transcript.jsonl" : nil
+                ? "takes/\(take.id)/\(analysis.transcriptName)" : nil
         )
     }
 

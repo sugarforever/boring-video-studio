@@ -61,6 +61,7 @@ public enum EditedMedia {
         guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: block) else {
             throw RecorderError.invalidTake("Could not allocate an audio buffer.")
         }
+        var writtenFrames: AVAudioFramePosition = 0
         for span in kept {
             reader.framePosition = min(reader.length, AVAudioFramePosition((Double(span.startMs) * format.sampleRate / 1000).rounded()))
             let end = span.endMs == duration ? reader.length
@@ -71,8 +72,10 @@ public enum EditedMedia {
                 try reader.read(into: buffer, frameCount: count)
                 guard buffer.frameLength > 0 else { throw RecorderError.invalidTake("The original WAV ended early.") }
                 try writer.write(from: buffer)
+                writtenFrames += AVAudioFramePosition(buffer.frameLength)
             }
         }
-        return Int((Double(writer.framePosition) * 1000 / format.sampleRate).rounded())
+        guard writtenFrames > 0 else { throw RecorderError.invalidTake("The edited audio has no frames.") }
+        return Int((Double(writtenFrames) * 1000 / format.sampleRate).rounded())
     }
 }

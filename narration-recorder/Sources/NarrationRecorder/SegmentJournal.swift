@@ -10,12 +10,14 @@ final class SegmentJournal: @unchecked Sendable {
 
     private let queue = DispatchQueue(label: "NarrationRecorder.segments", qos: .utility)
     private let directory: URL
+    private let analysis: EditAnalysis
     private var planner: SegmentTimeline.Planner
     private var transcript: FileHandle?
     private var failure: (any Error)?
 
-    init(directory: URL, cues: [PromptProgress.Cue]) {
+    init(directory: URL, cues: [PromptProgress.Cue], analysis: EditAnalysis = .live) {
         self.directory = directory
+        self.analysis = analysis
         planner = SegmentTimeline.Planner(cues: cues)
     }
 
@@ -24,7 +26,7 @@ final class SegmentJournal: @unchecked Sendable {
             guard self.failure == nil else { return }
             do {
                 if self.transcript == nil {
-                    let path = self.directory.appendingPathComponent("transcript.jsonl")
+                    let path = self.directory.appendingPathComponent(self.analysis.transcriptName)
                     try Data().write(to: path, options: .withoutOverwriting)
                     self.transcript = try FileHandle(forWritingTo: path)
                 }
@@ -64,7 +66,7 @@ final class SegmentJournal: @unchecked Sendable {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         try encoder.encode(timeline).write(
-            to: directory.appendingPathComponent("segment-timeline.json"), options: .atomic
+            to: directory.appendingPathComponent(analysis.timelineName), options: .atomic
         )
     }
 }

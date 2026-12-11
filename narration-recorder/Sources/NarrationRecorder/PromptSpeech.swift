@@ -15,16 +15,8 @@ final class PromptAudioTap: NSObject, AVCaptureAudioDataOutputSampleBufferDelega
     }
 
     func captureOutput(_ output: AVCaptureOutput, didOutput sample: CMSampleBuffer, from connection: AVCaptureConnection) {
-        guard let time = sourceTime(sample.presentationTimeStamp), let description = sample.formatDescription,
-              let count = Int32(exactly: sample.numSamples), count > 0,
-              let buffer = AVAudioPCMBuffer(
-                pcmFormat: AVAudioFormat(cmAudioFormatDescription: description), frameCapacity: AVAudioFrameCount(count)
-              )
-        else { return }
-        buffer.frameLength = AVAudioFrameCount(count)
-        guard CMSampleBufferCopyPCMDataIntoAudioBufferList(
-            sample, at: 0, frameCount: count, into: buffer.mutableAudioBufferList
-        ) == noErr else { return }
+        guard let time = sourceTime(sample.presentationTimeStamp),
+              let buffer = PromptSpeech.copyPCM(from: sample) else { return }
         continuation.yield(AnalyzerInput(buffer: buffer, bufferStartTime: time.isNumeric ? time : nil))
     }
 
@@ -38,23 +30,28 @@ enum PromptSpeech {
     }
 
     enum Unavailable: Error {
-        case language, audioFormat, conversion
+        case language, audioFormat, conversion, sourceAudio
     }
 
-    static func run(
+    static func run<Audio: AsyncSequence & Sendable>(
         locale: Locale,
-        audio: AsyncStream<AnalyzerInput>,
+        audio: Audio,
+        reviewingFile: Bool = false,
         update: @escaping @MainActor @Sendable (Update) -> Void
-    ) async throws {
-        if let supported = await DictationTranscriber.supportedLocale(equivalentTo: locale) {
+    ) async throws where Audio.Element == AnalyzerInput {
+        let speechLocale = SpeechTranscriber.isAvailable
+            ? await SpeechTranscriber.supportedLocale(equivalentTo: locale) : nil
+        if reviewingFile, let supported = speechLocale {
+            let transcriber = SpeechTranscriber(locale: supported, preset: .timeIndexedProgressiveTranscription)
+            try await analyze(transcriber, audio: audio, update: update)
+        } else if let supported = await DictationTranscriber.supportedLocale(equivalentTo: locale) {
             // Frequent finalization preserves restarts and gives the planner stable paragraph updates.
             let transcriber = DictationTranscriber(
                 locale: supported, contentHints: [], transcriptionOptions: [.punctuation],
                 reportingOptions: [.volatileResults, .frequentFinalization], attributeOptions: [.audioTimeRange]
             )
             try await analyze(transcriber, audio: audio, update: update)
-        } else if SpeechTranscriber.isAvailable,
-                  let supported = await SpeechTranscriber.supportedLocale(equivalentTo: locale) {
+        } else if let supported = speechLocale {
             let transcriber = SpeechTranscriber(locale: supported, preset: .timeIndexedProgressiveTranscription)
             try await analyze(transcriber, audio: audio, update: update)
         } else {
@@ -62,11 +59,49 @@ enum PromptSpeech {
         }
     }
 
-    private static func analyze<Module: SpeechModule>(
+    @MainActor
+    static func reviewEnding(
+        locale: Locale, audio: AsyncStream<AnalyzerInput>
+    ) async throws -> [PromptProgress.TimedText] {
+        guard SpeechTranscriber.isAvailable,
+              let supported = await SpeechTranscriber.supportedLocale(equivalentTo: locale)
+        else { return [] }
+        let transcriber = SpeechTranscriber(locale: supported, preset: .timeIndexedProgressiveTranscription)
+        var transcript: [PromptProgress.TimedText] = []
+        try await analyze(transcriber, audio: audio) { update in
+            if case let .transcript(_, true, timing) = update {
+                transcript.append(contentsOf: timing)
+            }
+        }
+        return transcript
+    }
+
+    static func sourceAudio(
+        at url: URL, floatPCM: Bool = false
+    ) async throws -> AsyncThrowingStream<AnalyzerInput, Error> {
+        let input = try await RecordedSpeechInput(url: url, floatPCM: floatPCM)
+        return AsyncThrowingStream(unfolding: { try await input.next() })
+    }
+
+    static func copyPCM(from sample: CMSampleBuffer) -> AVAudioPCMBuffer? {
+        guard let description = sample.formatDescription,
+              let count = Int32(exactly: sample.numSamples), count > 0,
+              let buffer = AVAudioPCMBuffer(
+                pcmFormat: AVAudioFormat(cmAudioFormatDescription: description), frameCapacity: AVAudioFrameCount(count)
+              )
+        else { return nil }
+        buffer.frameLength = AVAudioFrameCount(count)
+        guard CMSampleBufferCopyPCMDataIntoAudioBufferList(
+            sample, at: 0, frameCount: count, into: buffer.mutableAudioBufferList
+        ) == noErr else { return nil }
+        return buffer
+    }
+
+    private static func analyze<Module: SpeechModule, Audio: AsyncSequence & Sendable>(
         _ transcriber: Module,
-        audio: AsyncStream<AnalyzerInput>,
+        audio: Audio,
         update: @escaping @MainActor @Sendable (Update) -> Void
-    ) async throws where Module.Results.Element: RecognizedText {
+    ) async throws where Module.Results.Element: RecognizedText, Audio.Element == AnalyzerInput {
         if let assets = try await AssetInventory.assetInstallationRequest(supporting: [transcriber]) {
             try await assets.downloadAndInstall()
         }
@@ -115,6 +150,45 @@ enum PromptSpeech {
         } onCancel: {
             Task { await analyzer.cancelAndFinishNow() }
         }
+    }
+}
+
+private actor RecordedSpeechInput {
+    private let reader: AVAssetReader
+    private let output: AVAssetReaderTrackOutput
+
+    init(url: URL, floatPCM: Bool) async throws {
+        let asset = AVURLAsset(url: url, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
+        guard let track = try await asset.loadTracks(withMediaType: .audio).first
+        else { throw PromptSpeech.Unavailable.sourceAudio }
+        let reader = try AVAssetReader(asset: asset)
+        var settings: [String: Any] = [AVFormatIDKey: kAudioFormatLinearPCM]
+        if floatPCM {
+            settings[AVLinearPCMBitDepthKey] = 32
+            settings[AVLinearPCMIsFloatKey] = true
+            settings[AVLinearPCMIsNonInterleaved] = false
+        }
+        let output = AVAssetReaderTrackOutput(track: track, outputSettings: settings)
+        guard reader.canAdd(output) else { throw PromptSpeech.Unavailable.sourceAudio }
+        reader.add(output)
+        guard reader.startReading() else { throw reader.error ?? PromptSpeech.Unavailable.sourceAudio }
+        self.reader = reader
+        self.output = output
+    }
+
+    func next() throws -> AnalyzerInput? {
+        if Task.isCancelled {
+            reader.cancelReading()
+            throw CancellationError()
+        }
+        guard let sample = output.copyNextSampleBuffer() else {
+            if reader.status == .failed { throw reader.error ?? PromptSpeech.Unavailable.sourceAudio }
+            return nil
+        }
+        let time = sample.presentationTimeStamp
+        guard time.isNumeric, time >= .zero, let audio = PromptSpeech.copyPCM(from: sample)
+        else { throw PromptSpeech.Unavailable.sourceAudio }
+        return AnalyzerInput(buffer: audio, bufferStartTime: time)
     }
 }
 
@@ -174,5 +248,45 @@ private final class PromptConversionInput: @unchecked Sendable {
         sample = nil
         status.pointee = result == nil ? .noDataNow : .haveData
         return result?.buffer
+    }
+}
+
+/// Holds a short portion of the live audio so an ambiguous cue can be checked
+/// without opening or waiting for the recording file.
+actor PromptAudioHistory {
+    private struct Chunk {
+        let input: AnalyzerInput
+        let start: Double
+        let end: Double
+    }
+
+    private var chunks: [Chunk] = []
+    private var first = 0
+
+    func retain(_ input: AnalyzerInput) -> AnalyzerInput {
+        guard let start = input.bufferStartTime?.seconds, start.isFinite else { return input }
+        let end = start + Double(input.buffer.frameLength) / input.buffer.format.sampleRate
+        chunks.append(Chunk(input: input, start: start, end: end))
+        while first < chunks.count, chunks[first].end < end - 35 { first += 1 }
+        if first >= 256 {
+            chunks.removeFirst(first)
+            first = 0
+        }
+        return input
+    }
+
+    func audio(for span: PromptProgress.CaptureSpan) -> AsyncStream<AnalyzerInput>? {
+        let start = Double(span.startMs) / 1000
+        let end = Double(span.endMs) / 1000
+        let window = chunks[first...].filter { $0.end > start && $0.start < end }
+        guard let head = window.first, let tail = window.last,
+              head.start <= start + 0.12, tail.end >= end - 0.15,
+              zip(window, window.dropFirst()).allSatisfy({ $1.start - $0.end < 0.10 })
+        else { return nil }
+
+        return AsyncStream { continuation in
+            for chunk in window { continuation.yield(chunk.input) }
+            continuation.finish()
+        }
     }
 }

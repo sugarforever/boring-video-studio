@@ -24,9 +24,12 @@ public struct PromptProgress: Sendable {
     }
 
     public enum Event: Sendable {
-        case matched(cue: Int, word: Int, span: CaptureSpan?)
+        case matched(cue: Int, word: Int, startMs: Int?, endMs: Int?)
         case changed(cue: Int)
         case retake(cue: Int, abandoned: Bool, restart: CaptureSpan?)
+        case phraseRetake(cue: Int, previous: CaptureSpan, restart: CaptureSpan)
+        case historicalRetake(cue: Int, interrupted: Int, wholeParagraph: Bool, verifiedOpening: Bool)
+        case abandonedHistoricalRetake(cue: Int)
         case completed(cue: Int, matchedEnding: Bool)
     }
 
@@ -42,18 +45,31 @@ public struct PromptProgress: Sendable {
         public let spoken: String
     }
 
+    public struct EndingReview: Sendable, Equatable {
+        public let audio: CaptureSpan
+        fileprivate let cue: Int
+        fileprivate let word: Int
+        fileprivate let expected: [String]
+        fileprivate let lastMatchedEnd: Int
+        fileprivate let nextCueStart: Int
+    }
+
     public struct CueState: Sendable, Equatable {
         public fileprivate(set) var spoken: Set<Int> = []
         public fileprivate(set) var changes: [Change] = []
+        fileprivate var endingReview: EndingReview?
     }
 
     public let cues: [Cue]
     public private(set) var events: [Event] = []
+    public private(set) var endingReviews: [EndingReview] = []
     public private(set) var current = 0
     public private(set) var read: Set<Int> = []
     public private(set) var states: [CueState]
     public private(set) var retakeCount = 0
     public private(set) var retakeCue: Int?
+    public private(set) var firstRetakeCueInUpdate: Int?
+    public private(set) var possibleRetakeCue: Int?
     public private(set) var unalignedSpeech: String?
 
     private struct Word: Sendable {
@@ -61,7 +77,8 @@ public struct PromptProgress: Sendable {
         let key: String
         let isHan: Bool
         let endsSentence: Bool
-        let span: CaptureSpan?
+        let startSpan: CaptureSpan?
+        let endMs: Int?
         let range: Range<String.Index>
     }
 
@@ -77,46 +94,98 @@ public struct PromptProgress: Sendable {
     ]
 
     private let words: [[Word]]
-    private let paragraphHeads: [Int]
+    private struct SuspendedReading: Sendable {
+        let cue: Int
+        let offset: Int
+        let rereadRange: Range<Int>
+        let priorStates: [CueState]
+        let priorRead: [Int]
+        let priorRecentMatches: [Word]
+    }
+
+    private let paragraphForCue: [Int]
+    private let paragraphs: [Range<Int>]
+    private let openings: [[Word]]
+    private let anchorsByFirstWord: [String: [Int]]
+    private let sentenceAnchors: [String: [Int]]
+    private let alignment: CueAlignment
+    private let alignmentIndex: [String: [Int]]
+    private var suspended: SuspendedReading?
+    public var isRereadingEarlierParagraph: Bool { suspended != nil }
     private var offset = 0
     private var pending: ArraySlice<Word> = []
+    private var unalignedUpdates = 0
+    private var recentMatches: [Word] = []
 
     public init(script: String) {
         let tokenizer = NLTokenizer(unit: .sentence)
         let sentences = script.split(whereSeparator: \.isNewline).flatMap { line in
             let paragraph = String(line).trimmingCharacters(in: .whitespaces)
             tokenizer.string = paragraph
-            return tokenizer.tokens(for: paragraph.startIndex..<paragraph.endIndex).enumerated().compactMap { index, range -> (Cue, [Word])? in
+            let spokenSentences = tokenizer.tokens(for: paragraph.startIndex..<paragraph.endIndex).compactMap { range -> (String, [Word])? in
                 let text = paragraph[range].trimmingCharacters(in: .whitespaces)
                 let words = Self.tokenize(text)
-                guard !words.isEmpty else { return nil }
+                return words.isEmpty ? nil : (text, words)
+            }
+            return spokenSentences.enumerated().map { index, sentence in
+                let (text, words) = sentence
                 return (Cue(text: text, startsParagraph: index == 0, wordRanges: words.map(\.range)), words)
             }
         }
         cues = sentences.map(\.0)
         words = sentences.map(\.1)
         states = Array(repeating: CueState(), count: cues.count)
-        let allCues = cues
-        paragraphHeads = allCues.indices.filter { allCues[$0].startsParagraph }
+        let heads = sentences.indices.filter { sentences[$0].0.startsParagraph }
+        let ranges = zip(heads, Array(heads.dropFirst()) + [sentences.count]).map { $0..<$1 }
+        paragraphs = ranges
+        paragraphForCue = ranges.enumerated().flatMap { index, range in range.map { _ in index } }
+        let starts = ranges.map { range in Array(sentences[range].lazy.flatMap(\.1).prefix(18)) }
+        openings = starts
+        anchorsByFirstWord = Dictionary(grouping: starts.indices, by: { starts[$0][0].key })
+        sentenceAnchors = Dictionary(grouping: sentences.indices.filter { !sentences[$0].0.startsParagraph }, by: {
+            sentences[$0].1[0].key
+        })
+        let keys = sentences.map { $0.1.map(\.key) }
+        alignment = CueAlignment(script: keys)
+        var index: [String: [Int]] = [:]
+        for (cue, words) in keys.enumerated() {
+            for word in Set(words.prefix(14).map(CueAlignment.key)) {
+                index[word, default: []].append(cue)
+            }
+        }
+        alignmentIndex = index
     }
 
     public mutating func receive(_ text: String, isFinal: Bool = false, timing: [TimedText] = []) {
         events.removeAll(keepingCapacity: true)
+        endingReviews.removeAll(keepingCapacity: true)
+        firstRetakeCueInUpdate = nil
+        possibleRetakeCue = nil
         guard !cues.isEmpty else { return }
-        pending.append(contentsOf: Self.tokenize(text, timing: timing))
+        let incoming = Self.tokenize(text, timing: timing)
+        pending.append(contentsOf: incoming)
         var waitingForRetake = false
         let isSentenceEnd = isFinal && text.trimmingCharacters(in: .whitespacesAndNewlines).last
             .map { ".!?。！？".contains($0) } == true
 
         while let first = pending.first {
             let forward = current < cues.count ? prefix(in: words[current], from: offset, spoken: pending) : 0
-            let restart = retakeCandidate(forwardMatch: forward)
+            let restart = retakeCandidate(first: first, forwardMatch: forward)
+            if restart.resume {
+                returnToSuspendedReading(abandon: true)
+                continue
+            }
             if let cue = restart.cue {
-                events.append(.retake(cue: cue, abandoned: cue == current && offset >= 2, restart: first.span))
-                rewind(to: cue)
+                if let scope = restart.scope {
+                    startHistoricalRetake(at: cue, wholeParagraph: scope == .paragraph, verifiedOpening: restart.verifiedOpening)
+                } else {
+                    events.append(.retake(cue: cue, abandoned: cue == current && offset >= 2, restart: first.startSpan))
+                    rewind(to: cue)
+                }
                 continue
             }
             if restart.wait {
+                possibleRetakeCue = restart.possibleCue
                 waitingForRetake = true
                 break
             }
@@ -124,7 +193,9 @@ public struct PromptProgress: Sendable {
             if current == cues.count {
                 if isFinal {
                     let last = cues.count - 1
-                    addChange(cue: last, removed: words[last].suffix(0), added: pending)
+                    if !needsRecovery(skipping: pending.count) {
+                        addChange(cue: last, removed: words[last].suffix(0), added: pending)
+                    }
                     pending.removeAll()
                 }
                 break
@@ -132,22 +203,45 @@ public struct PromptProgress: Sendable {
 
             let expected = words[current]
             if forward > 0 {
+                unalignedUpdates = 0
                 states[current].spoken.formUnion(offset..<(offset + forward))
                 for (index, word) in pending.prefix(forward).enumerated() {
-                    events.append(.matched(cue: current, word: offset + index, span: word.span))
+                    events.append(.matched(cue: current, word: offset + index, startMs: word.startSpan?.startMs, endMs: word.endMs))
                 }
+                recentMatches = Array((recentMatches + pending.prefix(forward)).suffix(6))
                 pending.removeFirst(forward)
                 advance(by: forward, matchedEnding: true)
+            } else if let replay = repeatedPhrase(in: expected) {
+                guard pending.count > replay else { break }
+                recordPhraseRetake(previousWords: replay, lastEnd: recentMatches.last?.endMs, restart: first.startSpan)
+                pending.removeFirst(replay)
+            } else if let replay = inflectedPhraseReplay(in: expected, speech: first) {
+                let restart = pending.dropFirst().first?.startSpan
+                recordPhraseRetake(previousWords: replay, lastEnd: first.endMs, restart: restart)
+                pending.removeFirst(replay + 1)
             } else if let next = nextCueAnchor() {
-                if offset >= 2, next.cue == current + 1 {
-                    addChange(cue: current, removed: expected[offset...], added: pending.prefix(next.skipped))
-                    read.insert(current)
-                    events.append(.completed(cue: current, matchedEnding: false))
+                let recovering = needsRecovery(skipping: next.skipped)
+                if next.cue == current {
+                    if offset > 0 {
+                        events.append(.retake(cue: current, abandoned: false, restart: nil))
+                        rewind(to: current)
+                    }
+                } else {
+                    if !recovering, offset >= 2, next.cue == current + 1 {
+                        if isFinal, next.skipped == 0, offset == expected.count - 1 {
+                            requestEndingReview(expected: expected, nextWord: first)
+                        }
+                        addChange(cue: current, removed: expected[offset...], added: pending.prefix(next.skipped))
+                        read.insert(current)
+                        events.append(.completed(cue: current, matchedEnding: false))
+                    }
+                    current = next.cue
+                    offset = 0
+                    recentMatches.removeAll()
                 }
-                current = next.cue
-                offset = 0
+                unalignedUpdates = 0
                 pending.removeFirst(next.skipped)
-            } else if let anchor = editAnchor(in: expected) {
+            } else if let anchor = editAnchor(in: expected), !needsRecovery(skipping: anchor.skipped) {
                 if offset == 0, anchor.word == 0, current > 0, read.contains(current - 1),
                    let boundary = pending.prefix(anchor.skipped).lastIndex(where: \.endsSentence) {
                     let previous = current - 1
@@ -162,7 +256,8 @@ public struct PromptProgress: Sendable {
                 )
                 pending.removeFirst(anchor.skipped)
                 advance(by: anchor.word - offset)
-            } else if isSentenceEnd, offset >= max(2, expected.count / 2),
+            } else if isSentenceEnd, !needsRecovery(skipping: pending.count),
+                      offset >= max(2, expected.count / 2),
                       pending.count <= expected.count - offset + 8,
                       !expected[offset].key.hasPrefix(first.key) {
                 addChange(cue: current, removed: expected[offset...], added: pending)
@@ -173,11 +268,56 @@ public struct PromptProgress: Sendable {
             }
         }
         pending = Array(pending.suffix(160))[...]
-        if isFinal, !waitingForRetake, pending.count >= 3 {
-            unalignedSpeech = Self.spokenText(pending)
-        } else if let unalignedSpeech, !Self.spokenText(pending).hasPrefix(unalignedSpeech) {
+        if pending.isEmpty {
+            unalignedUpdates = 0
+            unalignedSpeech = nil
+        } else if isFinal, !waitingForRetake, !incoming.isEmpty, pending.count >= 3 {
+            unalignedUpdates = min(unalignedUpdates + 1, 2)
+            unalignedSpeech = Self.spokenText(pending.suffix(min(incoming.count, 12)))
+        } else if let unalignedSpeech, !Self.spokenText(pending).contains(unalignedSpeech) {
             self.unalignedSpeech = nil
         }
+    }
+
+    private func needsRecovery(skipping count: Int) -> Bool {
+        count > 0 && (unalignedUpdates >= 2 || count > 12)
+    }
+
+    private func repeatedPhrase(in expected: [Word]) -> Int? {
+        let longest = min(6, offset - 1, pending.count)
+        guard longest >= 2 else { return nil }
+        for length in (2...longest).reversed() {
+            let recent = expected[(offset - length)..<offset]
+            guard zip(recent, pending.prefix(length)).allSatisfy({ $0.key == $1.key }) else { continue }
+            let continuation = pending.dropFirst(length)
+            if continuation.isEmpty || prefix(in: expected, from: offset, spoken: continuation) >= min(2, expected.count - offset) {
+                return length
+            }
+        }
+        return nil
+    }
+
+    private func inflectedPhraseReplay(in expected: [Word], speech: Word) -> Int? {
+        // A recognizer can change the abandoned word's number. Only relax that word
+        // when the second occurrence matches the manuscript and continues past it.
+        let key = expected[offset].key
+        guard key.count >= 4, speech.key == key + "s" || key == speech.key + "s" else { return nil }
+        let limit = min(5, offset - 1, recentMatches.count)
+        guard limit >= 1, expected.count - offset >= 2 else { return nil }
+        let restart = pending.dropFirst()
+        return (1...limit).reversed().first { count in
+            prefix(in: expected, from: offset - count, spoken: restart) >= count + 2
+        }
+    }
+
+    private mutating func recordPhraseRetake(previousWords: Int, lastEnd: Int?, restart: CaptureSpan?) {
+        noteRetake(at: current)
+        if recentMatches.count >= previousWords,
+           let start = recentMatches.suffix(previousWords).first?.startSpan?.startMs,
+           let lastEnd, let restart {
+            events.append(.phraseRetake(cue: current, previous: .init(startMs: start, endMs: lastEnd), restart: restart))
+        }
+        recentMatches.removeAll()
     }
 
     private mutating func advance(by count: Int, matchedEnding: Bool = false) {
@@ -187,7 +327,17 @@ public struct PromptProgress: Sendable {
             events.append(.completed(cue: current, matchedEnding: matchedEnding))
             current += 1
             offset = 0
+            recentMatches.removeAll()
+            if current == suspended?.rereadRange.upperBound {
+                returnToSuspendedReading(abandon: false)
+            }
         }
+    }
+
+    private mutating func noteRetake(at cue: Int) {
+        if firstRetakeCueInUpdate == nil { firstRetakeCueInUpdate = cue }
+        retakeCue = cue
+        retakeCount += 1
     }
 
     private mutating func rewind(to cue: Int) {
@@ -197,44 +347,229 @@ public struct PromptProgress: Sendable {
         }
         current = cue
         offset = 0
-        retakeCue = cue
-        retakeCount += 1
+        noteRetake(at: cue)
+        recentMatches.removeAll()
     }
 
-    private func retakeCandidate(forwardMatch: Int) -> (cue: Int?, wait: Bool) {
-        let recent = max(0, current - 3)..<min(current + 1, cues.count)
-        let paragraphs = paragraphHeads.lazy.filter { $0 <= current }.suffix(2)
-        var wait = false
-        for index in Set(recent).union(paragraphs).sorted(by: >) {
-            guard index < current || offset >= 2 else { continue }
-            let expected = words[index]
-            let required = seedLength(for: expected)
-            guard required >= 2 else { continue }
-            let match = prefix(in: expected, from: 0, spoken: pending)
-            if match >= required, match > forwardMatch {
-                return (index, false)
-            }
-            if match == pending.count, match > forwardMatch { wait = true }
+    private mutating func startHistoricalRetake(at cue: Int, wholeParagraph: Bool, verifiedOpening: Bool) {
+        if suspended != nil { returnToSuspendedReading(abandon: true) }
+        let range = wholeParagraph ? paragraphs[paragraphForCue[cue]] : cue..<(cue + 1)
+        suspended = SuspendedReading(
+            cue: current, offset: offset, rereadRange: range,
+            priorStates: Array(states[range]), priorRead: range.filter(read.contains),
+            priorRecentMatches: recentMatches
+        )
+        events.append(.historicalRetake(cue: cue, interrupted: current, wholeParagraph: wholeParagraph, verifiedOpening: verifiedOpening))
+        for index in range { states[index] = CueState() }
+        read.subtract(range)
+        current = cue
+        offset = 0
+        noteRetake(at: cue)
+        recentMatches.removeAll()
+    }
+
+    private mutating func returnToSuspendedReading(abandon: Bool) {
+        guard let suspended else { return }
+        if abandon {
+            events.append(.abandonedHistoricalRetake(cue: suspended.rereadRange.lowerBound))
+            states.replaceSubrange(suspended.rereadRange, with: suspended.priorStates)
+            read.subtract(suspended.rereadRange)
+            read.formUnion(suspended.priorRead)
         }
-        return (nil, wait)
+        current = suspended.cue
+        offset = suspended.offset
+        recentMatches = suspended.priorRecentMatches
+        self.suspended = nil
+    }
+
+    private enum RereadScope { case paragraph, sentence }
+
+    private struct RereadCandidate {
+        let cue: Int
+        let score: Int
+        let required: Int
+        let waits: Bool
+        let scope: RereadScope?
+    }
+
+    private func retakeCandidate(
+        first: Word, forwardMatch: Int
+    ) -> (cue: Int?, scope: RereadScope?, resume: Bool, wait: Bool, verifiedOpening: Bool, possibleCue: Int?) {
+        let focus = suspended?.cue ?? current
+        let currentParagraph = current < cues.count ? paragraphForCue[current] : paragraphs.count
+        let limit = focus < cues.count ? paragraphForCue[focus] : paragraphs.count
+        let matchingOpenings = anchorsByFirstWord[first.key, default: []]
+        var forward = forwardMatch
+        if current < cues.count {
+            let continuation = paragraphs[currentParagraph]
+            let currentWords = Array(words[current].dropFirst(offset).prefix(18))
+            let nextWords = words[(current + 1)..<continuation.upperBound].lazy.flatMap { $0 }
+            let remaining = currentWords + Array(nextWords.prefix(18 - currentWords.count))
+            forward = prefix(in: remaining, from: 0, spoken: pending)
+        }
+        var competing = forward
+        if suspended == nil {
+            for index in matchingOpenings where index > currentParagraph {
+                let score = prefix(in: openings[index], from: 0, spoken: pending)
+                if score >= seedLength(for: openings[index]) { competing = max(competing, score) }
+            }
+        }
+
+        let resumeScore: Int
+        let resumeRequired: Int
+        if let suspended, suspended.cue < cues.count {
+            let continuation = words[suspended.cue]
+            let resumed = prefix(in: continuation, from: suspended.offset, spoken: pending)
+            let resumedRequired = min(continuation.count - suspended.offset, first.isHan ? 6 : 4)
+            let opening = openings[paragraphForCue[suspended.cue]]
+            let restarted = prefix(in: opening, from: 0, spoken: pending)
+            let restartedRequired = seedLength(for: opening)
+            if resumed >= resumedRequired && resumed >= restarted {
+                (resumeScore, resumeRequired) = (resumed, resumedRequired)
+            } else {
+                (resumeScore, resumeRequired) = (restarted, restartedRequired)
+            }
+        } else {
+            (resumeScore, resumeRequired) = (0, 1)
+        }
+
+        let matchingSentences = sentenceAnchors[first.key, default: []]
+        if suspended == nil {
+            for index in matchingSentences where index > current && index - current <= 3 {
+                let score = prefix(in: words[index], from: 0, spoken: pending)
+                if score >= seedLength(for: words[index]) { competing = max(competing, score) }
+            }
+        }
+
+        var candidates: [RereadCandidate] = []
+        if current < cues.count {
+            let head = suspended?.rereadRange.lowerBound ?? paragraphs[currentParagraph].lowerBound
+            let recent = max(head, current - 3)
+            let locals = (head < recent ? [head] : []) + Array(recent...current)
+            for index in locals where index == current ? offset >= 2 : cues[index].startsParagraph {
+                let expected = words[index]
+                guard expected.first?.key == first.key, expected.count >= 2 else { continue }
+                candidates.append(exactReread(cue: index, expected: expected, minimum: seedLength(for: expected), scope: nil))
+            }
+        }
+        for index in matchingOpenings where index < limit && index != currentParagraph {
+            let range = paragraphs[index]
+            guard range.contains(where: { read.contains($0) || !states[$0].spoken.isEmpty }) else { continue }
+            let expected = openings[index]
+            let minimum = first.isHan ? 8 : 5
+            guard expected.count >= (first.isHan ? 5 : 3) else { continue }
+            candidates.append(exactReread(cue: range.lowerBound, expected: expected, minimum: minimum, scope: .paragraph))
+        }
+        for cue in matchingSentences where cue < focus && cue != current && read.contains(cue) {
+            let expected = words[cue]
+            guard expected.count >= 3 else { continue }
+            candidates.append(exactReread(cue: cue, expected: expected, minimum: first.isHan ? 8 : 5, scope: .sentence))
+        }
+        let bestScore = candidates.map(\.score).max() ?? 0
+        if resumeScore >= resumeRequired, resumeScore > max(bestScore, competing) {
+            return (nil, nil, true, false, true, nil)
+        }
+        let winners = candidates.filter { $0.score == bestScore }
+        if let best = winners.first, winners.count == 1, best.score >= best.required,
+           best.score > max(competing, resumeScore) {
+            return (best.cue, best.scope, false, false, true, nil)
+        }
+        if let match = approximateRetake(focus: focus, competing: max(competing, resumeScore)) {
+            return (match.cue, match.scope, false, false, false, nil)
+        }
+        let waiting = candidates.filter { $0.waits && $0.score >= competing }
+        let possible: Int?
+        if winners.count == 1, let winner = winners.first, winner.waits,
+           winner.score >= (first.isHan ? 4 : 3), winner.score > max(competing, resumeScore) {
+            possible = winner.cue
+        } else {
+            possible = nil
+        }
+        return (nil, nil, false, !waiting.isEmpty, false, possible)
+    }
+
+    private func exactReread(cue: Int, expected: [Word], minimum: Int, scope: RereadScope?) -> RereadCandidate {
+        let score = prefix(in: expected, from: 0, spoken: pending)
+        return RereadCandidate(
+            cue: cue, score: score, required: min(expected.count, minimum),
+            waits: score == pending.count && score < expected.count, scope: scope
+        )
+    }
+
+    private func approximateRetake(focus: Int, competing: Int) -> (cue: Int, scope: RereadScope)? {
+        let spoken = pending.prefix(16).map(\.key)
+        let minimum = pending.first?.isHan == true ? 6 : 4
+        guard spoken.count >= minimum, competing < spoken.count else { return nil }
+
+        let nominations = Set(spoken.map(CueAlignment.key)).reduce(into: [Int: Int]()) { counts, word in
+            for cue in alignmentIndex[word, default: []] { counts[cue, default: 0] += 1 }
+        }
+        let nearbyCount = min(cues.count, focus + 4)
+        var alternatives = CueAlignment.exactScore(competing)
+        var historical: [(cue: Int, scope: RereadScope, score: Int)] = []
+        for (cue, commonWords) in nominations where commonWords >= 2 {
+            if cue >= focus {
+                guard cue < nearbyCount else { continue }
+                let start = cue == current ? offset : 0
+                let expected = words[cue].dropFirst(start).map(\.key)
+                if let score = alignment.score(expected: expected, spoken: spoken, minimumMatches: minimum) {
+                    alternatives = max(alternatives, score)
+                }
+                continue
+            }
+            guard cue != current, read.contains(cue), !((suspended?.rereadRange.contains(cue)) ?? false) else { continue }
+            let paragraph = paragraphForCue[cue]
+            let focusParagraph = focus < cues.count ? paragraphForCue[focus] : paragraphs.count
+            let scope: RereadScope = cues[cue].startsParagraph && paragraph < focusParagraph ? .paragraph : .sentence
+            guard scope == .paragraph || !cues[cue].startsParagraph else { continue }
+            let expected = words[cue].map(\.key)
+            if let score = alignment.score(expected: expected, spoken: spoken, minimumMatches: minimum) {
+                historical.append((cue, scope, score))
+            }
+        }
+        let ranked = historical.sorted { $0.score > $1.score }
+        guard let best = ranked.first,
+              best.score >= max(alternatives, ranked.dropFirst().first?.score ?? 0) + 3 else { return nil }
+        return (best.cue, best.scope)
     }
 
     private func nextCueAnchor() -> (cue: Int, skipped: Int)? {
-        // A nearby sentence can recover the prompt after a skip or a delayed transcript.
-        let upperBound = min(cues.count, current + 4)
-        guard current + 1 < upperBound else { return nil }
-        for index in pending.indices.prefix(24) {
-            for next in (current + 1)..<upperBound {
-                let expected = words[next]
+        let upperBound = min(suspended?.rereadRange.upperBound ?? cues.count, current + 4)
+        guard current < upperBound else { return nil }
+        var firstApproximate: (cue: Int, skipped: Int)?
+        for (skipped, index) in pending.indices.enumerated() {
+            let recovering = needsRecovery(skipping: skipped)
+            let firstCue = recovering ? current : current + 1
+            guard firstCue < upperBound else { continue }
+            let speech = pending[index...]
+            var exact: [Int] = []
+            var approximate: [(cue: Int, score: Int)] = []
+            let spoken = recovering && firstApproximate == nil ? speech.prefix(16).map(\.key) : []
+            for cue in firstCue..<upperBound {
+                let expected = words[cue]
                 let required = max(seedLength(for: expected), min(6, expected.count))
-                if required >= 3, prefix(in: expected, from: 0, spoken: pending[index...]) >= required {
-                    // Align edits to this sentence first if it still has a nearby spoken anchor.
-                    if index != pending.startIndex, editAnchor(in: words[current]) != nil { return nil }
-                    return (next, pending.distance(from: pending.startIndex, to: index))
+                guard required >= 3 else { continue }
+                if prefix(in: expected, from: 0, spoken: speech) >= required {
+                    exact.append(cue)
+                } else if !spoken.isEmpty, let score = alignment.score(
+                    expected: expected.map(\.key), spoken: spoken, minimumMatches: expected[0].isHan ? 6 : 4
+                ) {
+                    approximate.append((cue, score))
+                }
+            }
+            if exact.count == 1, let cue = exact.first {
+                if let firstApproximate, firstApproximate.cue < cue { return firstApproximate }
+                if !recovering, skipped > 0, editAnchor(in: words[current]) != nil { return nil }
+                return (cue, skipped)
+            }
+            if exact.isEmpty, firstApproximate == nil {
+                let ranked = approximate.sorted { $0.score > $1.score }
+                if let best = ranked.first, best.score >= (ranked.dropFirst().first?.score ?? 0) + 3 {
+                    firstApproximate = (best.cue, skipped)
                 }
             }
         }
-        return nil
+        return firstApproximate
     }
 
     private func editAnchor(in expected: [Word]) -> (word: Int, skipped: Int)? {
@@ -264,6 +599,43 @@ public struct PromptProgress: Sendable {
         zip(expected[index...], spoken).prefix(while: { $0.key == $1.key }).count
     }
 
+    private mutating func requestEndingReview(expected: [Word], nextWord: Word) {
+        let anchors = recentMatches.suffix(3)
+        guard anchors.count == 3, !expected[offset].isHan,
+              let start = anchors.first?.startSpan?.startMs, let end = anchors.last?.endMs,
+              let nextStart = nextWord.startSpan?.startMs,
+              nextStart >= end - 120, nextStart - start <= 5_000,
+              anchors.map(\.key) == expected[..<offset].suffix(3).map(\.key)
+        else { return }
+        let review = EndingReview(
+            audio: .init(startMs: max(0, start - 750), endMs: nextStart + 380),
+            cue: current, word: offset, expected: anchors.map(\.key) + [expected[offset].key],
+            lastMatchedEnd: end, nextCueStart: nextStart
+        )
+        states[current].endingReview = review
+        endingReviews.append(review)
+    }
+
+    /// The second recognizer must hear the same anchors and ending in the same
+    /// take. A word from a later occurrence must not update this attempt.
+    @discardableResult
+    public mutating func confirmEnding(_ review: EndingReview, with transcript: [TimedText]) -> Bool {
+        guard states.indices.contains(review.cue), states[review.cue].endingReview == review else { return false }
+        let spoken = Self.tokenize(transcript.map(\.text).joined(), timing: transcript)
+        let count = review.expected.count
+        guard spoken.count >= count, (0...(spoken.count - count)).contains(where: { index in
+            let passage = spoken[index..<(index + count)]
+            guard passage.map(\.key) == review.expected, let end = passage.last?.endMs else { return false }
+            return end >= review.lastMatchedEnd - 120 && end <= review.nextCueStart + 160
+        }) else { return false }
+
+        states[review.cue].spoken.insert(review.word)
+        let range = words[review.cue][review.word].range
+        states[review.cue].changes.removeAll { $0.range == range && $0.spoken.isEmpty }
+        states[review.cue].endingReview = nil
+        return true
+    }
+
     private mutating func addChange(cue: Int, removed: ArraySlice<Word>, added: ArraySlice<Word>) {
         let range: Range<String.Index>
         if let first = removed.first, let last = removed.last {
@@ -280,6 +652,7 @@ public struct PromptProgress: Sendable {
         let spoken = Self.spokenText(added)
         if !original.isEmpty || !spoken.isEmpty {
             states[cue].changes.append(Change(range: range, original: original, spoken: spoken))
+            if cue == current { recentMatches.removeAll() }
             events.append(.changed(cue: cue))
         }
     }
@@ -298,14 +671,19 @@ public struct PromptProgress: Sendable {
     private static func tokenize(_ text: String, timing: [TimedText] = []) -> [Word] {
         let range = NSRange(text.startIndex..., in: text)
         let ranges = wordsPattern.matches(in: text, range: range).compactMap { Range($0.range, in: text) }
-        // Only the first word of a timed run has a known start when it covers several words.
+        // A timed run can cover several tokens, especially in Chinese. Only its first
+        // token has a known onset and only its last token has a known ending.
         var position = 0
-        let timestamps = timing.compactMap { run -> (NSRange, CaptureSpan)? in
+        let timestamps = timing.compactMap { run -> (first: NSRange, last: NSRange, span: CaptureSpan)? in
             defer { position += run.text.utf16.count }
-            guard let span = run.span,
-                  let first = Self.wordsPattern.firstMatch(in: run.text, range: NSRange(0..<run.text.utf16.count))
-            else { return nil }
-            return (NSRange(location: position + first.range.location, length: first.range.length), span)
+            guard let span = run.span, span.startMs >= 0, span.endMs > span.startMs else { return nil }
+            let matches = Self.wordsPattern.matches(in: run.text, range: NSRange(0..<run.text.utf16.count))
+            guard let first = matches.first?.range, let last = matches.last?.range else { return nil }
+            return (
+                NSRange(location: position + first.location, length: first.length),
+                NSRange(location: position + last.location, length: last.length),
+                span
+            )
         }
         let timingMatches = timing.isEmpty || timing.map(\.text).joined() == text
         var spanIndex = 0
@@ -316,15 +694,17 @@ public struct PromptProgress: Sendable {
             let key = surface.folding(options: [.diacriticInsensitive, .widthInsensitive, .caseInsensitive], locale: nil)
                 .filter { $0.isLetter || $0.isNumber }
             let wordRange = NSRange(range, in: text)
-            while spanIndex < timestamps.count, NSMaxRange(timestamps[spanIndex].0) <= wordRange.location {
+            while spanIndex < timestamps.count, NSMaxRange(timestamps[spanIndex].last) <= wordRange.location {
                 spanIndex += 1
             }
-            let timestamp = timingMatches && spanIndex < timestamps.count &&
-                NSIntersectionRange(timestamps[spanIndex].0, wordRange) == wordRange ? timestamps[spanIndex].1 : nil
+            let timed = timingMatches && spanIndex < timestamps.count ? timestamps[spanIndex] : nil
             return Word(
-                text: surface, key: numberKeys[key] ?? key,
+                text: surface, key: CueAlignment.key(numberKeys[key] ?? key),
                 isHan: surface.range(of: #"^\p{Han}$"#, options: .regularExpression) != nil,
-                endsSentence: endsSentence, span: timestamp, range: range
+                endsSentence: endsSentence,
+                startSpan: timed?.first == wordRange ? timed?.span : nil,
+                endMs: timed?.last == wordRange ? timed?.span.endMs : nil,
+                range: range
             )
         }
     }

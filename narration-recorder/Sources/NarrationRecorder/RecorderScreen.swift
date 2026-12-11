@@ -100,6 +100,18 @@ struct RecorderScreen: View {
                 }
             }
 
+            if let notice = model.retakeNotice {
+                Label {
+                    Text(notice.confirmed ? "Retake detected · \(notice.line)" : "Possible retake · \(notice.line)")
+                        .lineLimit(1)
+                } icon: {
+                    Image(systemName: "arrow.uturn.backward")
+                }
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(notice.confirmed ? signal : muted)
+                .accessibilityLabel(notice.confirmed ? "Retake detected. \(notice.line)" : "Possible retake. \(notice.line)")
+            }
+
             ZStack(alignment: .topLeading) {
                 if model.busy, let progress = model.promptProgress {
                     PromptReadingView(progress: progress, highlighting: model.promptState != .unavailable)

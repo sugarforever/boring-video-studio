@@ -5,6 +5,7 @@ root="$(cd "$(dirname "$0")/.." && pwd)"
 app="$root/dist/Narration Recorder.app"
 cli="$app/Contents/MacOS/narration-recorder"
 test -x "$cli"
+test -s "$app/Contents/Resources/Licenses/RapidFuzz.txt"
 test "$(plutil -extract LSMinimumSystemVersion raw "$app/Contents/Info.plist")" = 26.0
 codesign --verify --strict "$app"
 otool -L "$app/Contents/MacOS/NarrationRecorder" | grep -q "/AVKit.framework/"

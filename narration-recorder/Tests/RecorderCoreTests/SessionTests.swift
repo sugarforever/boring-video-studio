@@ -139,6 +139,25 @@ final class SessionTests: XCTestCase {
         XCTAssertEqual(library.editedDurationMs, 125)
     }
 
+    func testSourceAnalysisHandoffUsesTheSelectedSidecars() throws {
+        let workspace = try makeWorkspace()
+        let store = try SessionStore.prepare(request: makeRequest(), workspace: workspace)
+        try completeTake("first", script: "Script", in: store)
+        let original = try XCTUnwrap(try store.state().takes.first)
+        let folder = store.directory.appendingPathComponent(original.media).deletingLastPathComponent()
+        let edited = folder.appendingPathComponent("edited-test.wav")
+        for file in [edited, folder.appendingPathComponent("source-timeline.json"), folder.appendingPathComponent("source-transcript.jsonl")] {
+            try Data([1]).write(to: file)
+        }
+        try store.publishEditedTake(id: original.id, file: edited, durationMs: 125, cutCount: 1, analysis: .source)
+        _ = try store.submit(useEdited: true)
+
+        let reopened = try SessionStore(requestURL: store.requestURL)
+        let selection = try XCTUnwrap(try reopened.snapshot().handoff?.selections.first)
+        XCTAssertEqual(selection.editTimeline, "takes/first/source-timeline.json")
+        XCTAssertEqual(selection.timedTranscript, "takes/first/source-transcript.jsonl")
+    }
+
     func testMaterialRemovedAfterSubmissionIsReportedAsFailed() throws {
         let workspace = try makeWorkspace()
         let store = try SessionStore.prepare(request: makeRequest(), workspace: workspace)

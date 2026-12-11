@@ -26,7 +26,8 @@ final class SegmentTimelineTests: XCTestCase {
         XCTAssertTrue(planner.timeline.proposedCuts.isEmpty)
         say("We appreciate your help.", at: 3800, progress: &progress, planner: &planner)
         XCTAssertEqual(planner.finish(durationMs: 5600).retained,
-                       [.init(startMs: 0, endMs: 100), .init(startMs: 2420, endMs: 5600)])
+                       [.init(startMs: 0, endMs: 100), .init(startMs: 2500, endMs: 4200),
+                        .init(startMs: 1100, endMs: 2500), .init(startMs: 4200, endMs: 5600)])
     }
 
     func testUnfinishedReplacementOrUnverifiedTimingKeepsOriginal() {
@@ -76,10 +77,243 @@ final class SegmentTimelineTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: original), originalData)
     }
 
-    private func say(_ text: String, at start: Int, progress: inout PromptProgress, planner: inout SegmentTimeline.Planner) {
+    func testDistantRetakeReplacesOriginalWithoutMovingInterveningSpeech() {
+        let lines = [
+            "Morning runners cross the narrow bridge.", "Bright lanterns fill the crowded square.",
+            "Several guests board the evening train.", "Heavy clouds rise above the harbor.",
+            "Quiet gardens surround the public library.", "Winter visitors bring their own blankets."
+        ]
+        var progress = PromptProgress(script: lines.joined(separator: "\n\n"))
+        var planner = SegmentTimeline.Planner(cues: progress.cues)
+        for (index, line) in lines.enumerated() {
+            say(line, at: 100 + index * 1000, progress: &progress, planner: &planner)
+        }
+        let edited = "Morning runners cross the narrow bridge."
+        say(edited, at: 6300, progress: &progress, planner: &planner)
+        let timeline = planner.finish(durationMs: 7400)
+        XCTAssertEqual(timeline.segments[0].replacement?.renditions, [.init(startMs: 6300, endMs: 6900)])
+        XCTAssertEqual(timeline.retained, [
+            .init(startMs: 0, endMs: 100), .init(startMs: 6300, endMs: 6900),
+            .init(startMs: 700, endMs: 6300), .init(startMs: 6900, endMs: 7400)
+        ])
+        XCTAssertEqual(timeline.appliedCutCount, 1)
+    }
+
+    func testReplacesParagraphRecordedOnBothSidesOfEarlierReread() {
+        let first = "Morning runners cross the narrow bridge."
+        let second = "Bright lanterns fill the crowded square."
+        var progress = PromptProgress(script: first + "\n\n" + second)
+        var planner = SegmentTimeline.Planner(cues: progress.cues)
+        say(first, at: 100, progress: &progress, planner: &planner)
+        say("Bright lanterns fill", at: 1000, progress: &progress, planner: &planner)
+        say(first, at: 1700, progress: &progress, planner: &planner)
+        say("the crowded square.", at: 2500, progress: &progress, planner: &planner)
+        say(second, at: 3200, progress: &progress, planner: &planner)
+        let timeline = planner.finish(durationMs: 4100)
+        XCTAssertEqual(timeline.segments[1].replacement?.original, [
+            .init(startMs: 1000, endMs: 1300), .init(startMs: 2500, endMs: 2800)
+        ])
+        XCTAssertEqual(timeline.retained, [
+            .init(startMs: 0, endMs: 100), .init(startMs: 1700, endMs: 2300),
+            .init(startMs: 700, endMs: 1000), .init(startMs: 3200, endMs: 3800),
+            .init(startMs: 1300, endMs: 1700), .init(startMs: 2300, endMs: 2500),
+            .init(startMs: 2800, endMs: 3200), .init(startMs: 3800, endMs: 4100)
+        ])
+    }
+
+    func testLatestFinishedRetakeWinsAndUnfinishedAudioStays() {
+        let first = "Morning runners cross the narrow bridge."
+        let second = "Bright lanterns fill the crowded square."
+        var progress = PromptProgress(script: first + "\n\n" + second)
+        var planner = SegmentTimeline.Planner(cues: progress.cues)
+        say(first, at: 100, progress: &progress, planner: &planner)
+        say(second, at: 1000, progress: &progress, planner: &planner)
+        say(first, at: 2000, progress: &progress, planner: &planner)
+        say(first, at: 3000, progress: &progress, planner: &planner)
+        say("Morning runners cross the narrow", at: 4000, progress: &progress, planner: &planner)
+        let timeline = planner.finish(durationMs: 4800)
+        XCTAssertEqual(timeline.segments[0].retakes, 3)
+        XCTAssertEqual(timeline.segments[0].replacement?.renditions.count, 2)
+        XCTAssertEqual(timeline.retained, [
+            .init(startMs: 0, endMs: 100), .init(startMs: 3000, endMs: 3600),
+            .init(startMs: 700, endMs: 2000), .init(startMs: 2600, endMs: 3000),
+            .init(startMs: 3600, endMs: 4800)
+        ])
+    }
+
+    func testChineseTimedRunsAnchorOnlyTheTwoEndsOfTheRun() {
+        let first = "今天我们一起测试录音。"
+        let second = "接下来我们检查最终结果。"
+        var progress = PromptProgress(script: first + "\n\n" + second)
+        var planner = SegmentTimeline.Planner(cues: progress.cues)
+        for (text, start) in [(first, 100), (second, 1500), (first, 2900)] {
+            let time = PromptProgress.CaptureSpan(startMs: start, endMs: start + 900)
+            progress.receive(text, isFinal: true, timing: [.init(text: text, span: time)])
+            _ = planner.consume(progress.events)
+        }
+        XCTAssertEqual(planner.finish(durationMs: 4200).retained, [
+            .init(startMs: 0, endMs: 100), .init(startMs: 2900, endMs: 3800),
+            .init(startMs: 1000, endMs: 2900), .init(startMs: 3800, endMs: 4200)
+        ])
+    }
+
+    func testMultiSentenceHistoricalRetakeKeepsSpokenChangeWithinAnchors() {
+        let first = "Morning runners cross the narrow bridge. They see three boats coming in."
+        let second = "Bright lanterns fill the crowded square."
+        var progress = PromptProgress(script: first + "\n\n" + second)
+        var planner = SegmentTimeline.Planner(cues: progress.cues)
+        say(first, at: 100, progress: &progress, planner: &planner)
+        say(second, at: 1800, progress: &progress, planner: &planner)
+        say("Morning runners cross the narrow bridge. They see two boats coming in.",
+            at: 3000, progress: &progress, planner: &planner)
+        XCTAssertEqual(progress.states[1].changes.first?.spoken, "two")
+        XCTAssertEqual(planner.finish(durationMs: 4800).segments[0].replacement?.renditions,
+                       [.init(startMs: 3000, endMs: 4200)])
+    }
+
+    func testJumpBetweenHistoricalTargetsDoesNotCommitAbandonedRendition() {
+        let first = "Morning runners cross the narrow bridge."
+        let second = "Bright lanterns fill the crowded square."
+        let third = "Heavy clouds rise above the harbor."
+        var progress = PromptProgress(script: [first, second, third].joined(separator: "\n\n"))
+        var planner = SegmentTimeline.Planner(cues: progress.cues)
+        say(first, at: 100, progress: &progress, planner: &planner)
+        say(second, at: 1000, progress: &progress, planner: &planner)
+        say("Heavy clouds rise", at: 2000, progress: &progress, planner: &planner)
+        say("Morning runners cross the narrow", at: 2800, progress: &progress, planner: &planner)
+        say(second, at: 3600, progress: &progress, planner: &planner)
+        say("above the harbor.", at: 4400, progress: &progress, planner: &planner)
+        let timeline = planner.finish(durationMs: 5000)
+        XCTAssertEqual(progress.read, [0, 1, 2])
+        XCTAssertNil(timeline.segments[0].replacement)
+        XCTAssertEqual(timeline.segments[1].replacement?.renditions.first?.startMs, 3600)
+        XCTAssertTrue(timeline.retained.contains { $0.startMs <= 2800 && $0.endMs >= 3300 })
+    }
+
+    func testPhraseRetakeRemovesFirstOccurrenceOnlyWithSourceTiming() {
+        let sentence = "Today we are testing the narration recorder."
+        var progress = PromptProgress(script: sentence)
+        var planner = SegmentTimeline.Planner(cues: progress.cues)
+        say("Today we are testing the narration", at: 100, wordMs: 200, progress: &progress, planner: &planner)
+        say("the narration recorder.", at: 1500, wordMs: 200, progress: &progress, planner: &planner)
+
+        XCTAssertEqual(planner.finish(durationMs: 2300).retained,
+                       [.init(startMs: 0, endMs: 900), .init(startMs: 1420, endMs: 2300)])
+        planner.invalidateTiming()
+        XCTAssertEqual(planner.finish(durationMs: 2300).retained, [.init(startMs: 0, endMs: 2300)])
+    }
+
+    func testOneInflectionInAbandonedPhraseCanBeVerifiedAgainstTheContinuation() {
+        let sentence = "Today we are testing the narration recorder."
+        var progress = PromptProgress(script: sentence)
+        var planner = SegmentTimeline.Planner(cues: progress.cues)
+        say("Today we are testing the narrations", at: 100, wordMs: 200, progress: &progress, planner: &planner)
+        say("the narration recorder.", at: 1500, wordMs: 200, progress: &progress, planner: &planner)
+        XCTAssertEqual(progress.retakeCount, 1)
+        XCTAssertTrue(progress.states[0].changes.isEmpty)
+        XCTAssertEqual(planner.finish(durationMs: 2300).retained,
+                       [.init(startMs: 0, endMs: 900), .init(startMs: 1420, endMs: 2300)])
+    }
+
+    func testVerifiedSentenceRetakeDisplacesOnlyThatSentence() {
+        let first = "Heavy clouds are moving across the harbor."
+        let second = "Bright lights mark the boats as they return."
+        let third = "Finally, we will cover three simple steps."
+        var progress = PromptProgress(script: first + " " + second + "\n\n" + third)
+        var planner = SegmentTimeline.Planner(cues: progress.cues)
+        say(first, at: 100, progress: &progress, planner: &planner)
+        say(second, at: 1000, progress: &progress, planner: &planner)
+        say(second, at: 2500, progress: &progress, planner: &planner)
+        say(third, at: 3900, progress: &progress, planner: &planner)
+        let timeline = planner.finish(durationMs: 4800)
+        XCTAssertEqual(timeline.segments[0].sentenceReplacements?.count, 1)
+        XCTAssertEqual(timeline.retained, [
+            .init(startMs: 0, endMs: 1000), .init(startMs: 2500, endMs: 3300),
+            .init(startMs: 1800, endMs: 2500), .init(startMs: 3300, endMs: 4800)
+        ])
+    }
+
+    func testApproximateSentenceRecoveryDoesNotGenerateACut() {
+        let first = "Heavy clouds are moving across the harbor."
+        let second = "Bright lights mark the boats as they return."
+        let third = "Finally, we will cover three simple steps."
+        var progress = PromptProgress(script: first + " " + second + "\n\n" + third)
+        var planner = SegmentTimeline.Planner(cues: progress.cues)
+        say(first, at: 100, progress: &progress, planner: &planner)
+        say(second, at: 1000, progress: &progress, planner: &planner)
+        say("Bright lights marks the boat as a return.", at: 2500, progress: &progress, planner: &planner)
+        XCTAssertEqual(progress.retakeCue, 1)
+        let timeline = planner.finish(durationMs: 4300)
+        XCTAssertNil(timeline.segments[0].sentenceReplacements)
+        XCTAssertEqual(timeline.retained, [.init(startMs: 0, endMs: 4300)])
+    }
+
+    func testAcousticVerificationMovesLateASROnsetBackBeforeSpeech() {
+        let first = "We will cover three simple steps."
+        let second = "Bright lanterns fill the crowded square."
+        var progress = PromptProgress(script: first + "\n\n" + second)
+        var planner = SegmentTimeline.Planner(cues: progress.cues)
+        say(first, at: 100, wordMs: 200, progress: &progress, planner: &planner)
+        say(second, at: 1700, wordMs: 200, progress: &progress, planner: &planner)
+        say(first, at: 3650, wordMs: 200, progress: &progress, planner: &planner)
+        let proposed = planner.finish(durationMs: 5400)
+        let quiet = AcousticBoundaries(quiet: [
+            .init(startMs: 0, endMs: 100), .init(startMs: 1240, endMs: 1670),
+            .init(startMs: 3000, endMs: 3390), .init(startMs: 4850, endMs: 5400)
+        ], durationMs: 5400)
+        let verified = proposed.verifyingSplices(with: quiet)
+        XCTAssertEqual(verified.segments[0].replacement?.renditions.first?.startMs, 3345)
+        XCTAssertEqual(verified.retained.first?.startMs, 3345)
+        XCTAssertEqual(verified.appliedCutCount, 1)
+        XCTAssertEqual(proposed.verifyingSplices(with: nil).retained, [.init(startMs: 0, endMs: 5400)])
+    }
+
+    func testFileReviewRecoversOnlyTheSameParagraphRetakeAfterALiveMiss() {
+        let first = "We will cover three simple steps."
+        let second = "Bright lanterns fill the crowded square."
+        let script = first + "\n\n" + second
+        func plan(firstRead: String, replayAt: Int) -> SegmentTimeline {
+            var progress = PromptProgress(script: script)
+            var planner = SegmentTimeline.Planner(cues: progress.cues)
+            say(firstRead, at: 100, wordMs: 200, progress: &progress, planner: &planner)
+            say(second, at: 2000, wordMs: 200, progress: &progress, planner: &planner)
+            say(first, at: replayAt, wordMs: 200, progress: &progress, planner: &planner)
+            return planner.finish(durationMs: 6900)
+        }
+
+        let quiet = AcousticBoundaries(quiet: [
+            .init(startMs: 0, endMs: 100), .init(startMs: 1240, endMs: 1960),
+            .init(startMs: 3270, endMs: 3990), .init(startMs: 5210, endMs: 5680),
+            .init(startMs: 6820, endMs: 6900)
+        ], durationMs: 6900)
+        let live = plan(firstRead: "We will cover three simple", replayAt: 4050)
+        let source = plan(firstRead: first, replayAt: 4090).verifyingSplices(with: quiet)
+        XCTAssertTrue(live.needsParagraphReview)
+        XCTAssertNil(live.segments[0].replacement)
+        let recovered = live.incorporatingVerifiedParagraphs(from: source)
+        XCTAssertEqual(recovered.retained.first?.startMs, 3945)
+        XCTAssertFalse(recovered.needsParagraphReview)
+        let unrelated = plan(firstRead: first, replayAt: 5740).verifyingSplices(with: quiet)
+        XCTAssertNotNil(unrelated.segments[0].replacement)
+        XCTAssertEqual(live.incorporatingVerifiedParagraphs(from: unrelated).retained, live.retained)
+    }
+
+    func testVerifiedClockAloneDoesNotMakeAnUnclearSpliceSafe() {
+        var progress = PromptProgress(script: "Today we are testing the narration recorder.")
+        var planner = SegmentTimeline.Planner(cues: progress.cues)
+        say("Today we are testing the narration", at: 100, wordMs: 200, progress: &progress, planner: &planner)
+        say("the narration recorder.", at: 1500, wordMs: 200, progress: &progress, planner: &planner)
+        let proposed = planner.finish(durationMs: 2300)
+        XCTAssertEqual(proposed.appliedCutCount, 1)
+        let quiet = AcousticBoundaries(quiet: [.init(startMs: 1300, endMs: 1500)], durationMs: 2300)
+        let verified = proposed.verifyingSplices(with: quiet)
+        XCTAssertEqual(verified.retained, [.init(startMs: 0, endMs: 2300)])
+    }
+
+    private func say(_ text: String, at start: Int, wordMs: Int = 100, progress: inout PromptProgress, planner: inout SegmentTimeline.Planner) {
         let timing = text.components(separatedBy: " ").enumerated().map { index, word in
-            let time = start + index * 100
-            return PromptProgress.TimedText(text: index == 0 ? word : " " + word, span: .init(startMs: time, endMs: time + 100))
+            let time = start + index * wordMs
+            return PromptProgress.TimedText(text: index == 0 ? word : " " + word, span: .init(startMs: time, endMs: time + wordMs))
         }
         progress.receive(text, isFinal: true, timing: timing)
         _ = planner.consume(progress.events)

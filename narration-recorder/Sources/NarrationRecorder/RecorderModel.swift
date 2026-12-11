@@ -15,6 +15,12 @@ final class RecorderModel: ObservableObject {
         case preparing, ready, unavailable
     }
 
+    struct RetakeNotice: Equatable {
+        let count: Int
+        let line: String
+        let confirmed: Bool
+    }
+
     private struct ActiveTake {
         let id: String
         let store: SessionStore
@@ -22,6 +28,10 @@ final class RecorderModel: ObservableObject {
         let script: String
         let temporary: URL
         let final: URL
+        var locale: Locale {
+            store.request.locale.map { Locale(identifier: $0) }
+                ?? Locale(identifier: script.range(of: #"\p{Han}"#, options: .regularExpression) == nil ? "en-US" : "zh-CN")
+        }
         let journal: SegmentJournal
     }
 
@@ -43,6 +53,8 @@ final class RecorderModel: ObservableObject {
     @Published var showLargePreview = false
     @Published var showLibrary = false
     @Published private(set) var promptProgress: PromptProgress?
+    @Published private(set) var retakeNotice: RetakeNotice?
+    private var confirmedRetakeNotice: RetakeNotice?
     @Published private(set) var promptState: PromptState = .preparing
     @Published private(set) var libraryWorkspaces: [URL] =
         (UserDefaults.standard.stringArray(forKey: "recordingLibraryWorkspaces") ?? [])
@@ -50,6 +62,9 @@ final class RecorderModel: ObservableObject {
 
     private var activeTake: ActiveTake?
     private var promptTask: Task<Void, Never>?
+    private var endingReviewTask: Task<Void, Never>?
+    private var promptAudioHistory: PromptAudioHistory?
+    private var pendingEndingReviews: [PromptProgress.EndingReview] = []
     private var confirmedPrompt: PromptProgress?
     private var latestPrompt: PromptProgress?
     private var stopWhenStarted = false
@@ -160,6 +175,8 @@ final class RecorderModel: ObservableObject {
             capture.stopPreview()
             dismissPlayback()
             store = opened
+            retakeNotice = nil
+            confirmedRetakeNotice = nil
             workspace = nil
             draft = opened.request.text
             alertText = nil
@@ -197,6 +214,8 @@ final class RecorderModel: ObservableObject {
         workspace = nil
         draft = ""
         takes = []
+        retakeNotice = nil
+        confirmedRetakeNotice = nil
         edits = [:]
         selected = nil
         manifest = nil
@@ -256,6 +275,8 @@ final class RecorderModel: ObservableObject {
                 id: id, store: current, mode: mode, script: draft, temporary: temporary, final: final, journal: journal
             )
             activeTake = recording
+            retakeNotice = nil
+            confirmedRetakeNotice = nil
             promptProgress = progress.cues.isEmpty ? nil : progress
             confirmedPrompt = promptProgress
             latestPrompt = nil
@@ -294,7 +315,10 @@ final class RecorderModel: ObservableObject {
             capture.resume()
             startedAt = Date()
             phase = .recording
-            if let latestPrompt { showPrompt(latestPrompt) }
+            if let latestPrompt {
+                presentRetake(latestPrompt, isFinal: latestPrompt.retakeCount == confirmedPrompt?.retakeCount)
+                showPrompt(latestPrompt)
+            }
             persistPhase(.recording)
         default: break
         }
@@ -427,13 +451,37 @@ final class RecorderModel: ObservableObject {
         guard activeTake?.id == take.id else { return }
         activeTake = nil
         endPrompt()
+        retakeNotice = confirmedRetakeNotice
         phase = .review
         prepareEdit(for: take, media: media)
     }
 
     private func prepareEdit(for take: ActiveTake, media: CapturedMedia) {
         let work = Task.detached(priority: .utility) {
-            let timeline = try await take.journal.finish(durationMs: media.durationMs, sourceTiming: media.hasSourceTiming)
+            let live = try await take.journal.finish(durationMs: media.durationMs, sourceTiming: media.hasSourceTiming)
+            var timeline = live
+            var analysis = EditAnalysis.live
+            if !live.timingVerified, let source = try? await Self.reanalyzeSource(for: take, durationMs: media.durationMs),
+               source.timingVerified, source.segments.contains(where: { $0.boundary != nil }) {
+                timeline = source
+                analysis = .source
+            }
+            if timeline.appliedCutCount > 0 || timeline.needsParagraphReview {
+                let boundaries = try? await SourceAudioActivity.boundaries(at: take.final, durationMs: media.durationMs)
+                timeline = timeline.verifyingSplices(with: boundaries)
+                if analysis == .live, let boundaries, timeline.needsParagraphReview,
+                   let source = try? await Self.reanalyzeSource(for: take, durationMs: media.durationMs, reviewingFile: true) {
+                    let recovered = timeline.incorporatingVerifiedParagraphs(from: source.verifyingSplices(with: boundaries))
+                    if recovered.appliedCutCount > timeline.appliedCutCount {
+                        timeline = recovered
+                        analysis = .source
+                    }
+                }
+                let path = take.final.deletingLastPathComponent().appendingPathComponent(analysis.timelineName)
+                let encoder = JSONEncoder()
+                encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+                try encoder.encode(timeline).write(to: path, options: .atomic)
+            }
             let output = take.final.deletingLastPathComponent()
                 .appendingPathComponent("edited-\(UUID().uuidString.lowercased())")
                 .appendingPathExtension(take.final.pathExtension)
@@ -442,7 +490,7 @@ final class RecorderModel: ObservableObject {
                     original: take.final, output: output, mode: take.mode, timeline: timeline
                 )
                 try take.store.publishEditedTake(
-                    id: take.id, file: output, durationMs: duration, cutCount: timeline.appliedCutCount
+                    id: take.id, file: output, durationMs: duration, cutCount: timeline.appliedCutCount, analysis: analysis
                 )
             } catch {
                 try? FileManager.default.removeItem(at: output)
@@ -464,17 +512,32 @@ final class RecorderModel: ObservableObject {
         }
     }
 
+    private static func reanalyzeSource(
+        for take: ActiveTake, durationMs: Int, reviewingFile: Bool = false
+    ) async throws -> SegmentTimeline {
+        var progress = PromptProgress(script: take.script)
+        let journal = SegmentJournal(directory: take.final.deletingLastPathComponent(), cues: progress.cues, analysis: .source)
+        let audio = try await PromptSpeech.sourceAudio(at: take.final)
+        try await PromptSpeech.run(locale: take.locale, audio: audio, reviewingFile: reviewingFile) { update in
+            guard case let .transcript(text, true, timing) = update else { return }
+            progress.receive(text, isFinal: true, timing: timing)
+            journal.append(text: text, timing: timing, events: progress.events)
+        }
+        return try await journal.finish(durationMs: durationMs, sourceTiming: true)
+    }
+
     private func startPrompt(audio: AsyncStream<AnalyzerInput>?, for take: ActiveTake) {
         guard confirmedPrompt != nil, let audio else {
             promptState = .unavailable
             return
         }
-        let locale = take.store.request.locale.map { Locale(identifier: $0) }
-            ?? Locale(identifier: take.script.range(of: #"\p{Han}"#, options: .regularExpression) == nil ? "en-US" : "zh-CN")
+        let locale = take.locale
         let id = take.id
+        let history = PromptAudioHistory()
+        promptAudioHistory = history
         promptTask = Task.detached(priority: .userInitiated) { [weak self] in
             do {
-                try await PromptSpeech.run(locale: locale, audio: audio) { [weak self] update in
+                try await PromptSpeech.run(locale: locale, audio: audio.map { await history.retain($0) }) { [weak self] update in
                     self?.receivePrompt(update, takeID: id)
                 }
             } catch {
@@ -497,7 +560,51 @@ final class RecorderModel: ObservableObject {
                 take.journal.append(text: text, timing: timing, events: progress.events)
             }
             latestPrompt = progress
-            if phase == .recording { showPrompt(progress) }
+            if isFinal, phase == .recording || phase == .paused {
+                scheduleEndingReviews(progress.endingReviews, for: take)
+            }
+            if phase == .recording || phase == .saving {
+                presentRetake(progress, isFinal: isFinal)
+                showPrompt(progress)
+            }
+        }
+    }
+
+    private func scheduleEndingReviews(_ reviews: [PromptProgress.EndingReview], for take: ActiveTake) {
+        guard !reviews.isEmpty, let history = promptAudioHistory else { return }
+        pendingEndingReviews.append(contentsOf: reviews)
+        pendingEndingReviews = Array(pendingEndingReviews.suffix(4))
+        guard endingReviewTask == nil else { return }
+        endingReviewTask = Task { [weak self] in
+            while let self, self.activeTake?.id == take.id, !Task.isCancelled,
+                  !self.pendingEndingReviews.isEmpty {
+                let review = self.pendingEndingReviews.removeFirst()
+                guard let audio = await history.audio(for: review.audio),
+                      let transcript = try? await PromptSpeech.reviewEnding(locale: take.locale, audio: audio),
+                      self.activeTake?.id == take.id, !Task.isCancelled,
+                      self.confirmedPrompt?.confirmEnding(review, with: transcript) == true
+                else { continue }
+                if self.latestPrompt?.confirmEnding(review, with: transcript) == true,
+                   self.phase == .recording, let progress = self.latestPrompt {
+                    self.showPrompt(progress)
+                }
+            }
+            if self?.activeTake?.id == take.id { self?.endingReviewTask = nil }
+        }
+    }
+
+    private func presentRetake(_ progress: PromptProgress, isFinal: Bool) {
+        let priorCount = confirmedRetakeNotice?.count ?? 0
+        if let cue = progress.firstRetakeCueInUpdate, progress.cues.indices.contains(cue),
+           progress.retakeCount > priorCount {
+            let notice = RetakeNotice(count: progress.retakeCount, line: progress.cues[cue].text, confirmed: isFinal)
+            if isFinal { confirmedRetakeNotice = notice }
+            if retakeNotice != notice { retakeNotice = notice }
+        } else if let cue = progress.possibleRetakeCue, progress.cues.indices.contains(cue) {
+            let notice = RetakeNotice(count: priorCount + 1, line: progress.cues[cue].text, confirmed: false)
+            if retakeNotice != notice { retakeNotice = notice }
+        } else if retakeNotice != confirmedRetakeNotice {
+            retakeNotice = confirmedRetakeNotice
         }
     }
 
@@ -506,7 +613,8 @@ final class RecorderModel: ObservableObject {
             promptProgress?.states != progress.states ||
             promptProgress?.unalignedSpeech != progress.unalignedSpeech ||
             promptProgress?.retakeCount != progress.retakeCount ||
-            promptProgress?.retakeCue != progress.retakeCue {
+            promptProgress?.retakeCue != progress.retakeCue ||
+            promptProgress?.firstRetakeCueInUpdate != progress.firstRetakeCueInUpdate {
             promptProgress = progress
         }
     }
@@ -519,6 +627,10 @@ final class RecorderModel: ObservableObject {
     private func endPrompt() {
         promptTask?.cancel()
         promptTask = nil
+        endingReviewTask?.cancel()
+        endingReviewTask = nil
+        pendingEndingReviews.removeAll()
+        promptAudioHistory = nil
         confirmedPrompt = nil
         latestPrompt = nil
         promptProgress = nil

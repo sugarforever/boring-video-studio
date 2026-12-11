@@ -109,4 +109,237 @@ final class PromptProgressTests: XCTestCase {
         XCTAssertEqual(progress.read, [0])
         XCTAssertEqual(progress.current, 1)
     }
+
+    func testFinishingHistoricalRetakeRestoresExactInterruptedWordAndOtherHighlights() {
+        var progress = PromptProgress(script: """
+        Morning runners cross the narrow bridge.
+
+        Bright lanterns fill the crowded square.
+
+        Heavy clouds rise above the harbor.
+        """)
+        progress.receive("Morning runners cross the narrow bridge.", isFinal: true)
+        progress.receive("Bright lanterns fill the crowded square.", isFinal: true)
+        progress.receive("Heavy clouds rise", isFinal: true)
+        progress.receive("Morning runners cross the narrow", isFinal: true)
+        XCTAssertEqual(progress.current, 0)
+        XCTAssertEqual(progress.retakeCue, 0)
+        XCTAssertTrue(progress.isRereadingEarlierParagraph)
+        XCTAssertEqual(progress.states[1].spoken.count, 6)
+        XCTAssertEqual(progress.states[2].spoken.count, 3)
+        progress.receive("bridge. above the harbor.", isFinal: true)
+        XCTAssertFalse(progress.isRereadingEarlierParagraph)
+        XCTAssertEqual(progress.read, [0, 1, 2])
+        XCTAssertEqual(progress.states[2].spoken.count, 6)
+    }
+
+    func testSharedOpeningWaitsAndForwardWinsAnIdenticalMatch() {
+        var progress = PromptProgress(script: """
+        Today we are going to measure distance.
+
+        Today we are going to measure weather.
+
+        Today we are going to measure distance.
+        """)
+        progress.receive("Today we are going to measure distance.", isFinal: true)
+        progress.receive("Today", isFinal: true)
+        progress.receive("we are going to measure", isFinal: true)
+        XCTAssertEqual(progress.retakeCount, 0)
+        progress.receive("weather.", isFinal: true)
+        XCTAssertEqual(progress.current, 2)
+        progress.receive("Today we are going to measure distance.", isFinal: true)
+        XCTAssertEqual(progress.retakeCount, 0)
+        XCTAssertEqual(progress.current, 3)
+        progress.receive("Today we are going to measure distance.", isFinal: true)
+        XCTAssertEqual(progress.retakeCount, 0)
+    }
+
+    func testCanAbandonHistoricalRetakeAndResumeTheInterruptedParagraph() {
+        var progress = PromptProgress(script: """
+        Morning runners cross the narrow bridge.
+
+        Bright lanterns fill the crowded square beside the station.
+        """)
+        progress.receive("Morning runners cross the narrow bridge.", isFinal: true)
+        progress.receive("Bright lanterns fill", isFinal: true)
+        progress.receive("Morning runners cross the narrow", isFinal: true)
+        XCTAssertTrue(progress.isRereadingEarlierParagraph)
+        progress.receive("the crowded square beside the station.", isFinal: true)
+        XCTAssertFalse(progress.isRereadingEarlierParagraph)
+        XCTAssertEqual(progress.current, 2)
+        XCTAssertEqual(progress.states[0].spoken.count, 6)
+    }
+
+    func testRepeatedShortPhraseInsideSentenceIsNotAnInlineAddition() {
+        var progress = PromptProgress(script: "Today we are testing the narration recorder.")
+        progress.receive("Today we are testing the narration", isFinal: true)
+        progress.receive("the narration", isFinal: true)
+        progress.receive("recorder.", isFinal: true)
+        XCTAssertEqual(progress.read, [0])
+        XCTAssertEqual(progress.retakeCount, 1)
+        XCTAssertTrue(progress.states[0].changes.isEmpty)
+    }
+
+    func testGarbledRetriesDoNotBlockTheNextRecognizableSentence() {
+        var progress = PromptProgress(script: """
+        Heavy clouds rise above the harbor. Bright lights mark the boats as they return.
+
+        Finally, this sentence belongs at the end. Take your time and read the rest at your normal pace.
+        """)
+        progress.receive("Heavy clouds rise above the harbor.", isFinal: true)
+        progress.receive("brightly marked boat as a return", isFinal: true)
+        progress.receive("bright marks the boat and return", isFinal: true)
+        XCTAssertEqual(progress.unalignedSpeech, "bright marks the boat and return")
+        for _ in 0..<4 {
+            progress.receive("bright marks the boat as a return", isFinal: true)
+        }
+        progress.receive("Finally this sentence belongs back to the end Take your time", isFinal: true)
+        XCTAssertEqual(progress.current, 3)
+        XCTAssertEqual(progress.read, [0, 2])
+        XCTAssertTrue(progress.states[1].changes.isEmpty)
+        XCTAssertFalse(progress.states[3].spoken.isEmpty)
+        XCTAssertNil(progress.unalignedSpeech)
+    }
+
+    func testCleanRetryCanRecoverTheSameSentenceAfterUncertainSpeech() {
+        var progress = PromptProgress(script: "Bright lights mark the boats as they return.")
+        progress.receive("brightly marked boat as a return", isFinal: true)
+        progress.receive("bright marks the boat and return", isFinal: true)
+        progress.receive("Bright lights mark the boats as they return.", isFinal: true)
+        XCTAssertEqual(progress.read, [0])
+        XCTAssertTrue(progress.states[0].changes.isEmpty)
+        XCTAssertNil(progress.unalignedSpeech)
+    }
+
+    func testBrightLightsRetryWithRecognitionErrorsReturnsToItsOwnLine() {
+        var progress = PromptProgress(script: """
+        Heavy clouds are moving across the harbor. Bright lights mark the boats as they return.
+
+        Finally, we will cover three simple steps. This closing sentence should stay in the edited recording.
+        """)
+        progress.receive("Heavy clouds are moving across the harbor.", isFinal: true)
+        progress.receive("by lights mark the cars as a return.", isFinal: true)
+        XCTAssertEqual(progress.current, 2)
+        progress.receive("Bright lights marks the boat as a return.", isFinal: true)
+        XCTAssertEqual(progress.retakeCue, 1)
+        XCTAssertEqual(progress.retakeCount, 1)
+        XCTAssertEqual(progress.current, 2)
+        XCTAssertTrue(progress.states[2].changes.isEmpty)
+        XCTAssertEqual(progress.states[0].spoken.count, 7)
+        XCTAssertNil(progress.unalignedSpeech)
+        XCTAssertFalse(progress.states[1].changes.isEmpty)
+    }
+
+    func testSingleSentenceRetakeKeepsNeighboringSentenceHighlight() {
+        var progress = PromptProgress(script: """
+        Heavy clouds are moving across the harbor. Bright lights mark the boats as they return. Fog surrounds the island.
+
+        Finally, we will cover three simple steps.
+        """)
+        progress.receive("Heavy clouds are moving across the harbor. Bright lights mark the boats as they return. Fog surrounds", isFinal: true)
+        progress.receive("Bright lights mark the boats", isFinal: true)
+        XCTAssertEqual(progress.current, 1)
+        XCTAssertEqual(progress.states[2].spoken.count, 2)
+        progress.receive("as they return. the island.", isFinal: true)
+        XCTAssertEqual(progress.current, 3)
+        XCTAssertEqual(progress.read, [0, 1, 2])
+    }
+
+    func testRealTakeWithSingularLightStillFindsTheEarlierSentence() {
+        var progress = PromptProgress(script: """
+        Heavy clouds are moving across the harbor. Bright lights mark the boats as they return.
+
+        Finally, the harbor grows quiet. We can now listen to the finished recording.
+        """)
+        progress.receive("Heavy clouds are moving across a harbor bright lights", isFinal: true)
+        progress.receive("mark the boat as a return", isFinal: true)
+        progress.receive(". Bright light mark the boat as a return", isFinal: true)
+        XCTAssertEqual(progress.firstRetakeCueInUpdate, 1)
+        XCTAssertEqual(progress.current, 2)
+        XCTAssertNil(progress.unalignedSpeech)
+        XCTAssertTrue(progress.states[2].changes.isEmpty)
+    }
+
+    func testRealTakeRecoversParagraphThenContinuesDespiteASRErrors() {
+        var progress = PromptProgress(script: """
+        We will cover three simple steps. The first step is to check the recording.
+
+        Heavy clouds are moving across the harbor. Bright lights mark the boats as they return.
+
+        Finally, the harbor grows quiet. We can now listen to the finished recording.
+        """)
+        progress.receive("We will cover three simple steps. The first step is to check the recording", isFinal: true)
+        progress.receive("heavy clouds are moving across a harbor", isFinal: true)
+        progress.receive(". We have a cover three simple steps. The first step is to check the recording heavy clouds are moving across the harbor", isFinal: true)
+        XCTAssertEqual(progress.firstRetakeCueInUpdate, 0)
+        XCTAssertTrue(progress.events.contains {
+            if case .historicalRetake(cue: 0, interrupted: 3, wholeParagraph: true, verifiedOpening: false) = $0 { return true }
+            return false
+        })
+        progress.receive(". Bright lights mark the boat as a return. Finally, the Harbour grows poet. We can now listen to the finished recording", isFinal: true)
+        XCTAssertEqual(progress.read, [0, 1, 2, 3, 4, 5])
+        XCTAssertNil(progress.unalignedSpeech)
+    }
+
+    func testFuzzyTieBetweenHistoricalParagraphsKeepsThePromptInPlace() {
+        var progress = PromptProgress(script: """
+        We will cover three simple steps.
+
+        We will cover three simple stories.
+
+        Next we will review the recording settings.
+        """)
+        progress.receive("We will cover three simple steps.", isFinal: true)
+        progress.receive("We will cover three simple stories.", isFinal: true)
+        progress.receive("We have a cover three simple things.", isFinal: true)
+        XCTAssertEqual(progress.current, 2)
+        XCTAssertEqual(progress.retakeCount, 0)
+    }
+
+    func testSentenceEndingReviewRequiresIndependentTimedEvidenceFromTheSameOccurrence() throws {
+        var progress = PromptProgress(script: "We will cover three simple steps. The first step is to check the recording.")
+        func timing(_ words: [String], from start: Int) -> [PromptProgress.TimedText] {
+            words.enumerated().map { index, word in
+                let time = start + index * 200
+                return .init(text: index == 0 ? word : " " + word, span: .init(startMs: time, endMs: time + 200))
+            }
+        }
+
+        let first = ["We", "will", "cover", "three", "simple"]
+        let original = timing(first, from: 200)
+        progress.receive(original.map(\.text).joined(), isFinal: true, timing: original)
+        let next = timing(["The", "first", "step", "is", "to", "check", "the", "recording."], from: 2000)
+        progress.receive(next.map(\.text).joined(), isFinal: true, timing: next)
+        let review = try XCTUnwrap(progress.endingReviews.first)
+        XCTAssertEqual(progress.states[0].changes.map(\.original), ["steps"])
+        XCTAssertFalse(progress.states[0].spoken.contains(5))
+        XCTAssertFalse(progress.confirmEnding(review, with: original))
+        XCTAssertFalse(progress.confirmEnding(review, with: timing(first + ["steps."], from: 2500)))
+        XCTAssertFalse(progress.confirmEnding(review, with: timing(["cover", "two", "simple", "steps."], from: 600)))
+        XCTAssertTrue(progress.confirmEnding(review, with: timing(first + ["steps."], from: 200)))
+        XCTAssertTrue(progress.states[0].spoken.contains(5))
+        XCTAssertTrue(progress.states[0].changes.isEmpty)
+        XCTAssertFalse(progress.confirmEnding(review, with: timing(first + ["steps."], from: 200)))
+    }
+
+    func testShowsTentativeRetakeBeforeEvidenceIsEnoughToRewind() {
+        var progress = PromptProgress(script: """
+        We will cover three simple steps.
+
+        Bright lights mark the boats as they return.
+
+        Finally, the harbor grows quiet.
+        """)
+        progress.receive("We will cover three simple steps.", isFinal: true)
+        progress.receive("Bright lights mark the boats as they return.", isFinal: true)
+        progress.receive("We will cover")
+        XCTAssertEqual(progress.possibleRetakeCue, 0)
+        XCTAssertEqual(progress.current, 2)
+        XCTAssertEqual(progress.retakeCount, 0)
+        XCTAssertTrue(progress.events.isEmpty)
+        progress.receive("three simple steps.", isFinal: true)
+        XCTAssertNil(progress.possibleRetakeCue)
+        XCTAssertEqual(progress.retakeCount, 1)
+        XCTAssertEqual(progress.firstRetakeCueInUpdate, 0)
+    }
 }
