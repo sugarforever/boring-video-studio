@@ -62,6 +62,20 @@ final class SegmentJournal: @unchecked Sendable {
         }
     }
 
+    static func speechSpans(at transcript: URL) throws -> [PromptProgress.CaptureSpan] {
+        let text = try String(contentsOf: transcript, encoding: .utf8)
+        let decoder = JSONDecoder()
+        return try text.split(separator: "\n").flatMap { line in
+            let packet = try decoder.decode(TranscriptPacket.self, from: Data(line.utf8))
+            return packet.timing.compactMap { run -> PromptProgress.CaptureSpan? in
+                guard run.text.contains(where: { $0.isLetter || $0.isNumber }),
+                      let span = run.span, span.startMs >= 0, span.endMs > span.startMs
+                else { return nil }
+                return span
+            }
+        }
+    }
+
     private func write(_ timeline: SegmentTimeline) throws {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]

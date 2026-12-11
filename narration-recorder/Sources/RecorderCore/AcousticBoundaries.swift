@@ -4,10 +4,13 @@ import Foundation
 /// timestamp is a search hint, never a safe splice point by itself.
 public struct AcousticBoundaries: Sendable {
     private let quiet: [PromptProgress.CaptureSpan]
+    let quietWindows: [PromptProgress.CaptureSpan]
     private let durationMs: Int
 
     public init(quiet: [PromptProgress.CaptureSpan], durationMs: Int) {
-        self.quiet = quiet.filter { $0.endMs - $0.startMs >= 100 }.sorted { $0.startMs < $1.startMs }
+        quietWindows = quiet.filter { $0.startMs >= 0 && $0.endMs <= durationMs && $0.endMs > $0.startMs }
+            .sorted { $0.startMs < $1.startMs }
+        self.quiet = quietWindows.filter { $0.endMs - $0.startMs >= 100 }
         self.durationMs = durationMs
     }
 

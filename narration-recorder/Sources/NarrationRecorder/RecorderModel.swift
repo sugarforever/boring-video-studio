@@ -467,7 +467,8 @@ final class RecorderModel: ObservableObject {
                 analysis = .source
             }
             let reviewMandarin = take.locale.language.languageCode?.identifier == "zh"
-            if timeline.appliedCutCount > 0 || timeline.needsParagraphReview || reviewMandarin {
+            let shortenPauses = take.mode == .audio
+            if timeline.appliedCutCount > 0 || timeline.needsParagraphReview || reviewMandarin || shortenPauses {
                 let boundaries = try? await SourceAudioActivity.boundaries(at: take.final, durationMs: media.durationMs)
                 timeline = timeline.verifyingSplices(with: boundaries)
                 if analysis == .live, let boundaries, timeline.needsParagraphReview,
@@ -486,7 +487,15 @@ final class RecorderModel: ObservableObject {
                     timeline = recovered
                     analysis = .source
                 }
-                let path = take.final.deletingLastPathComponent().appendingPathComponent(analysis.timelineName)
+                let directory = take.final.deletingLastPathComponent()
+                if shortenPauses, let boundaries {
+                    let transcript = directory.appendingPathComponent(analysis.transcriptName)
+                    // Only source-clock transcripts can corroborate that brief
+                    // sounds at the edges are outside the spoken material.
+                    let timedSpeech = timeline.timingVerified ? (try? SegmentJournal.speechSpans(at: transcript)) ?? [] : []
+                    timeline = timeline.shorteningPauses(with: boundaries, speech: timedSpeech)
+                }
+                let path = directory.appendingPathComponent(analysis.timelineName)
                 let encoder = JSONEncoder()
                 encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
                 try encoder.encode(timeline).write(to: path, options: .atomic)

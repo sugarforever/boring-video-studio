@@ -30,6 +30,7 @@ public struct SegmentTimeline: Codable, Sendable {
     public private(set) var timingVerified: Bool
     public private(set) var durationMs: Int?
     public private(set) var retained: [PromptProgress.CaptureSpan] = []
+    public private(set) var pauseCuts: [PromptProgress.CaptureSpan]?
 
     public var proposedCuts: [PromptProgress.CaptureSpan] {
         timingVerified ? segments.flatMap(\.cuts) : []
@@ -387,6 +388,20 @@ extension SegmentTimeline {
             result.segments[index].sentenceReplacements = segment.sentenceReplacements?.compactMap(verified)
         }
         result.retained = result.retainedSpans()
+        return result
+    }
+
+    /// Shortens quiet parts of the assembled playback, then maps the cuts
+    /// back to the original file clock for export and handoff.
+    public func shorteningPauses(
+        with boundaries: AcousticBoundaries, speech: [PromptProgress.CaptureSpan]
+    ) -> SegmentTimeline {
+        guard pauseCuts == nil else { return self }
+        let trimmed = PauseTrimming.trim(retained, quiet: boundaries.quietWindows, speech: speech)
+        guard !trimmed.removed.isEmpty else { return self }
+        var result = self
+        result.retained = trimmed.kept
+        result.pauseCuts = trimmed.removed
         return result
     }
 
