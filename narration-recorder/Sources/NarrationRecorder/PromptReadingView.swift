@@ -84,7 +84,9 @@ struct PromptReadingView: View {
         let cue = progress.cues[index]
         let state = progress.states[index]
         return VStack(alignment: .leading, spacing: 6) {
-            FollowAlongText(cue: cue, spoken: highlighting ? state.spoken : [])
+            FollowAlongText(
+                cue: cue, spoken: highlighting ? state.spoken : [], contextual: highlighting ? state.contextual : []
+            )
                 .font(.system(size: 27))
                 .lineSpacing(10)
                 .foregroundStyle(ink)
@@ -117,6 +119,7 @@ struct PromptReadingView: View {
 
     private func changeNote(_ change: PromptProgress.Change) -> AttributedString {
         if change.spoken.isEmpty { return AttributedString("Not recognized: \(change.original)") }
+        if change.requiresReview { return AttributedString("Heard \(change.spoken) · Script \(change.original)") }
         var note = AttributedString()
         if !change.original.isEmpty {
             var original = AttributedString(change.original)
@@ -135,6 +138,7 @@ struct PromptReadingView: View {
     private func description(for change: PromptProgress.Change) -> String {
         if change.original.isEmpty { return "Added \(change.spoken)" }
         if change.spoken.isEmpty { return "Not recognized: \(change.original)" }
+        if change.requiresReview { return "Heard \(change.spoken). Script says \(change.original)." }
         return "Replaced \(change.original) with \(change.spoken)"
     }
 }
@@ -144,14 +148,17 @@ private struct FollowAlongText: View {
 
     let cue: PromptProgress.Cue
     let spoken: Set<Int>
+    let contextual: Set<Int>
+    private var highlighted: Set<Int> { spoken.union(contextual) }
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var fillStarts: [Int: Date] = [:]
     @State private var displayedSpoken: Set<Int>
 
-    init(cue: PromptProgress.Cue, spoken: Set<Int>) {
+    init(cue: PromptProgress.Cue, spoken: Set<Int>, contextual: Set<Int>) {
         self.cue = cue
         self.spoken = spoken
-        _displayedSpoken = State(initialValue: spoken)
+        self.contextual = contextual
+        _displayedSpoken = State(initialValue: spoken.union(contextual))
     }
 
     var body: some View {
@@ -167,7 +174,7 @@ private struct FollowAlongText: View {
                     .accessibilityHidden(true)
                 }
             }
-        .onChange(of: spoken) { previous, current in
+        .onChange(of: highlighted) { previous, current in
             displayedSpoken = current
             guard !reduceMotion else { return }
             let now = Date.now
@@ -193,18 +200,19 @@ private struct FollowAlongText: View {
     private func markedText(overlay: Bool) -> Text {
         var text = Text(verbatim: "")
         var start = cue.text.startIndex
-        let visibleWords = reduceMotion ? spoken : spoken.intersection(displayedSpoken)
+        let visibleWords = reduceMotion ? highlighted : highlighted.intersection(displayedSpoken)
         for index in visibleWords.sorted() {
             let range = cue.wordRanges[index]
             let intervening = Text(verbatim: String(cue.text[start..<range.lowerBound]))
             let word = Text(verbatim: String(cue.text[range]))
+            let color = spoken.contains(index) ? signal : signal.opacity(0.73)
             let marked: Text
             if !reduceMotion, let began = fillStarts[index] {
                 marked = overlay
-                    ? word.foregroundColor(signal).customAttribute(FillStart(date: began))
+                    ? word.foregroundColor(color).customAttribute(FillStart(date: began))
                     : word
             } else {
-                marked = word.foregroundColor(signal)
+                marked = word.foregroundColor(color)
             }
             text = Text("\(text)\(intervening)\(marked)")
             start = range.upperBound

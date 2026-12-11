@@ -466,7 +466,8 @@ final class RecorderModel: ObservableObject {
                 timeline = source
                 analysis = .source
             }
-            if timeline.appliedCutCount > 0 || timeline.needsParagraphReview {
+            let reviewMandarin = take.locale.language.languageCode?.identifier == "zh"
+            if timeline.appliedCutCount > 0 || timeline.needsParagraphReview || reviewMandarin {
                 let boundaries = try? await SourceAudioActivity.boundaries(at: take.final, durationMs: media.durationMs)
                 timeline = timeline.verifyingSplices(with: boundaries)
                 if analysis == .live, let boundaries, timeline.needsParagraphReview,
@@ -476,6 +477,14 @@ final class RecorderModel: ObservableObject {
                         timeline = recovered
                         analysis = .source
                     }
+                }
+                if reviewMandarin, let boundaries,
+                   let recovered = try? await MandarinRetakeReview.apply(
+                       to: timeline, original: take.final, script: take.script, locale: take.locale,
+                       boundaries: boundaries, sidecarsAt: take.final.deletingLastPathComponent()
+                   ), recovered.appliedCutCount > timeline.appliedCutCount {
+                    timeline = recovered
+                    analysis = .source
                 }
                 let path = take.final.deletingLastPathComponent().appendingPathComponent(analysis.timelineName)
                 let encoder = JSONEncoder()

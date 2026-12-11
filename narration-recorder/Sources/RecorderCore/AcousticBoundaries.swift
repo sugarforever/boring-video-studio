@@ -49,6 +49,36 @@ public struct AcousticBoundaries: Sendable {
         return .init(startMs: start, endMs: end)
     }
 
+    func verifiedAdjacentRetake(_ retake: PromptProgress.MandarinRetake) -> PromptProgress.CaptureSpan? {
+        guard let first = anchoredSpeech(retake.previous), let second = anchoredSpeech(retake.repeatRead),
+              first.endMs <= second.startMs else { return nil }
+        let gap = second.startMs - first.endMs
+        let quietMs = nearby(first.endMs, before: 0, after: gap).reduce(0) { total, span in
+            total + max(0, min(span.endMs, second.startMs) - max(span.startMs, first.endMs))
+        }
+        let end = gap - quietMs <= 120 ? second.startMs : first.endMs
+        return .init(startMs: first.startMs, endMs: end)
+    }
+
+    private func anchoredSpeech(_ speech: PromptProgress.MandarinRetake.Rendition) -> PromptProgress.CaptureSpan? {
+        let opening = speech.opening
+        let openingDuration = opening.endMs - opening.startMs
+        // Mandarin time ranges may put a whole pause inside the first character.
+        // Over that wider search window, ignore short gaps inside a syllable.
+        let minimumQuiet = openingDuration > 700 ? 240 : 100
+        guard openingDuration <= 3_500, let end = end(at: speech.endMs), end >= opening.endMs else { return nil }
+        let candidates = nearby(opening.startMs, before: 500, after: openingDuration).filter {
+            $0.endMs <= opening.endMs && $0.endMs >= opening.startMs - 500 &&
+                $0.endMs - $0.startMs >= minimumQuiet
+        }
+        let early = openingDuration > 700
+            ? candidates.first(where: { $0.endMs >= opening.endMs - 850 })
+            : nil
+        guard let quietLead = early ?? (openingDuration <= 2_500 ? candidates.last : nil) else { return nil }
+        let start = quietLead.endMs - 45
+        return end > start ? .init(startMs: start, endMs: end) : nil
+    }
+
     func removedSpeech(_ hint: PromptProgress.CaptureSpan) -> PromptProgress.CaptureSpan? {
         // Both sides of a removal lead into speech that remains in the output.
         guard let start = leadIn(at: hint.startMs), let end = leadIn(at: hint.endMs), end > start else { return nil }

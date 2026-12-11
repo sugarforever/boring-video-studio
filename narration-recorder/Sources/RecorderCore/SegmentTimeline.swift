@@ -340,6 +340,35 @@ extension SegmentTimeline {
         return result
     }
 
+    public func incorporatingMandarinRetakes(
+        _ retakes: [PromptProgress.MandarinRetake], boundaries: AcousticBoundaries
+    ) -> SegmentTimeline {
+        guard let durationMs else { return self }
+        var result = self
+        if !timingVerified {
+            result = SegmentTimeline(
+                schemaVersion: schemaVersion, segments: segments.map { Segment(script: $0.script) },
+                timingVerified: true, durationMs: durationMs, retained: retained
+            )
+        }
+        let moved = result.segments.flatMap { segment in
+            ([segment.replacement].compactMap { $0 } + (segment.sentenceReplacements ?? []))
+                .flatMap { $0.original + $0.renditions }
+        }
+        func overlaps(_ first: PromptProgress.CaptureSpan, _ second: PromptProgress.CaptureSpan) -> Bool {
+            first.startMs < second.endMs && second.startMs < first.endMs
+        }
+        for retake in retakes {
+            guard result.segments.indices.contains(retake.paragraph),
+                  let cut = boundaries.verifiedAdjacentRetake(retake), cut.endMs <= durationMs,
+                  !moved.contains(where: { overlaps(cut, $0) }),
+                  !result.proposedCuts.contains(where: { overlaps(cut, $0) }) else { continue }
+            result.segments[retake.paragraph].cuts.append(cut)
+        }
+        result.retained = result.retainedSpans()
+        return result.appliedCutCount > appliedCutCount ? result : self
+    }
+
     public func verifyingSplices(with boundaries: AcousticBoundaries?) -> SegmentTimeline {
         guard timingVerified, appliedCutCount > 0 else { return self }
         var result = self

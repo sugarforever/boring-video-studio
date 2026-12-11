@@ -43,6 +43,7 @@ public struct PromptProgress: Sendable {
         public let range: Range<String.Index>
         public let original: String
         public let spoken: String
+        public let requiresReview: Bool
     }
 
     public struct EndingReview: Sendable, Equatable {
@@ -56,6 +57,7 @@ public struct PromptProgress: Sendable {
 
     public struct CueState: Sendable, Equatable {
         public fileprivate(set) var spoken: Set<Int> = []
+        public fileprivate(set) var contextual: Set<Int> = []
         public fileprivate(set) var changes: [Change] = []
         fileprivate var endingReview: EndingReview?
     }
@@ -76,6 +78,7 @@ public struct PromptProgress: Sendable {
         let text: String
         let key: String
         let isHan: Bool
+        let isZeroClockMinutes: Bool
         let endsSentence: Bool
         let startSpan: CaptureSpan?
         let endMs: Int?
@@ -227,7 +230,11 @@ public struct PromptProgress: Sendable {
                         rewind(to: current)
                     }
                 } else {
-                    if !recovering, offset >= 2, next.cue == current + 1 {
+                    if next.cue == current + 1, recoverMandarinTail(in: expected, before: next.skipped) {
+                        read.insert(current)
+                        events.append(.changed(cue: current))
+                        events.append(.completed(cue: current, matchedEnding: false))
+                    } else if !recovering, offset >= 2, next.cue == current + 1 {
                         if isFinal, next.skipped == 0, offset == expected.count - 1 {
                             requestEndingReview(expected: expected, nextWord: first)
                         }
@@ -256,6 +263,10 @@ public struct PromptProgress: Sendable {
                 )
                 pending.removeFirst(anchor.skipped)
                 advance(by: anchor.word - offset)
+            } else if isFinal, recoverMandarinTail(in: expected, before: pending.count) {
+                pending.removeAll()
+                events.append(.changed(cue: current))
+                advance(by: expected.count - offset)
             } else if isSentenceEnd, !needsRecovery(skipping: pending.count),
                       offset >= max(2, expected.count / 2),
                       pending.count <= expected.count - offset + 8,
@@ -636,7 +647,63 @@ public struct PromptProgress: Sendable {
         return true
     }
 
+    private mutating func recoverMandarinTail(in expected: [Word], before skipped: Int) -> Bool {
+        let remaining = expected.count - offset
+        guard offset >= 4, (1...3).contains(remaining), skipped >= remaining,
+              expected[offset...].allSatisfy(\.isHan) else { return false }
+        let speech = pending.prefix(skipped)
+        guard zip(expected[offset...], speech.suffix(remaining)).allSatisfy({ Self.sameMandarinSound($0, $1) })
+        else { return false }
+        // When the recognizer buffered extra speech, require the preceding
+        // script characters too. A stray homophone cannot close the cue.
+        if skipped > remaining {
+            let neighbor = speech.dropLast(remaining).suffix(2)
+            guard neighbor.map(\.key) == expected[..<offset].suffix(2).map(\.key) else { return false }
+        }
+        states[current].contextual.formUnion(offset..<expected.count)
+        return true
+    }
+
+    private static func sameMandarinSound(_ expected: Word, _ spoken: Word) -> Bool {
+        guard expected.isHan, spoken.isHan else { return false }
+        if expected.key == spoken.key { return true }
+        guard let sound = mandarinSound(expected.text) else { return false }
+        return sound == mandarinSound(spoken.text)
+    }
+
+    private static func mandarinSound(_ text: String) -> String? {
+        guard let sound = text.applyingTransform(.mandarinToLatin, reverse: false)?
+            .folding(options: [.diacriticInsensitive], locale: nil), sound != text else { return nil }
+        return sound
+    }
+
     private mutating func addChange(cue: Int, removed: ArraySlice<Word>, added: ArraySlice<Word>) {
+        guard !removed.isEmpty || !added.isEmpty else { return }
+        if removed.count == 1, let word = removed.first, ["点", "點", "时", "時"].contains(word.text),
+           added.count == 1, added.first?.isZeroClockMinutes == true {
+            states[cue].contextual.insert(removed.startIndex)
+        } else if removed.count == added.count, removed.allSatisfy(\.isHan), added.allSatisfy(\.isHan) {
+            var gapStart = 0
+            for (index, pair) in zip(removed, added).enumerated() where Self.sameMandarinSound(pair.0, pair.1) {
+                if index > gapStart {
+                    appendChange(cue: cue, removed: removed.dropFirst(gapStart).prefix(index - gapStart),
+                                 added: added.dropFirst(gapStart).prefix(index - gapStart))
+                }
+                states[cue].contextual.insert(removed.startIndex + index)
+                gapStart = index + 1
+            }
+            if gapStart < removed.count {
+                appendChange(cue: cue, removed: removed.dropFirst(gapStart), added: added.dropFirst(gapStart))
+            }
+        } else {
+            appendChange(cue: cue, removed: removed, added: added)
+        }
+        if cue == current { recentMatches.removeAll() }
+        // Approximate display matches are still insufficient for an audio cut.
+        events.append(.changed(cue: cue))
+    }
+
+    private mutating func appendChange(cue: Int, removed: ArraySlice<Word>, added: ArraySlice<Word>) {
         let range: Range<String.Index>
         if let first = removed.first, let last = removed.last {
             range = first.range.lowerBound..<last.range.upperBound
@@ -650,11 +717,10 @@ public struct PromptProgress: Sendable {
 
         let original = String(cues[cue].text[range])
         let spoken = Self.spokenText(added)
-        if !original.isEmpty || !spoken.isEmpty {
-            states[cue].changes.append(Change(range: range, original: original, spoken: spoken))
-            if cue == current { recentMatches.removeAll() }
-            events.append(.changed(cue: cue))
-        }
+        states[cue].changes.append(Change(
+            range: range, original: original, spoken: spoken,
+            requiresReview: removed.contains(where: \.isHan) && added.contains(where: \.isHan)
+        ))
     }
 
     private static func spokenText(_ words: ArraySlice<Word>) -> String {
@@ -693,6 +759,15 @@ public struct PromptProgress: Sendable {
             let endsSentence = text[range.upperBound..<nextStart].contains { ".!?。！？".contains($0) }
             let key = surface.folding(options: [.diacriticInsensitive, .widthInsensitive, .caseInsensitive], locale: nil)
                 .filter { $0.isLetter || $0.isNumber }
+            let isZeroClockMinutes: Bool
+            if surface == "00", index > 0 {
+                let previous = ranges[index - 1]
+                let separator = text[previous.upperBound..<range.lowerBound]
+                isZeroClockMinutes = (separator == ":" || separator == "：") &&
+                    Int(text[previous]).map { (0...23).contains($0) } == true
+            } else {
+                isZeroClockMinutes = false
+            }
             let wordRange = NSRange(range, in: text)
             while spanIndex < timestamps.count, NSMaxRange(timestamps[spanIndex].last) <= wordRange.location {
                 spanIndex += 1
@@ -701,11 +776,85 @@ public struct PromptProgress: Sendable {
             return Word(
                 text: surface, key: CueAlignment.key(numberKeys[key] ?? key),
                 isHan: surface.range(of: #"^\p{Han}$"#, options: .regularExpression) != nil,
-                endsSentence: endsSentence,
+                isZeroClockMinutes: isZeroClockMinutes, endsSentence: endsSentence,
                 startSpan: timed?.first == wordRange ? timed?.span : nil,
                 endMs: timed?.last == wordRange ? timed?.span.endMs : nil,
                 range: range
             )
         }
     }
+}
+
+
+extension PromptProgress {
+    public struct MandarinRetake: Sendable {
+        public struct Rendition: Sendable {
+            public let opening: CaptureSpan
+            public let endMs: Int
+        }
+
+        public let paragraph: Int
+        public let previous: Rendition
+        public let repeatRead: Rendition
+    }
+
+    /// Independent file recognition can recover adjacent whole-sentence retakes
+    /// that live recognition missed. Require the complete cue twice, with no
+    /// intervening recognized speech and only isolated homophone substitutions.
+    public func adjacentMandarinRetakes(in transcript: [TimedText]) -> [MandarinRetake] {
+        let eligible = words.indices.filter { words[$0].count >= 8 && words[$0].allSatisfy(\.isHan) }
+        let bySound = Dictionary(grouping: eligible) { cue in
+            words[cue].map { Self.mandarinSound($0.text) ?? $0.key }.joined(separator: " ")
+        }
+        let unique = bySound.values.filter { $0.count == 1 }.compactMap(\.first)
+        let openings = Dictionary(grouping: unique) { cue in
+            Array(words[cue].prefix(2).map(\.key))
+        }
+        let speech = Self.tokenize(transcript.map(\.text).joined(), timing: transcript)
+        var previous: (cue: Int, end: Int, rendition: MandarinRetake.Rendition)?
+        var retakes: [MandarinRetake] = []
+        var position = 0
+
+        while position + 1 < speech.count {
+            let key = [speech[position].key, speech[position + 1].key]
+            let matches = (openings[key] ?? []).filter { cue in
+                let expected = words[cue]
+                let following = position + expected.count
+                guard following <= speech.count, speech[following - 1].key == expected.last?.key else { return false }
+                let mismatches = zip(expected, speech[position..<following]).filter { $0.key != $1.key }
+                guard mismatches.count <= max(1, expected.count / 10) else { return false }
+                let near = mismatches.filter { !Self.sameMandarinSound($0.0, $0.1) }
+                return near.isEmpty || (near.count == 1 && near.allSatisfy { Self.closeMandarinVowel($0.0, $0.1) })
+            }
+            guard matches.count == 1, let cue = matches.first else {
+                position += 1
+                continue
+            }
+            let end = position + words[cue].count
+            defer { position = end }
+            guard let opening = speech[position].startSpan, let endMs = speech[end - 1].endMs,
+                  opening.endMs <= endMs else { continue }
+            let rendition = MandarinRetake.Rendition(opening: opening, endMs: endMs)
+            if let previous, previous.cue == cue, previous.end == position,
+               previous.rendition.endMs <= opening.startMs,
+               opening.startMs - previous.rendition.endMs <= 8_000 {
+                retakes.append(MandarinRetake(
+                    paragraph: paragraphForCue[cue], previous: previous.rendition, repeatRead: rendition
+                ))
+            }
+            previous = (cue, end, rendition)
+        }
+        return retakes
+    }
+
+    private static func closeMandarinVowel(_ expected: Word, _ spoken: Word) -> Bool {
+        guard expected.isHan, spoken.isHan, !numberKeys.values.contains(expected.key), !numberKeys.values.contains(spoken.key),
+              let first = mandarinSound(expected.text), let second = mandarinSound(spoken.text) else { return false }
+        let short = first.count < second.count ? first : second
+        let long = first.count < second.count ? second : first
+        // A tightly bounded u/uo substitution, e.g. du/duo. Other vowel and
+        // initial differences remain separate readings.
+        return short.count >= 2 && short.hasSuffix("u") && long == short + "o"
+    }
+
 }

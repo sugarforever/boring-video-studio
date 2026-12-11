@@ -248,6 +248,46 @@ final class SegmentTimelineTests: XCTestCase {
         XCTAssertEqual(timeline.retained, [.init(startMs: 0, endMs: 4300)])
     }
 
+    func testMandarinReviewRemovesAnEarlierCompleteReadingAtVerifiedQuietBoundaries() {
+        let prompt = PromptProgress(script: "清晨的渡船刚靠岸。")
+        var planner = SegmentTimeline.Planner(cues: prompt.cues)
+        let live = planner.finish(durationMs: 5300)
+        let transcript = timedHan("清晨的渡船港靠岸", at: 100, openingDuration: 800) +
+            timedHan("清晨的舵船刚靠岸", at: 2700, openingDuration: 800)
+        let retakes = prompt.adjacentMandarinRetakes(in: transcript)
+        XCTAssertEqual(retakes.count, 1)
+        let quiet = AcousticBoundaries(quiet: [
+            .init(startMs: 0, endMs: 420), .init(startMs: 610, endMs: 750),
+            .init(startMs: 1980, endMs: 3150), .init(startMs: 4580, endMs: 5300)
+        ], durationMs: 5300)
+        let result = live.incorporatingMandarinRetakes(retakes, boundaries: quiet)
+        XCTAssertEqual(result.proposedCuts, [.init(startMs: 375, endMs: 3105)])
+        XCTAssertEqual(result.retained, [.init(startMs: 0, endMs: 375), .init(startMs: 3105, endMs: 5300)])
+        let unsafe = AcousticBoundaries(quiet: [], durationMs: 5300)
+        XCTAssertEqual(live.incorporatingMandarinRetakes(retakes, boundaries: unsafe).retained, live.retained)
+    }
+
+    func testMandarinReviewPreservesChangedWordingAndInterveningSpeech() {
+        let line = "我们会拍三张照片"
+        let prompt = PromptProgress(script: line + "。")
+        let first = timedHan(line, at: 100)
+        let changed = timedHan("我们会拍两张照片", at: 2500)
+        let aside = timedHan("先等一下", at: 1800)
+        let repeatRead = timedHan(line, at: 3000)
+        XCTAssertTrue(prompt.adjacentMandarinRetakes(in: first + changed).isEmpty)
+        XCTAssertTrue(prompt.adjacentMandarinRetakes(in: first + aside + repeatRead).isEmpty)
+        let repeatedScript = PromptProgress(script: line + "。\n" + line + "。")
+        XCTAssertTrue(repeatedScript.adjacentMandarinRetakes(in: first + repeatRead).isEmpty)
+    }
+
+    private func timedHan(_ text: String, at start: Int, openingDuration: Int = 150) -> [PromptProgress.TimedText] {
+        text.enumerated().map { index, character in
+            let time = index == 0 ? start : start + openingDuration + (index - 1) * 150
+            let end = time + (index == 0 ? openingDuration : 150)
+            return .init(text: String(character), span: .init(startMs: time, endMs: end))
+        }
+    }
+
     func testAcousticVerificationMovesLateASROnsetBackBeforeSpeech() {
         let first = "We will cover three simple steps."
         let second = "Bright lanterns fill the crowded square."

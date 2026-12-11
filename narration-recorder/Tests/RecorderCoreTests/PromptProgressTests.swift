@@ -296,6 +296,47 @@ final class PromptProgressTests: XCTestCase {
         XCTAssertEqual(progress.retakeCount, 0)
     }
 
+    func testMandarinHomophonesAdvanceDisplayWhileDifferentWordsRemainVisible() throws {
+        var progress = PromptProgress(script: """
+        渡船刚靠岸，码头上还飘着薄雾。
+        镇上的面包店七点开门。店员把刚出炉的面包摆上木架，整条街都闻得到香味。
+        我们会停下来拍三张照片，再顺着海边的小路回家。
+        """)
+        progress.receive("渡船港靠岸，码头上海飘着薄雾。", isFinal: true)
+        progress.receive("镇上的面包店7:00开门。", isFinal: true)
+        progress.receive("电源把刚出炉的面包摆上木架，整条街都稳在到香味。", isFinal: true)
+        progress.receive("我们会停下来拍两张照片，再顺着海边的小路回家。", isFinal: true)
+
+        func contextualText(_ cue: Int) -> String {
+            let item = progress.cues[cue]
+            return progress.states[cue].contextual.sorted().map { String(item.text[item.wordRanges[$0]]) }.joined()
+        }
+        XCTAssertEqual(contextualText(0), "刚还")
+        XCTAssertEqual(contextualText(1), "点")
+        XCTAssertEqual(contextualText(2), "店员闻")
+        XCTAssertTrue(progress.states[0].changes.isEmpty)
+        XCTAssertTrue(progress.states[1].changes.isEmpty)
+        let uncertain = try XCTUnwrap(progress.states[2].changes.first)
+        XCTAssertEqual(uncertain.original, "得")
+        XCTAssertEqual(uncertain.spoken, "在")
+        XCTAssertTrue(uncertain.requiresReview)
+        XCTAssertEqual(progress.states[3].changes.map(\.original), ["三"])
+        XCTAssertEqual(progress.states[3].changes.map(\.spoken), ["两"])
+        XCTAssertTrue(progress.states[3].contextual.isEmpty)
+    }
+
+    func testMandarinContextRecoversAnAnchoredHomophoneAtTheEndOfACue() {
+        var progress = PromptProgress(script: "我们沿着岸边慢慢走，听见远处传来一声汽笛。\n镇上的面包店七点开门。")
+        progress.receive("我们沿着岸边慢慢走，听见远处传来一声气迪", isFinal: true)
+        XCTAssertEqual(progress.current, 1)
+        XCTAssertEqual(progress.states[0].contextual.count, 2)
+        XCTAssertTrue(progress.states[0].changes.isEmpty)
+        XCTAssertTrue(progress.events.contains {
+            if case .completed(cue: 0, matchedEnding: false) = $0 { return true }
+            return false
+        })
+    }
+
     func testSentenceEndingReviewRequiresIndependentTimedEvidenceFromTheSameOccurrence() throws {
         var progress = PromptProgress(script: "We will cover three simple steps. The first step is to check the recording.")
         func timing(_ words: [String], from start: Int) -> [PromptProgress.TimedText] {
