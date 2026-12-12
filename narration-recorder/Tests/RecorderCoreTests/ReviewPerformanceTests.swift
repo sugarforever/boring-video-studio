@@ -3,6 +3,14 @@ import XCTest
 @testable import RecorderCore
 
 final class ReviewPerformanceTests: XCTestCase {
+    func testInputMeterCanAnnounceStartupLevelsWithoutOverflow() {
+        for raw in [Float.nan, .infinity, -.infinity, -.greatestFiniteMagnitude, -200] {
+            XCTAssertEqual(Int(AudioEnergy.meterPower(raw)), -160)
+        }
+        XCTAssertEqual(AudioEnergy.meterPower(.greatestFiniteMagnitude), 0)
+        XCTAssertEqual(AudioEnergy.meterPower(-21.75), -21.75)
+    }
+
     func testReorderedPlaybackAndMissingMaterial() {
         let map = ReviewMap([
             .init(source: .init(startMs: 4000, endMs: 6000), playback: .init(startMs: 0, endMs: 2000)),

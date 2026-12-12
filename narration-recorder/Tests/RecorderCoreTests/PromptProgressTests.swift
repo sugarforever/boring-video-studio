@@ -2,6 +2,26 @@ import XCTest
 @testable import RecorderCore
 
 final class PromptProgressTests: XCTestCase {
+    func testMandarinRestartAfterNoisyTailSurvivesLongerSpeechUpdates() {
+        let first = "清晨的渡船刚靠岸，我在码头捡到一只蓝色的水杯"
+        let second = "管理员把水杯放进失物招领箱"
+        var base = PromptProgress(script: first + "。" + second + "。\n\n镇上的面包店七点开门。店员把刚出炉的面包摆上木架，整条街都闻得到香味。")
+        base.receive("清晨的渡船刚刚考", isFinal: true)
+        XCTAssertEqual(base.reachedWords(in: 0).count, 6)
+        for length in [5, 6, second.count] {
+            var progress = base
+            progress.receive("，" + first + "，" + second.prefix(length), isFinal: length == second.count)
+            XCTAssertEqual(progress.reachedWords(in: 0).count, progress.cues[0].wordRanges.count)
+            XCTAssertEqual(progress.reachedWords(in: 1).count, length)
+            XCTAssertEqual(progress.retakeCount, 1)
+            if length == second.count {
+                progress.receive("上的面包店，7:00开门，电源把刚出炉的面包摆上")
+                XCTAssertEqual(progress.current, 3)
+                XCTAssertEqual(progress.reachedWords(in: 0).count, progress.cues[0].wordRanges.count)
+            }
+        }
+    }
+
     func testReadingPositionRestoresTheInterruptedParagraph() {
         let first = "Morning runners cross the narrow bridge."
         let second = "Bright lanterns fill the crowded square."

@@ -11,6 +11,12 @@ public struct AudioEnergy: Sendable {
 
     public init() {}
 
+    /// A capture channel can report a finite value far below the meter floor at startup.
+    public static func meterPower(_ decibels: Float) -> Float {
+        guard decibels.isFinite else { return -160 }
+        return min(0, max(-160, decibels))
+    }
+
     public mutating func append(
         start: Double, rate: Double, frames: Int, channels: Int, sumSquares: (Range<Int>) -> Double
     ) {

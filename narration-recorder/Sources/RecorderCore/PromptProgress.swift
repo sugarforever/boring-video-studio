@@ -574,7 +574,10 @@ public struct PromptProgress: Sendable {
         var firstApproximate: (cue: Int, skipped: Int)?
         for (skipped, index) in pending.indices.enumerated() {
             let recovering = needsRecovery(skipping: skipped)
-            let firstCue = recovering ? current : current + 1
+            // A short unmatched tail from a previous packet can precede a clean
+            // restart. Check it before a later sentence can swallow the entire retry.
+            let checkRestart = skipped > 0 && offset >= 2 && !recovering
+            let firstCue = recovering || checkRestart ? current : current + 1
             guard firstCue < upperBound else { continue }
             let speech = pending[index...]
             var exact: [Int] = []
@@ -594,7 +597,8 @@ public struct PromptProgress: Sendable {
             }
             if exact.count == 1, let cue = exact.first {
                 if let firstApproximate, firstApproximate.cue < cue { return firstApproximate }
-                if !recovering, skipped > 0, editAnchor(in: words[current]) != nil { return nil }
+                if !recovering, skipped > 0, let edit = editAnchor(in: words[current]),
+                   cue != current || edit.skipped < skipped { return nil }
                 return (cue, skipped)
             }
             if exact.isEmpty, firstApproximate == nil {

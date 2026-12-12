@@ -516,7 +516,7 @@ private struct InputMeter: View {
     var body: some View {
         TimelineView(.periodic(from: .now, by: 0.1)) { frame in
             if let channel = session.outputs.compactMap({ $0.connection(with: .audio) }).first?.audioChannels.first {
-                let power = channel.averagePowerLevel.isFinite ? channel.averagePowerLevel : -160
+                let power = AudioEnergy.meterPower(channel.averagePowerLevel)
                 let quiet = power < -60
                 let silent = quiet && quietSince.map { frame.date.timeIntervalSince($0) >= 4 } == true
                 HStack(spacing: 3) {
