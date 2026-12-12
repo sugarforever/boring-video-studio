@@ -35,3 +35,9 @@ For edited deliveries, `timedTranscriptPath` retains the source recording clock.
 The default wait is 30 minutes. Use `--timeout` to choose another duration in seconds. To resume waiting for the same project, run `record --id <recordingId>` from the same folder. Callers can also use `open --request`, `status`, or `wait` individually. Recordings and script snapshots are saved under `narration/recordings/` in the project.
 
 See the [standalone recorder design](../docs/plans/2026-12-10-standalone-narration-recorder.md) for the architecture and plans for camera effects. The packaging script produces a local development build. Public distribution requires Developer ID signing and notarization.
+
+## Recorded regression suite
+
+Run `./scripts/regression/run.sh` from the recorder package on macOS 26 with Swift 6.2, Python 3.9+, FFmpeg and the English (US) and Mandarin (China) speech assets. The optional first argument overrides the fixture root at `~/Movies/Narration Recorder Fixtures`. The three directories Theater, Harbor and MiniMax each contain an immutable `original.wav` and `script.txt`. The recordings stay local. The checked-in SHA-256 manifest pins both files per case. To run on another Mac, copy the fixture root from the recording Mac.
+
+The runner uses a fresh temporary workspace and prints its path. It feeds the recorded audio through the app’s speech, alignment, edit and export code and re-transcribes the exported WAV. It checks source landmarks, exported samples, caption order and timestamps, including the English short retry. Inspect `recheck.txt` alongside `captions.jsonl` for recognition changes between macOS releases. This offline run does not measure microphone latency or UI timing.
