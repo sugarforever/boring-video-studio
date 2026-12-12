@@ -33,10 +33,39 @@ final class RecorderModel: ObservableObject {
                 ?? Locale(identifier: script.range(of: #"\p{Han}"#, options: .regularExpression) == nil ? "en-US" : "zh-CN")
         }
         let journal: SegmentJournal
+        let history = PromptAudioHistory()
     }
 
     let capture = MediaCapture()
-    @Published var draft = ""
+    @Published var draft = "" {
+        didSet { cachedDraft = nil }
+    }
+    private var cachedDraft: PromptProgress?
+    private var warmedLanguage: String?
+    @Published private(set) var preparingSpeech = false
+    private var warmup: Task<Void, Never>?
+    private var lastEdit: Task<Void, Error>?
+
+    var readingDraft: PromptProgress {
+        if let cachedDraft { return cachedDraft }
+        let progress = PromptProgress(script: draft)
+        cachedDraft = progress
+        return progress
+    }
+
+    func prewarmSpeech() {
+        guard !draft.isEmpty, !busy else { return }
+        let language = store?.request.locale ??
+            (draft.range(of: #"\p{Han}"#, options: .regularExpression) == nil ? "en-US" : "zh-CN")
+        guard language != warmedLanguage else { return }
+        warmedLanguage = language
+        warmup?.cancel()
+        preparingSpeech = true
+        warmup = Task(priority: .utility) { [weak self] in
+            try? await PromptSpeech.prewarm(locale: Locale(identifier: language))
+            if !Task.isCancelled { self?.preparingSpeech = false }
+        }
+    }
     @Published var editingScript = true
     @Published private var playbackChoices: [String: Bool] = [:]
     @Published private(set) var failedEditIDs: Set<String> = []
@@ -57,6 +86,7 @@ final class RecorderModel: ObservableObject {
     @Published private(set) var editingTakeIDs: Set<String> = []
     @Published private(set) var previewEdited = false
     @Published private(set) var player: AVPlayer?
+    private(set) var reviewMap = ReviewMap([])
     @Published private(set) var manifest: URL?
     @Published private(set) var alertText: String?
     @Published private(set) var previewBusy = false
@@ -75,7 +105,8 @@ final class RecorderModel: ObservableObject {
     private var endingReviewTask: Task<Void, Never>?
     private var promptAudioHistory: PromptAudioHistory?
     private var pendingEndingReviews: [PromptProgress.EndingReview] = []
-    private var confirmedPrompt: PromptProgress?
+    private var matcher: SpeechMatcher?
+    private var confirmedRetakeCount = 0
     private var latestPrompt: PromptProgress?
     private var stopWhenStarted = false
     @Published private var startedAt: Date?
@@ -286,7 +317,7 @@ final class RecorderModel: ObservableObject {
             let final = try current.makeTakeURL(id: id, mode: mode)
             let temporary = final.deletingLastPathComponent()
                 .appendingPathComponent("capture-\(UUID().uuidString)").appendingPathExtension(final.pathExtension)
-            let progress = PromptProgress(script: draft)
+            let progress = readingDraft
             let journal = SegmentJournal(directory: final.deletingLastPathComponent(), cues: progress.cues)
             let recording = ActiveTake(
                 id: id, store: current, mode: mode, script: draft, temporary: temporary, final: final, journal: journal
@@ -295,7 +326,8 @@ final class RecorderModel: ObservableObject {
             retakeNotice = nil
             confirmedRetakeNotice = nil
             promptProgress = progress.cues.isEmpty ? nil : progress
-            confirmedPrompt = promptProgress
+            matcher = SpeechMatcher(progress)
+            confirmedRetakeCount = 0
             latestPrompt = nil
             promptState = .preparing
             let audio = try await capture.start(mode: mode, to: temporary)
@@ -333,7 +365,7 @@ final class RecorderModel: ObservableObject {
             startedAt = Date()
             phase = .recording
             if let latestPrompt {
-                presentRetake(latestPrompt, isFinal: latestPrompt.retakeCount == confirmedPrompt?.retakeCount)
+                presentRetake(latestPrompt, isFinal: latestPrompt.retakeCount == confirmedRetakeCount)
                 showPrompt(latestPrompt)
             }
             persistPhase(.recording)
@@ -356,6 +388,7 @@ final class RecorderModel: ObservableObject {
             try refresh()
             phase = manifest != nil ? .submitted : .review
             if !listen { dismissPlayback(); return }
+            dismissPlayback()
             previewTake = take
             playVariant(edited: sendEdited)
         } catch { report(error) }
@@ -377,17 +410,19 @@ final class RecorderModel: ObservableObject {
         guard let store, let take = previewTake else { return }
         let edit = edited ? edits[take.id] : nil
         let url = store.directory.appendingPathComponent(edit?.media ?? take.media)
-        player?.pause()
+        if let available = edits[take.id] {
+            let folder = store.directory.appendingPathComponent(take.media).deletingLastPathComponent()
+            reviewMap = ReviewMap(timelineURL: folder.appendingPathComponent(available.selectedAnalysis.timelineName))
+        }
         previewEdited = edit != nil
         playbackChoices[take.id] = previewEdited
-        let next = AVPlayer(url: url)
-        player = next
-        next.play()
+        player = reviewPlayer(url: url, replacing: player, map: reviewMap, edited: previewEdited)
     }
 
     func dismissPlayback() {
         player?.pause()
         player = nil
+        reviewMap = ReviewMap([])
         previewTake = nil
         previewEdited = false
     }
@@ -544,7 +579,11 @@ final class RecorderModel: ObservableObject {
     }
 
     private func prepareEdit(for take: ActiveTake, job: PendingEdit, lease: EditLease, recovering: Bool) {
+        // Avoid competing encoders when a new take starts before the last export completes.
+        let prior = lastEdit
         let work = Task.detached(priority: .utility) {
+            await take.history.discardAudio()
+            _ = await prior?.result
             defer { withExtendedLifetime(lease) {} }
             var checkpoint = job
             do {
@@ -559,6 +598,7 @@ final class RecorderModel: ObservableObject {
                 throw error
             }
         }
+        lastEdit = work
         Task {
             defer {
                 editingTakeIDs.remove(take.id)
@@ -606,7 +646,13 @@ final class RecorderModel: ObservableObject {
             timeline = source
             analysis = .source
         }
-        let boundaries = try? await SourceAudioActivity.boundaries(at: take.final, durationMs: job.durationMs)
+        var boundaries: AcousticBoundaries?
+        if !recovering, job.hasSourceTiming, let summary = await take.history.completedEnergy() {
+            boundaries = summary.boundaries(durationMs: job.durationMs)
+        }
+        if boundaries == nil {
+            boundaries = try? await SourceAudioActivity.boundaries(at: take.final, durationMs: job.durationMs)
+        }
         timeline = timeline.verifyingSplices(with: boundaries)
         if let boundaries {
             if analysis == .live, timeline.needsParagraphReview,
@@ -618,6 +664,7 @@ final class RecorderModel: ObservableObject {
                 }
             }
             if take.locale.language.languageCode?.identifier == "zh",
+               !take.journal.matchesSingleReading(of: take.script, timeline: timeline),
                let recovered = try? await MandarinRetakeReview.apply(
                    to: timeline, original: take.final, script: take.script, locale: take.locale,
                    boundaries: boundaries, sidecarsAt: directory
@@ -628,7 +675,10 @@ final class RecorderModel: ObservableObject {
             let transcript = directory.appendingPathComponent(analysis.transcriptName)
             // Only source-clock transcripts can corroborate that brief
             // sounds at the edges are outside the spoken material.
-            let timedSpeech = timeline.timingVerified ? (try? SegmentJournal.speechSpans(at: transcript)) ?? [] : []
+            let timedSpeech: [PromptProgress.CaptureSpan]
+            if !timeline.timingVerified { timedSpeech = [] }
+            else if analysis == .live { timedSpeech = take.journal.cachedSpeech }
+            else { timedSpeech = (try? SegmentJournal.speechSpans(at: transcript)) ?? [] }
             timeline = timeline.shorteningPauses(with: boundaries, speech: timedSpeech)
         }
         let path = directory.appendingPathComponent(analysis.timelineName)
@@ -660,30 +710,31 @@ final class RecorderModel: ObservableObject {
     private static func reanalyzeSource(
         for take: ActiveTake, durationMs: Int, reviewingFile: Bool = false
     ) async throws -> SegmentTimeline {
-        var progress = PromptProgress(script: take.script)
+        let progress = await Task.detached(priority: .utility) { PromptProgress(script: take.script) }.value
+        let matcher = SpeechMatcher(progress)
         let journal = SegmentJournal(directory: take.final.deletingLastPathComponent(), cues: progress.cues, analysis: .source)
         let audio = try await PromptSpeech.sourceAudio(at: take.final)
         try await PromptSpeech.run(locale: take.locale, audio: audio, reviewingFile: reviewingFile) { update in
             guard case let .transcript(text, true, timing) = update else { return }
-            progress.receive(text, isFinal: true, timing: timing)
-            journal.append(text: text, timing: timing, events: progress.events)
+            let aligned = await matcher.receive(text, isFinal: true, timing: timing)
+            journal.append(text: text, timing: timing, events: aligned.events)
         }
         return try await journal.finish(durationMs: durationMs, sourceTiming: true)
     }
 
     private func startPrompt(audio: AsyncStream<AnalyzerInput>?, for take: ActiveTake) {
-        guard confirmedPrompt != nil, let audio else {
+        guard matcher != nil, let audio else {
             promptState = .unavailable
             return
         }
         let locale = take.locale
         let id = take.id
-        let history = PromptAudioHistory()
+        let history = take.history
         promptAudioHistory = history
         promptTask = Task.detached(priority: .userInitiated) { [weak self] in
             do {
                 try await PromptSpeech.run(locale: locale, audio: audio.map { await history.retain($0) }) { [weak self] update in
-                    self?.receivePrompt(update, takeID: id)
+                    await self?.receivePrompt(update, takeID: id)
                 }
             } catch {
                 guard !Task.isCancelled else { return }
@@ -692,16 +743,17 @@ final class RecorderModel: ObservableObject {
         }
     }
 
-    private func receivePrompt(_ update: PromptSpeech.Update, takeID: String) {
+    private func receivePrompt(_ update: PromptSpeech.Update, takeID: String) async {
         guard let take = activeTake, take.id == takeID,
               phase == .recording || phase == .paused || phase == .saving else { return }
         switch update {
         case .ready: promptState = .ready
         case let .transcript(text, isFinal, timing):
-            guard var progress = confirmedPrompt else { return }
-            progress.receive(text, isFinal: isFinal, timing: timing)
+            guard let matcher else { return }
+            let progress = await matcher.receive(text, isFinal: isFinal, timing: timing)
+            guard activeTake?.id == takeID, !Task.isCancelled else { return }
             if isFinal {
-                confirmedPrompt = progress
+                confirmedRetakeCount = progress.retakeCount
                 take.journal.append(text: text, timing: timing, events: progress.events)
             }
             latestPrompt = progress
@@ -727,7 +779,8 @@ final class RecorderModel: ObservableObject {
                 guard let audio = await history.audio(for: review.audio),
                       let transcript = try? await PromptSpeech.reviewEnding(locale: take.locale, audio: audio),
                       self.activeTake?.id == take.id, !Task.isCancelled,
-                      self.confirmedPrompt?.confirmEnding(review, with: transcript) == true
+                      await self.matcher?.confirm(review, transcript: transcript) == true,
+                      self.activeTake?.id == take.id, !Task.isCancelled
                 else { continue }
                 if self.latestPrompt?.confirmEnding(review, with: transcript) == true,
                    self.phase == .recording, let progress = self.latestPrompt {
@@ -754,14 +807,7 @@ final class RecorderModel: ObservableObject {
     }
 
     private func showPrompt(_ progress: PromptProgress) {
-        if promptProgress?.current != progress.current ||
-            promptProgress?.states != progress.states ||
-            promptProgress?.read != progress.read ||
-            promptProgress?.retakeCount != progress.retakeCount ||
-            promptProgress?.retakeCue != progress.retakeCue ||
-            promptProgress?.firstRetakeCueInUpdate != progress.firstRetakeCueInUpdate {
-            promptProgress = progress
-        }
+        promptProgress = progress
     }
 
     private func promptUnavailable(takeID: String) {
@@ -776,8 +822,25 @@ final class RecorderModel: ObservableObject {
         endingReviewTask = nil
         pendingEndingReviews.removeAll()
         promptAudioHistory = nil
-        confirmedPrompt = nil
+        matcher = nil
         latestPrompt = nil
         promptProgress = nil
+    }
+}
+
+/// A single consumer keeps provisional recognition separate from stable edits.
+private actor SpeechMatcher {
+    private var committed: PromptProgress
+    init(_ initial: PromptProgress) { committed = initial }
+
+    func receive(_ text: String, isFinal: Bool, timing: [PromptProgress.TimedText]) -> PromptProgress {
+        var next = committed
+        next.receive(text, isFinal: isFinal, timing: timing)
+        if isFinal { committed = next }
+        return next
+    }
+
+    func confirm(_ review: PromptProgress.EndingReview, transcript: [PromptProgress.TimedText]) -> Bool {
+        committed.confirmEnding(review, with: transcript)
     }
 }

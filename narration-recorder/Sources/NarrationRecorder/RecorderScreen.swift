@@ -57,6 +57,10 @@ struct RecorderScreen: View {
         .foregroundStyle(ink)
         .tint(signal)
         .onDisappear { model.windowDidClose() }
+        .task(id: model.draft) {
+            try? await Task.sleep(for: .milliseconds(350))
+            if !Task.isCancelled { model.prewarmSpeech() }
+        }
         .onChange(of: model.takes.count) { old, new in
             if new > old { hideTakes = false }
         }
@@ -160,6 +164,11 @@ struct RecorderScreen: View {
                             .help("Speech recognition is unavailable. Scroll to keep reading.")
                     }
                 } else if !model.busy {
+                    if model.preparingSpeech {
+                        ProgressView().controlSize(.mini)
+                            .help("Preparing on-device follow-along. You can record now.")
+                            .accessibilityLabel("Preparing follow-along")
+                    }
                     if !sidebarVisible {
                         if model.previewBusy {
                             ProgressView().controlSize(.small).accessibilityLabel("Starting camera")
@@ -210,7 +219,7 @@ struct RecorderScreen: View {
                             .accessibilityHidden(true)
                     }
                 } else {
-                    let progress = model.promptProgress ?? PromptProgress(script: model.draft)
+                    let progress = model.promptProgress ?? model.readingDraft
                     if progress.cues.isEmpty {
                         ScrollView {
                             Text(model.draft)
@@ -300,6 +309,8 @@ struct RecorderScreen: View {
                         .id(player)
                         .frame(height: 139)
                 }
+                JoinReview(player: player, map: model.reviewMap, edited: model.previewEdited)
+                    .id(take.id)
             } else if capture.previewing {
                 HStack {
                     sectionTitle("Camera")

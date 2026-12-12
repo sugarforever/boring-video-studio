@@ -176,7 +176,14 @@ final class SessionTests: XCTestCase {
         XCTAssertEqual(selection.timedTranscriptClock, "original")
         XCTAssertEqual(selection.playbackTranscript, "takes/first/playback-transcript.jsonl")
         let mapped = try Data(contentsOf: folder.appendingPathComponent("playback-transcript.jsonl"))
-        XCTAssertEqual(mapped, try timeline.playbackTranscript(from: source, durationMs: 120))
+        struct Packet: Decodable {
+            let text: String
+            let timing: [PromptProgress.TimedText]
+        }
+        let packet = try JSONDecoder().decode(Packet.self, from: mapped)
+        XCTAssertEqual(packet.text, "第一遍")
+        XCTAssertEqual(packet.timing.map(\.text), ["第一遍"])
+        XCTAssertEqual(packet.timing.compactMap(\.span), [.init(startMs: 5, endMs: 120)])
         XCTAssertEqual(try Data(contentsOf: folder.appendingPathComponent("transcript.jsonl")), source)
     }
 

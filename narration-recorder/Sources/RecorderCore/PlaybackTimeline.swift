@@ -79,3 +79,45 @@ extension SegmentTimeline {
         return result
     }
 }
+
+/// The same source instant can land earlier in an edited retake. Removed
+/// material maps to the closest surviving edge, preferring the next word.
+public struct ReviewMap: Sendable {
+    private let intervals: [PlaybackInterval]
+    public let joins: [Int]
+
+    public init(_ intervals: [PlaybackInterval]) {
+        self.intervals = intervals
+        joins = zip(intervals, intervals.dropFirst()).compactMap { left, right in
+            left.source.endMs == right.source.startMs ? nil : right.playback.startMs
+        }
+    }
+
+    public init(timelineURL: URL?) {
+        guard let timelineURL, let data = try? Data(contentsOf: timelineURL),
+              let timeline = try? JSONDecoder().decode(SegmentTimeline.self, from: data) else {
+            self.init([])
+            return
+        }
+        self.init(timeline.playbackIntervals)
+    }
+
+    public func convert(_ milliseconds: Int, toEdited: Bool) -> Int {
+        var closest = milliseconds
+        var distance = Int.max
+        for interval in intervals {
+            let from = toEdited ? interval.source : interval.playback
+            let to = toEdited ? interval.playback : interval.source
+            if from.startMs <= milliseconds, milliseconds < from.endMs {
+                return to.startMs + (milliseconds - from.startMs)
+            }
+            let ahead = milliseconds < from.startMs
+            let gap = ahead ? from.startMs - milliseconds : milliseconds - from.endMs
+            if gap < distance || (gap == distance && ahead) {
+                closest = ahead ? to.startMs : to.endMs
+                distance = gap
+            }
+        }
+        return closest
+    }
+}

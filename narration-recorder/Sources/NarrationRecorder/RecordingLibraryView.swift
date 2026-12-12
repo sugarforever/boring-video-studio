@@ -141,6 +141,7 @@ private struct RecordedProjectDetail: View {
     @State private var showOriginal = false
     @State private var playOriginal = false
     @State private var player: AVPlayer?
+    @State private var reviewMap = ReviewMap([])
 
     init(project: RecordedProject) {
         self.project = project
@@ -178,7 +179,12 @@ private struct RecordedProjectDetail: View {
         .onChange(of: take?.id) { stopPlayback() }
         .onChange(of: take?.mediaURL) { stopPlayback() }
         .onChange(of: take?.editedMediaURL) { stopPlayback() }
-        .onChange(of: playOriginal) { stopPlayback() }
+        .onChange(of: playOriginal) {
+            guard let take, let player else { return }
+            let url = playOriginal ? take.mediaURL : take.editedMediaURL
+            guard let url else { stopPlayback(); return }
+            self.player = reviewPlayer(url: url, replacing: player, map: reviewMap, edited: !playOriginal)
+        }
         .onDisappear { stopPlayback() }
     }
 
@@ -221,13 +227,14 @@ private struct RecordedProjectDetail: View {
                             .id(player)
                             .frame(height: 139)
                     }
+                    JoinReview(player: player, map: reviewMap, edited: edited)
+                        .id(take.id)
                 }
                 HStack(spacing: 8) {
                     if player == nil {
                         ToolbarButton(title: "Play", symbol: "play.fill") {
-                            let playback = AVPlayer(url: url)
-                            player = playback
-                            playback.play()
+                            reviewMap = ReviewMap(timelineURL: take.timelineURL)
+                            player = reviewPlayer(url: url, replacing: nil, map: reviewMap, edited: edited)
                         }
                     }
                     ToolbarButton(title: "Show Media File in Finder", symbol: "doc", iconOnly: true) {

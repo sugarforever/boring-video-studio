@@ -59,7 +59,7 @@ public struct EditedTake: Codable, Equatable, Sendable {
     private let analysis: EditAnalysis?
     fileprivate var hasPlaybackTranscript: Bool?
 
-    var selectedAnalysis: EditAnalysis { analysis ?? .live }
+    public var selectedAnalysis: EditAnalysis { analysis ?? .live }
 
     init(media: String, durationMs: Int, cutCount: Int, analysis: EditAnalysis) {
         self.media = media
@@ -611,7 +611,10 @@ extension SessionStore {
                 id: take.id, number: take.number ?? index + 1, mode: take.mode, durationMs: take.durationMs,
                 recordedAt: take.recordedAt ?? media.flatMap(Self.fileDate),
                 mediaURL: media, editedMediaURL: edit.map { directory.appendingPathComponent($0.media) },
-                editedDurationMs: edit?.durationMs, scriptURL: script.flatMap { try? Self.regularFile($0) }
+                editedDurationMs: edit?.durationMs,
+                timelineURL: edit.flatMap { value in
+                    folder.flatMap { try? Self.regularFile($0.appendingPathComponent(value.selectedAnalysis.timelineName)) }
+                }, scriptURL: script.flatMap { try? Self.regularFile($0) }
             )
         }
         return RecordedProject(

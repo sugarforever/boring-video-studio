@@ -33,11 +33,28 @@ enum PromptSpeech {
         case language, audioFormat, conversion, sourceAudio
     }
 
+    /// Prepare the same local model before capture. Recording never waits for this hint.
+    static func prewarm(locale: Locale) async throws {
+        if let supported = await DictationTranscriber.supportedLocale(equivalentTo: locale) {
+            try await prepare(dictation(supported))
+        } else if SpeechTranscriber.isAvailable,
+                  let supported = await SpeechTranscriber.supportedLocale(equivalentTo: locale) {
+            try await prepare(SpeechTranscriber(locale: supported, preset: .timeIndexedProgressiveTranscription))
+        }
+    }
+
+    private static func dictation(_ locale: Locale) -> DictationTranscriber {
+        DictationTranscriber(
+            locale: locale, contentHints: [], transcriptionOptions: [.punctuation],
+            reportingOptions: [.volatileResults, .frequentFinalization], attributeOptions: [.audioTimeRange]
+        )
+    }
+
     static func run<Audio: AsyncSequence & Sendable>(
         locale: Locale,
         audio: Audio,
         reviewingFile: Bool = false,
-        update: @escaping @MainActor @Sendable (Update) -> Void
+        update: @escaping @MainActor @Sendable (Update) async -> Void
     ) async throws where Audio.Element == AnalyzerInput {
         let speechLocale = SpeechTranscriber.isAvailable
             ? await SpeechTranscriber.supportedLocale(equivalentTo: locale) : nil
@@ -46,10 +63,7 @@ enum PromptSpeech {
             try await analyze(transcriber, audio: audio, update: update)
         } else if let supported = await DictationTranscriber.supportedLocale(equivalentTo: locale) {
             // Frequent finalization preserves restarts and gives the planner stable paragraph updates.
-            let transcriber = DictationTranscriber(
-                locale: supported, contentHints: [], transcriptionOptions: [.punctuation],
-                reportingOptions: [.volatileResults, .frequentFinalization], attributeOptions: [.audioTimeRange]
-            )
+            let transcriber = dictation(supported)
             try await analyze(transcriber, audio: audio, update: update)
         } else if let supported = speechLocale {
             let transcriber = SpeechTranscriber(locale: supported, preset: .timeIndexedProgressiveTranscription)
@@ -97,11 +111,8 @@ enum PromptSpeech {
         return buffer
     }
 
-    private static func analyze<Module: SpeechModule, Audio: AsyncSequence & Sendable>(
-        _ transcriber: Module,
-        audio: Audio,
-        update: @escaping @MainActor @Sendable (Update) -> Void
-    ) async throws where Module.Results.Element: RecognizedText, Audio.Element == AnalyzerInput {
+    @discardableResult
+    private static func prepare<Module: SpeechModule>(_ transcriber: Module) async throws -> (SpeechAnalyzer, AVAudioFormat) {
         if let assets = try await AssetInventory.assetInstallationRequest(supporting: [transcriber]) {
             try await assets.downloadAndInstall()
         }
@@ -112,6 +123,15 @@ enum PromptSpeech {
         let analyzer = SpeechAnalyzer(modules: [transcriber])
         try await analyzer.prepareToAnalyze(in: format)
         try Task.checkCancellation()
+        return (analyzer, format)
+    }
+
+    private static func analyze<Module: SpeechModule, Audio: AsyncSequence & Sendable>(
+        _ transcriber: Module,
+        audio: Audio,
+        update: @escaping @MainActor @Sendable (Update) async -> Void
+    ) async throws where Module.Results.Element: RecognizedText, Audio.Element == AnalyzerInput {
+        let (analyzer, format) = try await prepare(transcriber)
         let conversion = PromptAudioConversion(format: format)
         let input = audio.compactMap { try conversion.convert($0) }
 
@@ -267,9 +287,22 @@ actor PromptAudioHistory {
     }
 
     private var chunks: [Chunk] = []
+    private var energy = AudioEnergy()
+    private var usable = true
+
+    func discardAudio() {
+        chunks.removeAll()
+        first = 0
+    }
+
+    func completedEnergy() -> AudioEnergy? {
+        usable ? energy : nil
+    }
+
     private var first = 0
 
     func retain(_ input: AnalyzerInput) -> AnalyzerInput {
+        if usable { usable = SourceAudioActivity.append(input, to: &energy) }
         guard let start = input.bufferStartTime?.seconds, start.isFinite else { return input }
         let end = start + Double(input.buffer.frameLength) / input.buffer.format.sampleRate
         chunks.append(Chunk(input: input, start: start, end: end))

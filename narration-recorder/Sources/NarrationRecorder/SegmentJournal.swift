@@ -14,6 +14,30 @@ final class SegmentJournal: @unchecked Sendable {
     private var planner: SegmentTimeline.Planner
     private var transcript: FileHandle?
     private var failure: (any Error)?
+    private var finalText = ""
+    private var spans: [PromptProgress.CaptureSpan] = []
+    var cachedSpeech: [PromptProgress.CaptureSpan] { queue.sync { spans } }
+    private var allPacketsTimed = true
+
+    /// Only skip source recognition for an exact, complete single pass.
+    /// Any uncertain or repeated material still gets the independent file review.
+    func matchesSingleReading(of script: String, timeline: SegmentTimeline) -> Bool {
+        queue.sync {
+            guard allPacketsTimed, timeline.timingVerified, !finalText.isEmpty,
+                  timeline.segments.allSatisfy({ $0.completed && $0.retakes == 0 && $0.boundary != nil }) else {
+                return false
+            }
+            return finalText == script.filter { $0.isLetter || $0.isNumber }
+        }
+    }
+
+    private func cachePacket(_ text: String, timing: [PromptProgress.TimedText]) {
+        spans.append(contentsOf: Self.speechSpans(in: timing))
+        finalText.append(contentsOf: text.filter { $0.isLetter || $0.isNumber })
+        if timing.isEmpty || timing.contains(where: {
+            $0.span == nil && $0.text.contains { $0.isLetter || $0.isNumber }
+        }) { allPacketsTimed = false }
+    }
 
     init(directory: URL, cues: [PromptProgress.Cue], analysis: EditAnalysis = .live) {
         self.directory = directory
@@ -36,6 +60,7 @@ final class SegmentJournal: @unchecked Sendable {
                 planner.invalidateTiming()
                 return
             }
+            cachePacket(packet.text, timing: packet.timing)
             progress.receive(packet.text, isFinal: true, timing: packet.timing)
             _ = planner.consume(progress.events)
         }
@@ -50,6 +75,7 @@ final class SegmentJournal: @unchecked Sendable {
                     try Data().write(to: path, options: .withoutOverwriting)
                     self.transcript = try FileHandle(forWritingTo: path)
                 }
+                self.cachePacket(text, timing: timing)
                 var packet = try JSONEncoder().encode(TranscriptPacket(text: text, timing: timing))
                 packet.append(10)
                 try self.transcript?.write(contentsOf: packet)
@@ -87,12 +113,16 @@ final class SegmentJournal: @unchecked Sendable {
         let decoder = JSONDecoder()
         return try text.split(separator: "\n").flatMap { line in
             let packet = try decoder.decode(TranscriptPacket.self, from: Data(line.utf8))
-            return packet.timing.compactMap { run -> PromptProgress.CaptureSpan? in
-                guard run.text.contains(where: { $0.isLetter || $0.isNumber }),
-                      let span = run.span, span.startMs >= 0, span.endMs > span.startMs
-                else { return nil }
-                return span
-            }
+            return speechSpans(in: packet.timing)
+        }
+    }
+
+    private static func speechSpans(in timing: [PromptProgress.TimedText]) -> [PromptProgress.CaptureSpan] {
+        timing.compactMap { run in
+            guard run.text.contains(where: { $0.isLetter || $0.isNumber }),
+                  let span = run.span, span.startMs >= 0, span.endMs > span.startMs
+            else { return nil }
+            return span
         }
     }
 
