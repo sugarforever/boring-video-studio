@@ -2,14 +2,14 @@ import Foundation
 import RecorderCore
 
 enum MandarinRetakeReview {
-    private struct Packet: Encodable, Sendable {
+    private struct Packet: Codable, Sendable {
         let text: String
         let timing: [PromptProgress.TimedText]
     }
 
     static func apply(
         to live: SegmentTimeline, original: URL, script: String, locale: Locale,
-        boundaries: AcousticBoundaries, sidecarsAt directory: URL
+        boundaries: AcousticBoundaries, sidecarsAt directory: URL, liveTimingVerified: Bool
     ) async throws -> SegmentTimeline {
         var source = original
         let pcm = directory.appendingPathComponent("speech-\(UUID().uuidString).wav")
@@ -18,8 +18,21 @@ enum MandarinRetakeReview {
            (try? await RecordedSpeechPCM.write(from: original, to: pcm)) != nil {
             source = pcm
         }
-        let packets = try await transcribe(source, locale: locale)
+        var packets = try await transcribe(source, locale: locale)
         let progress = PromptProgress(script: script)
+        let journal = directory.appendingPathComponent(EditAnalysis.live.transcriptName)
+        if liveTimingVerified, let data = try? Data(contentsOf: journal),
+           let livePackets = try? data.split(separator: 10).map({ try JSONDecoder().decode(Packet.self, from: $0) }) {
+            let reconciled = MandarinReviewConsensus.reconcile(
+                source: packets.flatMap(\.timing), live: livePackets.flatMap(\.timing), prompt: progress
+            )
+            var offset = 0
+            packets = packets.map { packet in
+                let runs = Array(reconciled[offset..<(offset + packet.timing.count)])
+                offset += runs.count
+                return runs == packet.timing ? packet : Packet(text: runs.map(\.text).joined(), timing: runs)
+            }
+        }
         let evidence = progress.mandarinRetakeEvidence(in: packets.flatMap(\.timing))
         var reviewed = live.incorporatingMandarinRetakes(evidence.retakes, boundaries: boundaries)
         var checks: [Packet] = []

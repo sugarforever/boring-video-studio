@@ -344,6 +344,27 @@ final class SegmentTimelineTests: XCTestCase {
         XCTAssertTrue(repeatedScript.mandarinRetakeEvidence(in: first + repeatRead).retakes.isEmpty)
     }
 
+    func testReviewReconcilesRepeatedEndingAcrossRecognitionPasses() {
+        let prompt = PromptProgress(script: "雨刚停，我沿着路灯一路走到街角的小剧场。")
+        let abandoned = timedHan("鱼缸停我沿着路灯一路走到", at: 1000)
+        let live = abandoned + timedHan("鱼缸停我沿着路灯一路走到街角的小剧场", at: 4000)
+            + timedHan("与钢琴我沿着路灯一路走到街角的小剧场", at: 8000)
+        let source = abandoned + timedHan("雨缸停我沿着路灯一路走到街角的小区场", at: 4050)
+            + timedHan("与钢琴我沿着路灯一路走到街角的小区场", at: 8050)
+        XCTAssertTrue(prompt.mandarinRetakeEvidence(in: source).retakes.isEmpty)
+        let result = MandarinReviewConsensus.reconcile(source: source, live: live, prompt: prompt)
+        XCTAssertEqual(result.map(\.span), source.map(\.span))
+        XCTAssertEqual(prompt.mandarinRetakeEvidence(in: result).retakes.count, 2)
+        XCTAssertEqual(result.filter { $0.text == "剧" }.count, 2)
+
+        for uncertain in [timedHan("我沿着路灯一路走到街角的小区场", at: 12000),
+                          timedHan("与钢琴我沿着路灯一路走到街角的大区场", at: 8050),
+                          timedHan("与钢琴我沿着路灯一路走到街角的小三场", at: 8050)] {
+            XCTAssertEqual(MandarinReviewConsensus.reconcile(source: uncertain, live: live, prompt: prompt), uncertain)
+        }
+        XCTAssertEqual(MandarinReviewConsensus.reconcile(source: source, live: [], prompt: prompt), source)
+    }
+
     func testMandarinReviewCutsAbandonedPrefixAndEarlierCompleteReading() {
         let prompt = PromptProgress(script: "雨刚停，我沿着路灯一路走到街角的小剧场。")
         let abandoned = timedHan("鱼缸停我沿着路灯一路走到", at: 1000)

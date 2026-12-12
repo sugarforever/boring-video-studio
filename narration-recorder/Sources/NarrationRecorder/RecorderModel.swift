@@ -673,7 +673,7 @@ final class RecorderModel: ObservableObject {
                !take.journal.matchesSingleReading(of: take.script, timeline: timeline),
                let recovered = try? await MandarinRetakeReview.apply(
                    to: timeline, original: take.final, script: take.script, locale: take.locale,
-                   boundaries: boundaries, sidecarsAt: directory
+                   boundaries: boundaries, sidecarsAt: directory, liveTimingVerified: live.timingVerified
                ), recovered.retained != timeline.retained {
                 timeline = recovered
                 analysis = .source
