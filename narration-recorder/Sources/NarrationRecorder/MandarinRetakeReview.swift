@@ -28,7 +28,7 @@ enum MandarinRetakeReview {
             guard let detail = try? await transcribe(source, locale: locale, window: window.audio),
                   let retake = progress.confirmMandarinRetake(window, in: detail.flatMap(\.timing)) else { continue }
             let combined = reviewed.incorporatingMandarinRetakes([retake], boundaries: boundaries)
-            if combined.appliedCutCount > reviewed.appliedCutCount {
+            if combined.retained != reviewed.retained {
                 checks.append(contentsOf: detail)
                 reviewed = combined
             }
@@ -36,7 +36,7 @@ enum MandarinRetakeReview {
         if !checks.isEmpty {
             try write(checks, to: directory.appendingPathComponent("source-retake-checks.jsonl"))
         }
-        guard reviewed.appliedCutCount > live.appliedCutCount else { return live }
+        guard reviewed.retained != live.retained else { return live }
         try write(packets, to: directory.appendingPathComponent(EditAnalysis.source.transcriptName))
         return reviewed
     }

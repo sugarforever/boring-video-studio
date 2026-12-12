@@ -28,6 +28,8 @@ The command accepts TXT, Markdown, SRT, and VTT. It uses the current directory a
 
 After capture finishes, interrupted edits resume on relaunch or when reopening the request. A failed edit leaves the original available. Use the retry arrow in Takes to run it again.
 
+For edited deliveries, `timedTranscriptPath` retains the source recording clock. When verified speech timing is available, `playbackTranscriptPath` identifies a second JSONL transcript in playback order, with milliseconds relative to `mediaPath`. The timeline’s `playbackMap` pairs each retained source interval with its playback interval. Each paragraph’s `readings` records the cue coverage, interruption point and decision for each historical retake. Older deliveries may omit these fields.
+
 The default wait is 30 minutes. Use `--timeout` to choose another duration in seconds. To resume waiting for the same project, run `record --id <recordingId>` from the same folder. Callers can also use `open --request`, `status`, or `wait` individually. Recordings and script snapshots are saved under `narration/recordings/` in the project.
 
 See the [standalone recorder design](../docs/plans/2026-12-10-standalone-narration-recorder.md) for the architecture and plans for camera effects. The packaging script produces a local development build. Public distribution requires Developer ID signing and notarization.

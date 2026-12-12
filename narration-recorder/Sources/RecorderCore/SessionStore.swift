@@ -57,6 +57,7 @@ public struct EditedTake: Codable, Equatable, Sendable {
     public let durationMs: Int
     public let cutCount: Int
     private let analysis: EditAnalysis?
+    fileprivate var hasPlaybackTranscript: Bool?
 
     var selectedAnalysis: EditAnalysis { analysis ?? .live }
 
@@ -80,6 +81,8 @@ public struct HandoffManifest: Codable, Sendable {
         public let originalMedia: String?
         public let editTimeline: String?
         public let timedTranscript: String?
+        public let timedTranscriptClock: String?
+        public let playbackTranscript: String?
     }
 
     public let schemaVersion: Int
@@ -311,7 +314,18 @@ public struct SessionStore: Sendable {
             else { throw RecorderError.invalidPath(file.path) }
             try Self.requireNonemptyFile(at: file)
             try Self.requireNonemptyFile(at: folder.appendingPathComponent(analysis.timelineName))
-            let edit = EditedTake(media: "takes/\(id)/\(name)", durationMs: durationMs, cutCount: cutCount, analysis: analysis)
+            guard try Self.itemType(at: folder.appendingPathComponent("edit.json")) == nil else {
+                throw RecorderError.invalidTake("This edit has already been published.")
+            }
+            var edit = EditedTake(media: "takes/\(id)/\(name)", durationMs: durationMs, cutCount: cutCount, analysis: analysis)
+            let transcript = folder.appendingPathComponent(analysis.transcriptName)
+            if let timeline = try? Self.decode(SegmentTimeline.self, at: folder.appendingPathComponent(analysis.timelineName)),
+               timeline.timingVerified, let source = try? Self.regularFile(transcript),
+               let content = try? Data(contentsOf: source),
+               let mapped = try? timeline.playbackTranscript(from: content, durationMs: durationMs), !mapped.isEmpty {
+                try mapped.write(to: folder.appendingPathComponent("playback-transcript.jsonl"), options: .atomic)
+                edit.hasPlaybackTranscript = true
+            }
             try Self.writeOnce(Self.encode(edit), to: folder.appendingPathComponent("edit.json"))
             try? FileManager.default.removeItem(at: folder.appendingPathComponent("edit-job.json"))
         }
@@ -381,6 +395,9 @@ public struct SessionStore: Sendable {
         }
         let analysis = edited?.selectedAnalysis ?? .live
         let transcript = folder.appendingPathComponent(analysis.transcriptName)
+        if edited?.hasPlaybackTranscript == true {
+            try Self.requireNonemptyFile(at: folder.appendingPathComponent("playback-transcript.jsonl"))
+        }
         return HandoffManifest.Selection(
             cardId: "whole", takeId: take.id, script: "takes/\(take.id)/script.txt",
             media: edited?.media ?? take.media, mediaType: take.mode.mediaType, tracks: take.mode.tracks,
@@ -388,7 +405,9 @@ public struct SessionStore: Sendable {
             originalMedia: edited == nil ? nil : take.media,
             editTimeline: edited.map { _ in "takes/\(take.id)/\(analysis.timelineName)" },
             timedTranscript: edited != nil && (try? Self.requireNonemptyFile(at: transcript)) != nil
-                ? "takes/\(take.id)/\(analysis.transcriptName)" : nil
+                ? "takes/\(take.id)/\(analysis.transcriptName)" : nil,
+            timedTranscriptClock: edited?.hasPlaybackTranscript == true ? "original" : nil,
+            playbackTranscript: edited?.hasPlaybackTranscript == true ? "takes/\(take.id)/playback-transcript.jsonl" : nil
         )
     }
 

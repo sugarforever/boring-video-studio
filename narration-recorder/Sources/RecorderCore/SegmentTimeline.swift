@@ -7,6 +7,23 @@ public struct SegmentTimeline: Codable, Sendable {
         public fileprivate(set) var renditions: [PromptProgress.CaptureSpan]
     }
 
+    /// Evidence is kept even when the audio is left in place for manual review.
+    public struct Reading: Codable, Sendable {
+        public enum Decision: String, Codable, Sendable {
+            case original, incomplete, unverifiedOpening, missingTiming, unsafeSplice
+            case selected, superseded, conflict, sourceConfirmed
+        }
+        public let number: Int
+        public let firstCue: Int
+        public let lastCue: Int
+        public let interruptedCue: Int?
+        public let wholeParagraph: Bool
+        public let verifiedOpening: Bool
+        public let matchedEnding: Bool
+        public let source: [PromptProgress.CaptureSpan]
+        public fileprivate(set) var decision: Decision
+    }
+
     public struct Segment: Codable, Sendable {
         public let script: String
         public fileprivate(set) var boundary: PromptProgress.CaptureSpan?
@@ -15,13 +32,31 @@ public struct SegmentTimeline: Codable, Sendable {
         public fileprivate(set) var completed = false
         public fileprivate(set) var replacement: Replacement?
         public fileprivate(set) var sentenceReplacements: [Replacement]?
+        public fileprivate(set) var readings: [Reading]?
         fileprivate var latestWholeParagraphRetakeStartMs: Int?
+
+        fileprivate mutating func record(
+            from first: Int, through last: Int, interrupted: Int?, wholeParagraph: Bool,
+            verifiedOpening: Bool, matchedEnding: Bool, source: [PromptProgress.CaptureSpan], decision: Reading.Decision
+        ) {
+            if readings == nil { readings = [] }
+            if decision == .selected, let previous = readings?.lastIndex(where: {
+                $0.firstCue == first && $0.wholeParagraph == wholeParagraph && $0.decision == .selected
+            }) {
+                readings?[previous].decision = .superseded
+            }
+            let number = (readings?.count ?? 0) + 1
+            readings?.append(Reading(number: number, firstCue: first, lastCue: last, interruptedCue: interrupted,
+                                     wholeParagraph: wholeParagraph, verifiedOpening: verifiedOpening,
+                                     matchedEnding: matchedEnding, source: source, decision: decision))
+        }
     }
 
     private struct Attempt {
         var start: Int?
         var end: Int?
         var changed = false
+        var interrupted = false
         var cuts: [PromptProgress.CaptureSpan] = []
     }
 
@@ -29,7 +64,10 @@ public struct SegmentTimeline: Codable, Sendable {
     public private(set) var segments: [Segment]
     public private(set) var timingVerified: Bool
     public private(set) var durationMs: Int?
-    public private(set) var retained: [PromptProgress.CaptureSpan] = []
+    public private(set) var retained: [PromptProgress.CaptureSpan] = [] {
+        didSet { playbackMap = playbackIntervals }
+    }
+    public private(set) var playbackMap: [PlaybackInterval]?
     public private(set) var pauseCuts: [PromptProgress.CaptureSpan]?
 
     public var proposedCuts: [PromptProgress.CaptureSpan] {
@@ -70,6 +108,7 @@ public struct SegmentTimeline: Codable, Sendable {
 
         private let paragraphForCue: [Int]
         private let firstCue: Set<Int>
+        private let paragraphStarts: [Int]
         private let lastCue: Set<Int>
         private var attempts: [Int: Attempt] = [:]
         private var paragraphs: [Int: ParagraphAttempt] = [:]
@@ -77,6 +116,7 @@ public struct SegmentTimeline: Codable, Sendable {
         private var historical: Int?
         private var historicalSentence: Int?
         private var verifiedHistoricalOpening = true
+        private var detour: (start: Int, last: Int, interrupted: Int)?
         private var originalSentences: [Int: PromptProgress.CaptureSpan] = [:]
         private var sentenceReplacements: [Int: Replacement] = [:]
 
@@ -97,6 +137,7 @@ public struct SegmentTimeline: Codable, Sendable {
             if !cues.isEmpty { endings.insert(cues.count - 1) }
             self.paragraphForCue = paragraphForCue
             firstCue = beginnings
+            paragraphStarts = beginnings.sorted()
             lastCue = endings
             timeline = SegmentTimeline(
                 schemaVersion: 2, segments: paragraphs.map { Segment(script: $0.joined(separator: " ")) },
@@ -129,6 +170,7 @@ public struct SegmentTimeline: Codable, Sendable {
                     verifiedHistoricalOpening = verifiedOpening
                     checkpoint = true
                 case let .abandonedHistoricalRetake(cue):
+                    recordAbandonedDetour()
                     if historicalSentence == cue {
                         attempts.removeValue(forKey: cue)
                         historicalSentence = nil
@@ -150,6 +192,7 @@ public struct SegmentTimeline: Codable, Sendable {
 
         private mutating func match(cue: Int, word: Int, startMs: Int?, endMs: Int?) {
             let segment = paragraphForCue[cue]
+            if detour != nil { detour?.last = cue }
             if word == 0 {
                 if historical == segment, verifiedHistoricalOpening, firstCue.contains(cue) {
                     timeline.segments[segment].latestWholeParagraphRetakeStartMs = startMs
@@ -177,6 +220,13 @@ public struct SegmentTimeline: Codable, Sendable {
             let segment = paragraphForCue[cue]
             timeline.segments[segment].retakes += 1
             let old = attempts[cue]
+            if let start = old?.start, let end = old?.end, start < end {
+                timeline.segments[segment].record(
+                    from: cue, through: cue, interrupted: nil, wholeParagraph: false,
+                    verifiedOpening: true, matchedEnding: false, source: [.init(startMs: start, endMs: end)],
+                    decision: .incomplete
+                )
+            }
             if abandoned, let old, !old.changed, let start = old.start, let end = old.end,
                let cut = Self.cut(start: start, end: end, restart: restart) {
                 attempts[cue] = Attempt(start: restart?.startMs, cuts: old.cuts + [cut])
@@ -198,11 +248,13 @@ public struct SegmentTimeline: Codable, Sendable {
 
         private mutating func startHistoricalRetake(cue: Int, interrupted: Int, wholeParagraph: Bool) {
             let target = paragraphForCue[cue]
+            detour = (cue, cue, interrupted)
             if paragraphForCue.indices.contains(interrupted) {
                 let source = paragraphForCue[interrupted]
                 paragraphs[source]?.split(before: interrupted)
                 // A local retry after the interruption must not use a cut spanning the detour.
                 attempts[interrupted]?.changed = true
+                attempts[interrupted]?.interrupted = true
             }
             timeline.segments[target].retakes += 1
             if wholeParagraph {
@@ -214,6 +266,25 @@ public struct SegmentTimeline: Codable, Sendable {
                 attempts.removeValue(forKey: cue)
                 historicalSentence = cue
             }
+        }
+
+        private mutating func recordAbandonedDetour() {
+            guard let detour else { return }
+            let segment = paragraphForCue[detour.start]
+            var spans = paragraphs[segment]?.finished() ?? []
+            if historicalSentence != nil {
+                if let attempt = attempts[detour.start], let start = attempt.start, let end = attempt.end, start < end {
+                    spans = [.init(startMs: start, endMs: end)]
+                } else {
+                    spans = []
+                }
+            }
+            timeline.segments[segment].record(
+                from: detour.start, through: detour.last, interrupted: detour.interrupted,
+                wholeParagraph: historicalSentence == nil, verifiedOpening: verifiedHistoricalOpening,
+                matchedEnding: false, source: spans, decision: .incomplete
+            )
+            self.detour = nil
         }
 
         private mutating func clearAttempts(for segment: Int) {
@@ -230,7 +301,7 @@ public struct SegmentTimeline: Codable, Sendable {
                 timeline.segments[segment].cuts.append(contentsOf: attempt.cuts)
             }
             let span: PromptProgress.CaptureSpan?
-            if matchedEnding, let attempt, !attempt.changed,
+            if matchedEnding, let attempt, !attempt.interrupted,
                let start = attempt.start, let end = attempt.end, start >= 0, end > start {
                 span = .init(startMs: start, endMs: end)
             } else {
@@ -239,14 +310,23 @@ public struct SegmentTimeline: Codable, Sendable {
             if historicalSentence == cue {
                 historicalSentence = nil
                 defer { verifiedHistoricalOpening = true }
+                var decision: Reading.Decision = verifiedHistoricalOpening ? .missingTiming : .unverifiedOpening
+                if !matchedEnding { decision = .incomplete }
                 if verifiedHistoricalOpening, let original = originalSentences[cue], let span,
                    span.startMs >= (sentenceReplacements[cue]?.renditions.last?.endMs ?? original.endMs) {
                     var replacement = sentenceReplacements[cue] ?? Replacement(original: [original], renditions: [])
                     replacement.renditions.append(span)
+                    decision = .selected
                     sentenceReplacements[cue] = replacement
                     timeline.segments[segment].sentenceReplacements = sentenceReplacements.keys.sorted()
                         .filter { paragraphForCue[$0] == segment }.compactMap { sentenceReplacements[$0] }
                 }
+                timeline.segments[segment].record(
+                    from: cue, through: cue, interrupted: detour?.interrupted, wholeParagraph: false,
+                    verifiedOpening: verifiedHistoricalOpening, matchedEnding: matchedEnding,
+                    source: span.map { [$0] } ?? [], decision: decision
+                )
+                detour = nil
                 return true
             }
             if historical == nil, originalSentences[cue] == nil { originalSentences[cue] = span }
@@ -259,8 +339,12 @@ public struct SegmentTimeline: Codable, Sendable {
             guard lastCue.contains(cue) else { return false }
             timeline.segments[segment].completed = true
             let paragraph = paragraphs.removeValue(forKey: segment)
+            let first = detour?.start ?? paragraphStarts[segment]
+            let spans = paragraph?.finished() ?? []
             if historical == segment {
                 historical = nil
+                var decision: Reading.Decision = verifiedHistoricalOpening ? .missingTiming : .unverifiedOpening
+                if !matchedEnding { decision = .incomplete }
                 defer { verifiedHistoricalOpening = true }
                 if verifiedHistoricalOpening, let original = originals[segment], let paragraph, paragraph.nextCue == cue + 1,
                    let ranges = paragraph.finished(), ranges.count == 1, let rendition = ranges.first,
@@ -269,9 +353,21 @@ public struct SegmentTimeline: Codable, Sendable {
                     var replacement = timeline.segments[segment].replacement ?? Replacement(original: original, renditions: [])
                     replacement.renditions.append(rendition)
                     timeline.segments[segment].replacement = replacement
+                    decision = .selected
                 }
-            } else if originals[segment] == nil, let paragraph, paragraph.nextCue == cue + 1 {
-                originals[segment] = paragraph.finished()
+                timeline.segments[segment].record(
+                    from: first, through: cue, interrupted: detour?.interrupted, wholeParagraph: true,
+                    verifiedOpening: verifiedHistoricalOpening, matchedEnding: matchedEnding,
+                    source: spans, decision: decision
+                )
+                detour = nil
+            } else if originals[segment] == nil {
+                if let paragraph, paragraph.nextCue == cue + 1 { originals[segment] = paragraph.finished() }
+                timeline.segments[segment].record(
+                    from: first, through: cue, interrupted: nil, wholeParagraph: true,
+                    verifiedOpening: paragraph?.start != nil, matchedEnding: matchedEnding,
+                    source: spans, decision: originals[segment] == nil ? .missingTiming : .original
+                )
             }
             return true
         }
@@ -291,6 +387,7 @@ public struct SegmentTimeline: Codable, Sendable {
         }
 
         public mutating func finish(durationMs: Int) -> SegmentTimeline {
+            recordAbandonedDetour()
             timeline.durationMs = durationMs
             if timeline.segments.contains(where: { ($0.boundary?.endMs ?? 0) > durationMs + 50 }) {
                 invalidateTiming()
@@ -336,7 +433,22 @@ extension SegmentTimeline {
             var candidate = result
             candidate.segments[index].replacement = replacement
             candidate.retained = candidate.retainedSpans()
-            if candidate.appliedCutCount > result.appliedCutCount { result = candidate }
+            // Do not accept a replacement if its ranges conflict with an
+            // existing decision, even if the resulting gap count increases.
+            let previousClaims = result.segments.flatMap { segment in
+                ([segment.replacement].compactMap { $0 } + (segment.sentenceReplacements ?? []))
+                    .flatMap { $0.original + $0.renditions }
+            }
+            let overlapsClaim = (replacement.original + replacement.renditions).contains { span in
+                previousClaims.contains { $0.startMs < span.endMs && span.startMs < $0.endMs }
+            }
+            if !overlapsClaim, candidate.retained != result.retained,
+               candidate.retained.contains(where: { $0.startMs >= rendition.startMs && $0.endMs <= rendition.endMs }) {
+                if let id = candidate.segments[index].readings?.lastIndex(where: { $0.wholeParagraph && $0.interruptedCue != nil }) {
+                    candidate.segments[index].readings?[id].decision = .sourceConfirmed
+                }
+                result = candidate
+            }
         }
         return result
     }
@@ -367,14 +479,13 @@ extension SegmentTimeline {
             result.segments[retake.paragraph].cuts.append(cut)
         }
         result.retained = result.retainedSpans()
-        return result.appliedCutCount > appliedCutCount ? result : self
+        return result.retained != retained ? result : self
     }
 
     public func verifyingSplices(with boundaries: AcousticBoundaries?) -> SegmentTimeline {
-        guard timingVerified, appliedCutCount > 0 else { return self }
         var result = self
         func verified(_ replacement: Replacement) -> Replacement? {
-            guard let boundaries else { return nil }
+            guard timingVerified, let boundaries else { return nil }
             let original = replacement.original.compactMap(boundaries.retainedSpeech)
             let renditions = replacement.renditions.compactMap(boundaries.retainedSpeech)
             guard original.count == replacement.original.count,
@@ -386,8 +497,36 @@ extension SegmentTimeline {
             result.segments[index].cuts = segment.cuts.compactMap { boundaries?.removedSpeech($0) }
             result.segments[index].replacement = segment.replacement.flatMap(verified)
             result.segments[index].sentenceReplacements = segment.sentenceReplacements?.compactMap(verified)
+            for (id, reading) in (segment.readings ?? []).enumerated() where reading.decision == .selected {
+                let survives: Bool
+                if reading.wholeParagraph {
+                    survives = result.segments[index].replacement != nil
+                } else {
+                    survives = segment.replacement == nil && (segment.sentenceReplacements ?? []).contains {
+                        $0.renditions.last == reading.source.first && verified($0) != nil
+                    }
+                }
+                if !survives {
+                    result.segments[index].readings?[id].decision = timingVerified ? .unsafeSplice : .missingTiming
+                }
+            }
         }
         result.retained = result.retainedSpans()
+        for index in result.segments.indices {
+            let segment = result.segments[index]
+            for (id, reading) in (segment.readings ?? []).enumerated() where reading.decision == .selected {
+                guard let source = reading.source.first else { continue }
+                let selected = segment.replacement.map { [$0] } ?? segment.sentenceReplacements ?? []
+                let displaced = selected.contains { replacement in
+                    guard let next = replacement.renditions.last,
+                          next.startMs < source.endMs, source.startMs < next.endMs else { return false }
+                    return !replacement.original.contains { original in
+                        result.retained.contains { $0.startMs < original.endMs && original.startMs < $0.endMs }
+                    }
+                }
+                if !displaced { result.segments[index].readings?[id].decision = .conflict }
+            }
+        }
         return result
     }
 

@@ -186,6 +186,7 @@ final class SegmentTimelineTests: XCTestCase {
         let timeline = planner.finish(durationMs: 5000)
         XCTAssertEqual(progress.read, [0, 1, 2])
         XCTAssertNil(timeline.segments[0].replacement)
+        XCTAssertEqual(timeline.segments[0].readings?.last?.decision, .incomplete)
         XCTAssertEqual(timeline.segments[1].replacement?.renditions.first?.startMs, 3600)
         XCTAssertTrue(timeline.retained.contains { $0.startMs <= 2800 && $0.endMs >= 3300 })
     }
@@ -265,6 +266,24 @@ final class SegmentTimelineTests: XCTestCase {
         XCTAssertEqual(result.retained, [.init(startMs: 0, endMs: 375), .init(startMs: 3105, endMs: 5300)])
         let unsafe = AcousticBoundaries(quiet: [], durationMs: 5300)
         XCTAssertEqual(live.incorporatingMandarinRetakes(retakes, boundaries: unsafe).retained, live.retained)
+    }
+
+    func testAdjacentMandarinCutsCanExtendAnExistingGap() throws {
+        let prompt = PromptProgress(script: "清晨的渡船刚靠岸。")
+        var planner = SegmentTimeline.Planner(cues: prompt.cues)
+        let live = planner.finish(durationMs: 6500)
+        let transcript = [500, 2500, 4500].flatMap { timedHan("清晨的渡船刚靠岸", at: $0) }
+        let retakes = prompt.mandarinRetakeEvidence(in: transcript).retakes
+        XCTAssertEqual(retakes.count, 2)
+        let quiet = AcousticBoundaries(quiet: [
+            .init(startMs: 0, endMs: 500), .init(startMs: 1700, endMs: 2500),
+            .init(startMs: 3700, endMs: 4500), .init(startMs: 5700, endMs: 6500)
+        ], durationMs: 6500)
+        let first = live.incorporatingMandarinRetakes([try XCTUnwrap(retakes.first)], boundaries: quiet)
+        let both = first.incorporatingMandarinRetakes([try XCTUnwrap(retakes.last)], boundaries: quiet)
+        XCTAssertEqual(first.appliedCutCount, both.appliedCutCount)
+        XCTAssertEqual(both.proposedCuts.count, 2)
+        XCTAssertEqual(both.retained.last?.startMs, 4455)
     }
 
     func testMandarinReviewPreservesChangedWordingAndInterveningSpeech() {
@@ -392,6 +411,81 @@ final class SegmentTimelineTests: XCTestCase {
         let quiet = AcousticBoundaries(quiet: [.init(startMs: 1300, endMs: 1500)], durationMs: 2300)
         let verified = proposed.verifyingSplices(with: quiet)
         XCTAssertEqual(verified.retained, [.init(startMs: 0, endMs: 2300)])
+    }
+
+    func testChineseCrossParagraphRetakeExportsLatestVersionAndBothHalvesOfInterruptedParagraph() async throws {
+        let first = "清晨的渡船刚靠岸，我在码头捡到蓝色的水杯。管理员把水杯放进失物招领箱。"
+        let second = "镇上的面包店七点开门。店员把刚出炉的面包摆上木架。"
+        let before = "傍晚山坡上的灯塔亮了起来。"
+        let after = "我们沿着河边慢慢走回家，路过一座安静的石桥。"
+        let revised = first.replacingOccurrences(of: "蓝色", with: "橙色")
+        let script = [first, second, before + after].joined(separator: "\n\n")
+        var progress = PromptProgress(script: script)
+        var planner = SegmentTimeline.Planner(cues: progress.cues)
+        var quiet: [PromptProgress.CaptureSpan] = []
+        var timing: [PromptProgress.TimedText] = []
+        for (index, line) in [first, second, before, revised, after].enumerated() {
+            let start = 500 + index * 2500
+            quiet.append(.init(startMs: start - 500, endMs: start))
+            var runs: [PromptProgress.TimedText] = []
+            for (offset, char) in line.enumerated() {
+                let left = start + offset * 2000 / line.count
+                let right = start + (offset + 1) * 2000 / line.count
+                runs.append(.init(text: String(char), span: .init(startMs: left, endMs: right)))
+            }
+            timing.append(contentsOf: runs)
+            progress.receive(line, isFinal: true, timing: runs)
+            _ = planner.consume(progress.events)
+        }
+        let duration = 13000
+        quiet.append(.init(startMs: 12500, endMs: duration))
+        let plan = planner.finish(durationMs: duration)
+        let timeline = plan.verifyingSplices(with: AcousticBoundaries(quiet: quiet, durationMs: duration))
+        XCTAssertEqual(timeline.segments[0].readings?.map(\.decision), [.original, .selected])
+        XCTAssertEqual(timeline.segments[0].readings?.last?.interruptedCue, 5)
+        XCTAssertEqual(timeline.segments[2].readings?.first?.source.count, 2)
+        XCTAssertEqual(plan.verifyingSplices(with: nil).segments[0].readings?.last?.decision, .unsafeSplice)
+        XCTAssertEqual(timeline.playbackMap, timeline.playbackIntervals)
+        struct Packet: Codable {
+            let text: String
+            let timing: [PromptProgress.TimedText]
+        }
+        let source = try JSONEncoder().encode(Packet(text: timing.map(\.text).joined(), timing: timing))
+        let transcript = try timeline.playbackTranscript(from: source, durationMs: duration)
+        let packets = try transcript.split(separator: 10).map { try JSONDecoder().decode(Packet.self, from: Data($0)) }
+        let text = packets.map(\.text).joined()
+        XCTAssertEqual(text, revised + second + before + after)
+        let spans = packets.flatMap(\.timing).compactMap(\.span)
+        XCTAssertTrue(zip(spans, spans.dropFirst()).allSatisfy { $0.endMs <= $1.startMs })
+        XCTAssertLessThanOrEqual(try XCTUnwrap(spans.last?.endMs), try XCTUnwrap(timeline.playbackMap?.last?.playback.endMs))
+
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let original = folder.appendingPathComponent("original.wav")
+        let output = folder.appendingPathComponent("edited.wav")
+        let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 16_000, channels: 1))
+        let writer = try AVAudioFile(forWriting: original, settings: format.settings)
+        let samples = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(duration * 16)))
+        samples.frameLength = samples.frameCapacity
+        let input = try XCTUnwrap(samples.floatChannelData).pointee
+        for frame in 0..<Int(samples.frameLength) {
+            let ms = frame / 16
+            input[frame] = ms % 2500 < 500 ? 0 : Float(ms / 2500 + 1) / 8
+        }
+        try writer.write(from: samples)
+        writer.close()
+        let exported = try await EditedMedia.export(original: original, output: output, mode: .audio, timeline: timeline)
+        XCTAssertEqual(exported, timeline.playbackMap?.last?.playback.endMs)
+        let reader = try AVAudioFile(forReading: output)
+        try reader.read(into: samples)
+        let actual = try XCTUnwrap(samples.floatChannelData).pointee
+        var clips: [Int] = []
+        for frame in 0..<Int(samples.frameLength) where actual[frame] != 0 {
+            let id = Int((actual[frame] * 8).rounded())
+            if clips.last != id { clips.append(id) }
+        }
+        XCTAssertEqual(clips, [4, 2, 3, 5])
     }
 
     private func say(_ text: String, at start: Int, wordMs: Int = 100, progress: inout PromptProgress, planner: inout SegmentTimeline.Planner) {

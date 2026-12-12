@@ -612,7 +612,7 @@ final class RecorderModel: ObservableObject {
             if analysis == .live, timeline.needsParagraphReview,
                let source = try? await Self.reanalyzeSource(for: take, durationMs: job.durationMs, reviewingFile: true) {
                 let recovered = timeline.incorporatingVerifiedParagraphs(from: source.verifyingSplices(with: boundaries))
-                if recovered.appliedCutCount > timeline.appliedCutCount {
+                if recovered.retained != timeline.retained {
                     timeline = recovered
                     analysis = .source
                 }
@@ -621,7 +621,7 @@ final class RecorderModel: ObservableObject {
                let recovered = try? await MandarinRetakeReview.apply(
                    to: timeline, original: take.final, script: take.script, locale: take.locale,
                    boundaries: boundaries, sidecarsAt: directory
-               ), recovered.appliedCutCount > timeline.appliedCutCount {
+               ), recovered.retained != timeline.retained {
                 timeline = recovered
                 analysis = .source
             }

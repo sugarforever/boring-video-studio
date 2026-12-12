@@ -158,6 +158,28 @@ final class SessionTests: XCTestCase {
         XCTAssertEqual(selection.timedTranscript, "takes/first/source-transcript.jsonl")
     }
 
+    func testEditedHandoffHasIndependentPlaybackTranscriptAndOriginalClock() throws {
+        let store = try SessionStore.prepare(request: makeRequest(), workspace: makeWorkspace())
+        try completeTake("first", script: "第一遍", in: store)
+        let folder = store.directory.appendingPathComponent("takes/first")
+        let edited = folder.appendingPathComponent("edited-test.wav")
+        try Data([4, 5]).write(to: edited)
+        var planner = SegmentTimeline.Planner(cues: PromptProgress(script: "第一遍").cues)
+        let timeline = planner.finish(durationMs: 125)
+        try JSONEncoder().encode(timeline).write(to: folder.appendingPathComponent("segment-timeline.json"))
+        let source = Data(#"{"text":"第一遍","timing":[{"text":"第一遍","span":{"startMs":5,"endMs":125}}]}"#.utf8)
+        try source.write(to: folder.appendingPathComponent("transcript.jsonl"))
+        try store.publishEditedTake(id: "first", file: edited, durationMs: 120, cutCount: 0)
+        _ = try store.submit(useEdited: true)
+        let reopened = try SessionStore(requestURL: store.requestURL)
+        let selection = try XCTUnwrap(try reopened.snapshot().handoff?.selections.first)
+        XCTAssertEqual(selection.timedTranscriptClock, "original")
+        XCTAssertEqual(selection.playbackTranscript, "takes/first/playback-transcript.jsonl")
+        let mapped = try Data(contentsOf: folder.appendingPathComponent("playback-transcript.jsonl"))
+        XCTAssertEqual(mapped, try timeline.playbackTranscript(from: source, durationMs: 120))
+        XCTAssertEqual(try Data(contentsOf: folder.appendingPathComponent("transcript.jsonl")), source)
+    }
+
     func testMaterialRemovedAfterSubmissionIsReportedAsFailed() throws {
         let workspace = try makeWorkspace()
         let store = try SessionStore.prepare(request: makeRequest(), workspace: workspace)

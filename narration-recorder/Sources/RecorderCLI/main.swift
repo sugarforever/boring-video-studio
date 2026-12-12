@@ -110,6 +110,8 @@ private struct Receipt: Encodable {
     let originalMediaPath: String?
     let editTimelinePath: String?
     let timedTranscriptPath: String?
+    let timedTranscriptClock: String?
+    let playbackTranscriptPath: String?
     let scriptPath: String?
     let mediaType: String?
     let tracks: [String]?
@@ -211,6 +213,8 @@ private func respond(to invocation: Invocation) throws -> Receipt {
         originalMediaPath: selection?.originalMedia.map { store.directory.appendingPathComponent($0).path },
         editTimelinePath: selection?.editTimeline.map { store.directory.appendingPathComponent($0).path },
         timedTranscriptPath: selection?.timedTranscript.map { store.directory.appendingPathComponent($0).path },
+        timedTranscriptClock: selection?.timedTranscriptClock,
+        playbackTranscriptPath: selection?.playbackTranscript.map { store.directory.appendingPathComponent($0).path },
         scriptPath: selection.map { store.directory.appendingPathComponent($0.script).path },
         mediaType: selection?.mediaType, tracks: selection?.tracks,
         failure: snapshot.handoff == nil ? state.failure : nil,
