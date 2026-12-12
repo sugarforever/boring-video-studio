@@ -221,6 +221,34 @@ final class SegmentTimelineTests: XCTestCase {
         XCTAssertTrue(cuts([first, second]).isEmpty)
     }
 
+    func testCaptionKeepsSpeechAfterLeadingSilenceAndRejectsRemovedTails() throws {
+        let json = """
+        {"schemaVersion":2,"segments":[],"timingVerified":true,"durationMs":31000,
+         "captionSilences":[{"startMs":4720,"endMs":5800},{"startMs":8390,"endMs":8480},
+                              {"startMs":10900,"endMs":12550},{"startMs":18500,"endMs":20070},
+                              {"startMs":21000,"endMs":21400},{"startMs":29480,"endMs":30250}],
+         "retained":[{"startMs":20025,"endMs":24785},{"startMs":4765,"endMs":4980},
+                     {"startMs":5540,"endMs":8435},{"startMs":12505,"endMs":14885},
+                     {"startMs":29000,"endMs":29500},{"startMs":30200,"endMs":31000}]}
+        """
+        let plan = try JSONDecoder().decode(SegmentTimeline.self, from: Data(json.utf8))
+        let source = """
+        {"text":"recording Heavy Bright Bright We 我","timing":[
+        {"text":"recording ","span":{"startMs":4220,"endMs":4940}},
+        {"text":"Heavy ","span":{"startMs":5000,"endMs":6260}},
+        {"text":"Bright ","span":{"startMs":8300,"endMs":8840}},
+        {"text":"Bright ","span":{"startMs":11660,"endMs":12920}},
+        {"text":"We ","span":{"startMs":19160,"endMs":20420}},
+        {"text":"场","span":{"startMs":20980,"endMs":21100}},
+        {"text":"我","span":{"startMs":29460,"endMs":30375}}]}
+        """.replacingOccurrences(of: "\n", with: "")
+        let output = try plan.playbackTranscript(from: Data(source.utf8), durationMs: 12000)
+        let texts = try output.split(separator: 10).map {
+            try XCTUnwrap((JSONSerialization.jsonObject(with: Data($0)) as? [String: Any])?["text"] as? String)
+        }
+        XCTAssertEqual(texts.joined(), "We 场Heavy Bright 我")
+    }
+
     func testOneInflectionInAbandonedPhraseCanBeVerifiedAgainstTheContinuation() {
         let sentence = "Today we are testing the narration recorder."
         var progress = PromptProgress(script: sentence)

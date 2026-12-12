@@ -75,6 +75,7 @@ public struct SegmentTimeline: Codable, Sendable {
         didSet { playbackMap = playbackIntervals }
     }
     public private(set) var playbackMap: [PlaybackInterval]?
+    private(set) var captionSilences: [PromptProgress.CaptureSpan]?
     public private(set) var pauseCuts: [PromptProgress.CaptureSpan]?
 
     public var proposedCuts: [PromptProgress.CaptureSpan] {
@@ -556,8 +557,11 @@ extension SegmentTimeline {
     ) -> SegmentTimeline {
         guard pauseCuts == nil else { return self }
         let trimmed = PauseTrimming.trim(retained, quiet: boundaries.quietWindows, speech: speech)
-        guard !trimmed.removed.isEmpty else { return self }
         var result = self
+        // Keep measured silence across recovery and publication, including
+        // pauses straddling a retake even when no further trim is needed.
+        result.captionSilences = boundaries.quietWindows.filter { $0.endMs - $0.startMs >= 100 }
+        guard !trimmed.removed.isEmpty else { return result }
         result.retained = trimmed.kept
         result.pauseCuts = trimmed.removed
         return result

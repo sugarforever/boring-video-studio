@@ -21,8 +21,36 @@ extension SegmentTimeline {
         let timing: [PromptProgress.TimedText]
     }
 
-    /// Keep a run once, in the interval containing its midpoint. This avoids
-    /// duplicating a word across a splice. Never interpolate unsourced words.
+    /// Apple can include the entire preceding pause in a word timestamp.
+    /// Locate the spoken part before assigning the word to one side of a join.
+    private func spokenRange(_ span: PromptProgress.CaptureSpan, text: String) -> PromptProgress.CaptureSpan? {
+        guard let quiet = captionSilences else { return span }
+        var lower = 0
+        var upper = quiet.count
+        while lower < upper {
+            let mid = lower + (upper - lower) / 2
+            if quiet[mid].endMs <= span.startMs { lower = mid + 1 } else { upper = mid }
+        }
+        let singleWord = text.split(whereSeparator: { $0.isWhitespace }).count == 1
+        var start = span.startMs
+        var end = span.endMs
+        for gap in quiet[lower...] {
+            if gap.startMs >= end { break }
+            // Brief sounds in a long pause can split it into several gaps.
+            // A single word ending after that pause belongs to the final onset.
+            let trailingWord = singleWord && span.endMs - span.startMs > 700 &&
+                gap.endMs - gap.startMs >= 200 && end - gap.endMs >= 60
+            if gap.startMs <= start + 40 || trailingWord {
+                start = gap.endMs
+            } else if gap.endMs >= end - 40 {
+                end = gap.startMs
+            }
+        }
+        guard start < end else { return nil }
+        return .init(startMs: start, endMs: end)
+    }
+
+    /// Keep a run once, even when it overlaps multiple retained intervals.
     public func playbackTranscript(from source: Data, durationMs: Int) throws -> Data {
         guard timingVerified, durationMs > 0 else { return Data() }
         let intervals = playbackIntervals.sorted { $0.source.startMs < $1.source.startMs }
@@ -40,19 +68,31 @@ extension SegmentTimeline {
                     continue
                 }
                 previous = nil
-                let midpoint = span.startMs + (span.endMs - span.startMs) / 2
                 var lower = 0
                 var upper = intervals.count
                 while lower < upper {
                     let mid = lower + (upper - lower) / 2
-                    if intervals[mid].source.endMs <= midpoint { lower = mid + 1 } else { upper = mid }
+                    if intervals[mid].source.endMs <= span.startMs { lower = mid + 1 } else { upper = mid }
                 }
+                guard lower < intervals.count, intervals[lower].source.startMs < span.endMs else { continue }
+                // A quiet consonant inside an intact interval is still part of the word.
+                // Only consult energy when a splice actually intersects this token.
+                let spoken: PromptProgress.CaptureSpan
+                let first = intervals[lower].source
+                if first.startMs <= span.startMs && span.endMs <= first.endMs {
+                    spoken = span
+                } else {
+                    guard let range = spokenRange(span, text: run.text) else { continue }
+                    spoken = range
+                }
+                let midpoint = spoken.startMs + (spoken.endMs - spoken.startMs) / 2
+                while lower < intervals.count && intervals[lower].source.endMs <= midpoint { lower += 1 }
                 guard lower < intervals.count else { continue }
                 let interval = intervals[lower]
                 guard interval.source.startMs <= midpoint else { continue }
                 let offset = interval.playback.startMs - interval.source.startMs
-                let start = max(span.startMs, interval.source.startMs) + offset
-                let end = min(durationMs, min(span.endMs, interval.source.endMs) + offset)
+                let start = max(spoken.startMs, interval.source.startMs) + offset
+                let end = min(durationMs, min(spoken.endMs, interval.source.endMs) + offset)
                 guard start < end else { continue }
                 let key = interval.playback.startMs
                 groups[key, default: []].append(.init(text: run.text, span: .init(startMs: start, endMs: end)))
@@ -66,6 +106,9 @@ extension SegmentTimeline {
             for run in groups[key] ?? [] {
                 guard let span = run.span else {
                     if !runs.isEmpty { runs.append(run) }
+                    continue
+                }
+                if runs.isEmpty, run.text.allSatisfy({ $0.isWhitespace || "，。！？；、,.!?;".contains($0) }) {
                     continue
                 }
                 guard span.endMs > cursor else { continue }
