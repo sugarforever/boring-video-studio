@@ -3,13 +3,14 @@ import Foundation
 
 public enum EditedMedia {
     public static func export(
-        original: URL, output: URL, mode: RecordingMode, timeline: SegmentTimeline
+        original: URL, output: URL, mode: RecordingMode, timeline: SegmentTimeline,
+        camera: CameraRenderer? = nil
     ) async throws -> Int {
         let kept = timeline.retained
         guard let duration = timeline.durationMs, !kept.isEmpty else {
             throw RecorderError.invalidTake("The edit timeline has no playable media.")
         }
-        if kept == [.init(startMs: 0, endMs: duration)] {
+        if camera == nil, kept == [.init(startMs: 0, endMs: duration)] {
             try FileManager.default.copyItem(at: original, to: output)
             return duration
         }
@@ -56,7 +57,14 @@ public enum EditedMedia {
             // Render continuously across joins. Otherwise AVFoundation can
             // emit an edit list with preroll packets from each source clip,
             // which some downstream players interpret inconsistently.
-            exporter.videoComposition = try await AVVideoComposition.videoComposition(withPropertiesOf: composition)
+            if let camera {
+                exporter.videoComposition = try await AVVideoComposition(applyingFiltersTo: composition) { request in
+                    let image = try camera.render(request.sourceImage)
+                    return AVCIImageFilteringResult(resultImage: image, ciContext: CameraRenderer.context)
+                }
+            } else {
+                exporter.videoComposition = try await AVVideoComposition.videoComposition(withPropertiesOf: composition)
+            }
             let audioMix = AVMutableAudioMix()
             let audioParameters = AVMutableAudioMixInputParameters(track: tracks.last?.target)
             audioParameters.setVolume(1, at: .zero)

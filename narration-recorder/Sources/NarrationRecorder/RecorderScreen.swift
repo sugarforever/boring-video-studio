@@ -378,7 +378,7 @@ struct RecorderScreen: View {
     }
 
     private var livePreview: some View {
-        PreviewLayer(session: capture.session)
+        CameraPreview(capture: capture)
             .background(ink)
             .accessibilityLabel("Live camera preview")
     }
@@ -544,28 +544,6 @@ private struct InputMeter: View {
     }
 }
 
-private struct CameraPreviewSheet: View {
-    @ObservedObject var capture: MediaCapture
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack {
-                Text("Camera Preview").font(.system(size: 25, weight: .semibold))
-                Spacer()
-                ToolbarButton(title: "Close Preview", symbol: "xmark", iconOnly: true) { dismiss() }
-                    .keyboardShortcut(.cancelAction)
-            }
-            PreviewLayer(session: capture.session)
-                .aspectRatio(16.0 / 9.0, contentMode: .fit)
-                .accessibilityLabel("Live camera preview")
-        }
-        .padding(22)
-        .frame(idealWidth: 790)
-        .background(paper)
-    }
-}
-
 struct RecordedVideoView: NSViewRepresentable {
     let player: AVPlayer
 
@@ -582,7 +560,7 @@ struct RecordedVideoView: NSViewRepresentable {
     }
 }
 
-private struct PreviewLayer: NSViewRepresentable {
+struct PreviewLayer: NSViewRepresentable {
     let session: AVCaptureSession
 
     func makeNSView(context: Context) -> NSView {
@@ -590,6 +568,13 @@ private struct PreviewLayer: NSViewRepresentable {
         view.wantsLayer = true
         let layer = AVCaptureVideoPreviewLayer(session: session)
         layer.videoGravity = .resizeAspect
+        if let connection = layer.connection, connection.isVideoRotationAngleSupported(0) {
+            connection.videoRotationAngle = 0
+        }
+        if let connection = layer.connection, connection.isVideoMirroringSupported {
+            connection.automaticallyAdjustsVideoMirroring = false
+            connection.isVideoMirrored = false
+        }
         layer.backgroundColor = NSColor.black.cgColor
         view.layer = layer
         return view

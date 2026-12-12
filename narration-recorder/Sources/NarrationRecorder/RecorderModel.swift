@@ -317,6 +317,9 @@ final class RecorderModel: ObservableObject {
             let final = try current.makeTakeURL(id: id, mode: mode)
             let temporary = final.deletingLastPathComponent()
                 .appendingPathComponent("capture-\(UUID().uuidString)").appendingPathExtension(final.pathExtension)
+            if mode == .video {
+                try capture.saveEffects(in: final.deletingLastPathComponent())
+            }
             let progress = readingDraft
             let journal = SegmentJournal(directory: final.deletingLastPathComponent(), cues: progress.cues)
             let recording = ActiveTake(
@@ -696,7 +699,8 @@ final class RecorderModel: ObservableObject {
             .appendingPathExtension(take.final.pathExtension)
         do {
             let duration = try await EditedMedia.export(
-                original: take.final, output: output, mode: take.mode, timeline: timeline
+                original: take.final, output: output, mode: take.mode, timeline: timeline,
+                camera: take.mode == .video ? try CameraEffects.load(in: take.final.deletingLastPathComponent()) : nil
             )
             try take.store.publishEditedTake(
                 id: take.id, file: output, durationMs: duration, cutCount: timeline.appliedCutCount, analysis: analysis
