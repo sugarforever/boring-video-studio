@@ -280,6 +280,37 @@ final class SegmentTimelineTests: XCTestCase {
         XCTAssertTrue(repeatedScript.mandarinRetakeEvidence(in: first + repeatRead).retakes.isEmpty)
     }
 
+    func testMandarinReviewCutsAbandonedPrefixAndEarlierCompleteReading() {
+        let prompt = PromptProgress(script: "雨刚停，我沿着路灯一路走到街角的小剧场。")
+        let abandoned = timedHan("鱼缸停我沿着路灯一路走到", at: 1000)
+        let complete = timedHan("鱼缸停我沿着路灯一路走到街角的小剧场", at: 4000)
+        let last = timedHan("与钢琴我沿着路灯一路走到街角的小剧场", at: 8000)
+        var planner = SegmentTimeline.Planner(cues: prompt.cues)
+        let live = planner.finish(durationMs: 12000)
+        let quiet = AcousticBoundaries(quiet: [
+            .init(startMs: 0, endMs: 1000), .init(startMs: 2800, endMs: 4000),
+            .init(startMs: 6850, endMs: 8000), .init(startMs: 10850, endMs: 12000)
+        ], durationMs: 12000)
+        let evidence = prompt.mandarinRetakeEvidence(in: abandoned + complete + last)
+        let result = live.incorporatingMandarinRetakes(evidence.retakes, boundaries: quiet)
+        XCTAssertEqual(result.proposedCuts, [
+            .init(startMs: 955, endMs: 3955), .init(startMs: 3955, endMs: 7955)
+        ])
+    }
+
+    func testMandarinReviewRecognizesRepeatedClauseBeforeLongSentence() {
+        let line = "我们打算拍三张照片再顺着河边慢慢走回家"
+        let prompt = PromptProgress(script: line + "。")
+        let abandoned = timedHan("我们打算拍三张照片", at: 1000)
+        let complete = timedHan(line, at: 4000)
+        XCTAssertEqual(prompt.mandarinRetakeEvidence(in: abandoned + complete).retakes.count, 1)
+
+        let deliberateChange = timedHan("我们打算拍两张照片", at: 1000)
+        XCTAssertTrue(prompt.mandarinRetakeEvidence(in: deliberateChange + complete).retakes.isEmpty)
+        let sharedOpening = PromptProgress(script: "我们打算拍三张照片。\n" + line + "。")
+        XCTAssertTrue(sharedOpening.mandarinRetakeEvidence(in: abandoned + complete).retakes.isEmpty)
+    }
+
     func testMissingMandarinOpeningNeedsAnIndependentReadOfTheEarlierAudio() throws {
         let line = "店员把刚出炉的面包摆上木架整条街都闻得到香味"
         let prompt = PromptProgress(script: line + "。")

@@ -2,6 +2,7 @@ import Foundation
 
 public struct LibraryTake: Identifiable, Sendable {
     public let id: String
+    public let number: Int
     public let mode: RecordingMode
     public let durationMs: Int
     public let recordedAt: Date?

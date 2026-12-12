@@ -159,6 +159,16 @@ public struct PromptProgress: Sendable {
         alignmentIndex = index
     }
 
+    /// Words the reading cursor has passed, including small gaps between
+    /// matches. Used for display; only the recognizer-backed events drive edits.
+    public func reachedWords(in cue: Int) -> Set<Int> {
+        guard states.indices.contains(cue) else { return [] }
+        let state = states[cue]
+        guard let lastMatch = state.spoken.union(state.contextual).max() else { return [] }
+        let last = read.contains(cue) ? words[cue].count - 1 : lastMatch
+        return Set(0...last)
+    }
+
     public mutating func receive(_ text: String, isFinal: Bool = false, timing: [TimedText] = []) {
         events.removeAll(keepingCapacity: true)
         endingReviews.removeAll(keepingCapacity: true)
@@ -805,18 +815,19 @@ extension PromptProgress {
         fileprivate let repeatRead: MandarinRetake.Rendition
     }
 
-    /// Requires two complete, adjacent renditions for a cut. A long exact
-    /// suffix before a complete retake can request another listen, but is
-    /// insufficient on its own to remove the earlier audio.
+    /// Proposes a cut when a complete reading immediately follows another
+    /// reading of the same cue or its unique opening. A matching suffix
+    /// alone can only request a second listen.
     public func mandarinRetakeEvidence(
         in transcript: [TimedText]
     ) -> (retakes: [MandarinRetake], windows: [MandarinRetakeWindow]) {
         let eligible = words.indices.filter { words[$0].count >= 8 && words[$0].allSatisfy(\.isHan) }
-        let bySound = Dictionary(grouping: eligible) { cue in
-            words[cue].map { Self.mandarinSound($0.text) ?? $0.key }.joined(separator: " ")
-        }
+        let sounds = Dictionary(uniqueKeysWithValues: eligible.map { cue in
+            (cue, words[cue].map { Self.mandarinSound($0.text) ?? $0.key })
+        })
+        let bySound = Dictionary(grouping: eligible) { sounds[$0] ?? [] }
         let unique = bySound.values.filter { $0.count == 1 }.compactMap(\.first)
-        let openings = Dictionary(grouping: unique) { cue in Array(words[cue].prefix(2).map(\.key)) }
+        let openings = Dictionary(grouping: unique) { cue in Array((sounds[cue] ?? []).prefix(2)) }
         let speech = Self.tokenize(transcript.map(\.text).joined(), timing: transcript)
         var previous: (cue: Int, end: Int, rendition: MandarinRetake.Rendition)?
         var retakes: [MandarinRetake] = []
@@ -824,9 +835,11 @@ extension PromptProgress {
         var position = 0
 
         while position + 1 < speech.count {
-            let key = [speech[position].key, speech[position + 1].key]
+            let key = speech[position..<(position + 2)].map { Self.mandarinSound($0.text) ?? $0.key }
             let matches = (openings[key] ?? []).compactMap { cue in
-                mandarinRendition(cue: cue, at: position, speech: speech).map { (cue, $0) }
+                let followsSameCue = previous?.cue == cue && previous?.end == position
+                return mandarinRendition(cue: cue, at: position, speech: speech, followingSameCue: followsSameCue)
+                    .map { (cue, $0) }
             }
             guard matches.count == 1, let (cue, rendition) = matches.first else {
                 position += 1
@@ -837,6 +850,10 @@ extension PromptProgress {
                previous.rendition.endMs <= rendition.opening.startMs,
                rendition.opening.startMs - previous.rendition.endMs <= 8_000 {
                 retakes.append(MandarinRetake(paragraph: paragraphForCue[cue], previous: previous.rendition, repeatRead: rendition))
+            } else if let abandoned = abandonedMandarinPrefix(cue: cue, before: position,
+                                                              after: previous?.end ?? 0, speech: speech,
+                                                              restartMs: rendition.opening.startMs) {
+                retakes.append(MandarinRetake(paragraph: paragraphForCue[cue], previous: abandoned, repeatRead: rendition))
             } else if let window = mandarinReviewWindow(cue: cue, before: position, repeatRead: rendition, speech: speech) {
                 windows.append(window)
             }
@@ -862,17 +879,57 @@ extension PromptProgress {
         return nil
     }
 
-    private func mandarinRendition(cue: Int, at position: Int, speech: [Word]) -> MandarinRetake.Rendition? {
+    private func mandarinRendition(
+        cue: Int, at position: Int, speech: [Word], followingSameCue: Bool = false
+    ) -> MandarinRetake.Rendition? {
         let expected = words[cue]
         let end = position + expected.count
         guard end <= speech.count, let opening = speech[position].startSpan, let endMs = speech[end - 1].endMs,
-              opening.endMs <= endMs, speech[end - 1].key == expected.last?.key,
-              speech[position..<(position + 2)].map(\.key) == expected.prefix(2).map(\.key) else { return nil }
-        let mismatches = zip(expected, speech[position..<end]).filter { $0.key != $1.key }
-        guard mismatches.count <= max(1, expected.count / 10) else { return nil }
+              opening.endMs <= endMs, speech[end - 1].key == expected.last?.key else { return nil }
+        let spoken = speech[position..<end]
+        guard zip(expected.prefix(2), spoken.prefix(2)).allSatisfy({ Self.sameMandarinSound($0, $1) }) else { return nil }
+        let mismatches = zip(expected, spoken).filter { $0.key != $1.key }
         let near = mismatches.filter { !Self.sameMandarinSound($0.0, $0.1) }
-        guard near.isEmpty || (near.count == 1 && near.allSatisfy { Self.closeMandarinVowel($0.0, $0.1) }) else { return nil }
+        let strict = mismatches.count <= max(1, expected.count / 10) &&
+            (near.isEmpty || (near.count == 1 && Self.closeMandarinVowel(near[0].0, near[0].1)))
+        // A consecutive full reading can corroborate an ASR error at the
+        // opening when the long remainder matches the script exactly.
+        let corroborated = expected.count >= 15 &&
+            expected.dropFirst(3).map(\.key) == spoken.dropFirst(3).map(\.key) &&
+            (near.isEmpty || (followingSameCue && Self.similarMandarinNasalEnding(expected[2], speech[position + 2])))
+        guard strict || corroborated else { return nil }
         return .init(opening: opening, endMs: endMs)
+    }
+
+    private func abandonedMandarinPrefix(
+        cue: Int, before position: Int, after lowerBound: Int, speech: [Word], restartMs: Int
+    ) -> MandarinRetake.Rendition? {
+        let expected = words[cue]
+        let minimum = max(8, (expected.count * 2 + 4) / 5)
+        let maximum = min(expected.count - 2, position - lowerBound)
+        guard maximum >= minimum, let end = speech[position - 1].endMs,
+              end <= restartMs, restartMs - end <= 3_000 else { return nil }
+        for count in stride(from: maximum, through: minimum, by: -1) {
+            let start = position - count
+            let prefix = speech[start..<position]
+            guard zip(expected.prefix(count), prefix).allSatisfy({ Self.sameMandarinSound($0, $1) }),
+                  let opening = speech[start].startSpan,
+                  !words.indices.contains(where: { other in
+                      other != cue && words[other].count >= count &&
+                          zip(words[other].prefix(count), prefix).allSatisfy { Self.sameMandarinSound($0, $1) }
+                  }) else { continue }
+            return .init(opening: opening, endMs: end)
+        }
+        return nil
+    }
+
+    private static func similarMandarinNasalEnding(_ expected: Word, _ spoken: Word) -> Bool {
+        guard expected.isHan, spoken.isHan, !numberKeys.values.contains(expected.key), !numberKeys.values.contains(spoken.key),
+              let first = mandarinSound(expected.text), let second = mandarinSound(spoken.text) else { return false }
+        let vowels = "aeiouü"
+        let firstFinal = first.drop(while: { !vowels.contains($0) })
+        let secondFinal = second.drop(while: { !vowels.contains($0) })
+        return ["in", "ing"].contains(firstFinal) && ["in", "ing"].contains(secondFinal)
     }
 
     private func mandarinReviewWindow(

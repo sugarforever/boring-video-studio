@@ -171,6 +171,37 @@ final class SessionTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: manifest.path))
     }
 
+    func testDeletingATakeMovesOnlyItsFolderAndKeepsTakeNumbers() throws {
+        let workspace = try makeWorkspace()
+        let store = try SessionStore.prepare(request: makeRequest(), workspace: workspace)
+        try completeTake("first", script: "第一遍", in: store)
+        try completeTake("second", script: "第二遍", in: store)
+        let recycled = workspace.appendingPathComponent("recycled")
+        try store.deleteTake(id: "second") { folder in
+            try FileManager.default.moveItem(at: folder, to: recycled)
+        }
+        let state = try store.state()
+        XCTAssertEqual(state.selectedTakeId, "first")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: recycled.appendingPathComponent("original.wav").path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: recycled.appendingPathComponent("script.txt").path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: store.directory.appendingPathComponent("takes/first/original.wav").path))
+        try completeTake("third", script: "第三遍", in: store)
+        XCTAssertEqual(try store.state().takes.map(\.number), [1, 3])
+        XCTAssertEqual(try store.libraryProject()?.takes.map(\.number), [1, 3])
+    }
+
+    func testDeletingATakeRestoresSelectionWhenRecycleFailsAndProtectsHandedOffAssets() throws {
+        let store = try SessionStore.prepare(request: makeRequest(), workspace: makeWorkspace())
+        try completeTake("first", script: "第一遍", in: store)
+        let first = try store.submit()
+        try completeTake("second", script: "第二遍", in: store)
+        XCTAssertThrowsError(try store.deleteTake(id: "first") { _ in XCTFail("Should not recycle delivered media") })
+        XCTAssertTrue(FileManager.default.fileExists(atPath: first.path))
+        XCTAssertThrowsError(try store.deleteTake(id: "second") { _ in throw CocoaError(.fileWriteNoPermission) })
+        XCTAssertEqual(try store.state().takes.map(\.id), ["first", "second"])
+        XCTAssertEqual(try store.state().selectedTakeId, "second")
+    }
+
     private func makeWorkspace() throws -> URL {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("Recorder tests 口播 \(UUID().uuidString)", isDirectory: true)

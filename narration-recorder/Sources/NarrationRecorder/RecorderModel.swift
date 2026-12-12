@@ -344,6 +344,18 @@ final class RecorderModel: ObservableObject {
         } catch { report(error) }
     }
 
+    func deleteTake(_ take: RecordingTake) {
+        guard !busy, !editingTakeIDs.contains(take.id), let store else { return }
+        do {
+            try store.deleteTake(id: take.id)
+            if previewTake?.id == take.id { dismissPlayback() }
+            try refresh()
+            elapsed = Double(selected?.durationMs ?? 0) / 1000
+            phase = manifest != nil ? .submitted : takes.isEmpty ? .idle : .review
+            alertText = nil
+        } catch { report(error) }
+    }
+
     func playVariant(edited: Bool) {
         guard let store, let take = previewTake else { return }
         let edit = edited ? edits[take.id] : nil
@@ -625,7 +637,7 @@ final class RecorderModel: ObservableObject {
     private func showPrompt(_ progress: PromptProgress) {
         if promptProgress?.current != progress.current ||
             promptProgress?.states != progress.states ||
-            promptProgress?.unalignedSpeech != progress.unalignedSpeech ||
+            promptProgress?.read != progress.read ||
             promptProgress?.retakeCount != progress.retakeCount ||
             promptProgress?.retakeCue != progress.retakeCue ||
             promptProgress?.firstRetakeCueInUpdate != progress.firstRetakeCueInUpdate {

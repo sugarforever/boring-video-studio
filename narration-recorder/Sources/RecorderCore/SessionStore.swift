@@ -20,6 +20,7 @@ public struct RecordingTake: Codable, Equatable, Sendable {
     public let durationMs: Int
     public let mode: RecordingMode
     public let recordedAt: Date?
+    public fileprivate(set) var number: Int? = nil
 }
 
 public struct SessionState: Codable, Sendable {
@@ -30,6 +31,7 @@ public struct SessionState: Codable, Sendable {
     public var manifestPath: String?
     public var failure: String?
     var pendingHandoffId: String?
+    var lastTakeNumber: Int?
 
     fileprivate init() {
         schemaVersion = 1
@@ -190,8 +192,10 @@ public struct SessionStore: Sendable {
             var state = try currentState()
             let existing = state.takes.first { $0.id == id }
             let date = existing == nil ? recordedAt ?? Self.fileDate(media) ?? .now : existing?.recordedAt
+            let number = (state.lastTakeNumber ?? state.takes.count) + 1
             let take = RecordingTake(
-                id: id, media: mediaPath(for: id, mode: mode), durationMs: durationMs, mode: mode, recordedAt: date
+                id: id, media: mediaPath(for: id, mode: mode), durationMs: durationMs, mode: mode,
+                recordedAt: date, number: existing == nil ? number : existing?.number
             )
             if let existing {
                 guard existing == take, try Data(contentsOf: Self.regularFile(scriptURL)) == Data(text.utf8) else {
@@ -201,6 +205,7 @@ public struct SessionStore: Sendable {
             }
             try Self.writeOnce(Data(text.utf8), to: scriptURL)
             state.takes.append(take)
+            state.lastTakeNumber = number
             state.selectedTakeId = take.id
             state.phase = .review
             state.manifestPath = nil
@@ -222,6 +227,51 @@ public struct SessionStore: Sendable {
             state.manifestPath = nil
             state.failure = nil
             try save(state)
+        }
+    }
+
+    public func deleteTake(id: String) throws {
+        try deleteTake(id: id) { folder in
+            try FileManager.default.trashItem(at: folder, resultingItemURL: nil)
+        }
+    }
+
+    // Keep the session usable if Finder cannot move the take to the Trash.
+    func deleteTake(id: String, recycle: (URL) throws -> Void) throws {
+        try Self.locked(in: directory) {
+            let previous = try currentState()
+            guard ![.busy, .recording, .paused].contains(previous.phase),
+                  let index = previous.takes.firstIndex(where: { $0.id == id })
+            else { throw RecorderError.invalidTake("This take is unavailable for deletion.") }
+
+            let deliveries = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+                .filter { $0.lastPathComponent.hasPrefix("delivery_") && $0.pathExtension == "json" }
+            for url in deliveries {
+                let delivery = try Self.decode(HandoffManifest.self, at: url)
+                if delivery.recordingId == self.id && delivery.selections.contains(where: { $0.takeId == id }) {
+                    throw RecorderError.invalidTake("This take has already been sent to an agent.")
+                }
+            }
+
+            let folder = try takeDirectory(id: id, create: false)
+            var state = previous
+            for offset in state.takes.indices where state.takes[offset].number == nil {
+                state.takes[offset].number = offset + 1
+            }
+            state.lastTakeNumber = state.lastTakeNumber ?? state.takes.count
+            state.takes.remove(at: index)
+            if state.selectedTakeId == id {
+                state.selectedTakeId = state.takes.last?.id
+                state.phase = state.takes.isEmpty ? .readyToRecord : .review
+                state.failure = nil
+            }
+            try save(state)
+            do {
+                try recycle(folder)
+            } catch {
+                try save(previous)
+                throw error
+            }
         }
     }
 
@@ -518,7 +568,7 @@ extension SessionStore {
         // State is replaced atomically. Browsing does not repair or change a pending handoff.
         let state = try storedState()
         guard !state.takes.isEmpty else { return nil }
-        let takes = state.takes.map { take in
+        let takes = state.takes.enumerated().map { index, take in
             let folder = try? takeDirectory(id: take.id, create: false)
             let script = folder?.appendingPathComponent("script.txt")
             var media: URL?
@@ -528,7 +578,7 @@ extension SessionStore {
             }
             let edit = try? loadEditedTake(id: take.id)
             return LibraryTake(
-                id: take.id, mode: take.mode, durationMs: take.durationMs,
+                id: take.id, number: take.number ?? index + 1, mode: take.mode, durationMs: take.durationMs,
                 recordedAt: take.recordedAt ?? media.flatMap(Self.fileDate),
                 mediaURL: media, editedMediaURL: edit.map { directory.appendingPathComponent($0.media) },
                 editedDurationMs: edit?.durationMs, scriptURL: script.flatMap { try? Self.regularFile($0) }

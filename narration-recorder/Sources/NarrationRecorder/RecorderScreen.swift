@@ -14,6 +14,8 @@ struct RecorderScreen: View {
     @ObservedObject private var capture: MediaCapture
     @FocusState private var scriptFocused: Bool
     @State private var showingAgentGuide = false
+    @State private var editingScript = false
+    @State private var takeToDelete: RecordingTake?
 
     init(model: RecorderModel) {
         self.model = model
@@ -52,6 +54,17 @@ struct RecorderScreen: View {
         .sheet(isPresented: $model.showLargePreview) { CameraPreviewSheet(capture: capture) }
         .sheet(isPresented: $model.showLibrary) { RecordingLibraryView(model: model) }
         .sheet(isPresented: $showingAgentGuide) { AgentConnectionGuide() }
+        .onChange(of: model.busy) { _, busy in
+            if busy { editingScript = false }
+        }
+        .alert("Move this take to the Trash?", isPresented: Binding(
+            get: { takeToDelete != nil }, set: { if !$0 { takeToDelete = nil } }
+        ), presenting: takeToDelete) { take in
+            Button("Move to Trash", role: .destructive) { model.deleteTake(take) }
+            Button("Cancel", role: .cancel) {}
+        } message: { _ in
+            Text("The original, edited version, and script for this take will move to the Trash.")
+        }
     }
 
     private var header: some View {
@@ -76,9 +89,15 @@ struct RecorderScreen: View {
 
     private var scriptPane: some View {
         VStack(alignment: .leading, spacing: 16) {
-            HStack {
+            HStack(spacing: 10) {
                 sectionTitle("Script")
-                Spacer()
+                if let notice = model.retakeNotice, notice.confirmed {
+                    Label("Retake detected · \(notice.line)", systemImage: "arrow.uturn.backward")
+                        .font(.system(size: 12, weight: .medium))
+                        .lineLimit(1)
+                        .foregroundStyle(signal)
+                }
+                Spacer(minLength: 0)
                 if model.busy, model.promptProgress != nil {
                     switch model.promptState {
                     case .preparing:
@@ -99,53 +118,55 @@ struct RecorderScreen: View {
                             .foregroundStyle(muted)
                             .help("Speech recognition is unavailable. Scroll to keep reading.")
                     }
-                } else {
-                    ToolbarButton(title: "Import Script", symbol: "arrow.down.doc", caption: "Import") { model.importScript() }
-                        .disabled(model.busy)
+                } else if !model.busy {
+                    if !model.draft.isEmpty {
+                        ToolbarButton(title: editingScript ? "Finish Editing" : "Edit Script",
+                                      symbol: editingScript ? "checkmark" : "pencil",
+                                      caption: editingScript ? "Done" : "Edit") {
+                            editingScript.toggle()
+                        }
+                    }
+                    ToolbarButton(title: "Import Script", symbol: "arrow.down.doc", caption: "Import") {
+                        model.importScript()
+                        editingScript = false
+                    }
                 }
             }
-
-            if let notice = model.retakeNotice {
-                Label {
-                    Text(notice.confirmed ? "Retake detected · \(notice.line)" : "Possible retake · \(notice.line)")
-                        .lineLimit(1)
-                } icon: {
-                    Image(systemName: "arrow.uturn.backward")
-                }
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(notice.confirmed ? signal : muted)
-                .accessibilityLabel(notice.confirmed ? "Retake detected. \(notice.line)" : "Possible retake. \(notice.line)")
-            }
+            .frame(height: 34)
 
             ZStack(alignment: .topLeading) {
-                if model.busy, let progress = model.promptProgress {
-                    PromptReadingView(progress: progress, highlighting: model.promptState != .unavailable)
-                } else if model.busy {
-                    ScrollView {
-                        Text(model.draft)
-                            .font(.system(size: 27, weight: .regular))
-                            .lineSpacing(10)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(19)
-                            .textSelection(.enabled)
-                    }
-                    .accessibilityLabel("Script")
-                } else {
+                if !model.busy && (editingScript || model.draft.isEmpty) {
                     TextEditor(text: $model.draft)
-                        .font(.system(size: 24))
-                        .lineSpacing(9)
+                        .font(.system(size: 27))
+                        .lineSpacing(10)
                         .scrollContentBackground(.hidden)
-                        .padding(14)
+                        .padding(19)
                         .focused($scriptFocused)
-                        .accessibilityLabel("Script")
+                        .accessibilityLabel("Edit script")
+                        .onAppear { scriptFocused = true }
                     if model.draft.isEmpty {
                         Text("Paste or type your script")
                             .font(.system(size: 23))
                             .foregroundStyle(muted)
-                            .padding(.top, 20)
-                            .padding(.leading, 19)
+                            .padding(24)
                             .allowsHitTesting(false)
                             .accessibilityHidden(true)
+                    }
+                } else {
+                    let progress = model.promptProgress ?? PromptProgress(script: model.draft)
+                    if progress.cues.isEmpty {
+                        ScrollView {
+                            Text(model.draft)
+                                .font(.system(size: 27))
+                                .lineSpacing(10)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(24)
+                                .textSelection(.enabled)
+                        }
+                    } else {
+                        PromptReadingView(
+                            progress: progress, highlighting: model.busy && model.promptState != .unavailable
+                        )
                     }
                 }
             }
@@ -224,7 +245,7 @@ struct RecorderScreen: View {
                     ScrollView {
                         VStack(spacing: 0) {
                             ForEach(Array(model.takes.enumerated().reversed()), id: \.element.id) { index, take in
-                                takeRow(take, number: index + 1)
+                                takeRow(take, number: take.number ?? index + 1)
                             }
                         }
                     }
@@ -297,6 +318,10 @@ struct RecorderScreen: View {
             ToolbarButton(title: "Play Take \(number)", symbol: "play.fill", iconOnly: true) {
                 model.select(take, listen: true)
             }
+            ToolbarButton(title: "Delete Take \(number)", symbol: "trash", iconOnly: true) {
+                takeToDelete = take
+            }
+            .disabled(model.editingTakeIDs.contains(take.id))
         }
         .frame(minHeight: 35)
         .overlay(alignment: .bottom) {

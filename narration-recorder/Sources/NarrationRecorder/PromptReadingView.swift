@@ -5,16 +5,16 @@ struct PromptReadingView: View {
     private struct ScrollTarget: Equatable {
         let cue: Int
         let retakeCount: Int
+        let highlighting: Bool
     }
 
     let progress: PromptProgress
     let highlighting: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var visibleRetake: Int?
     @State private var lastScrolledRetake = 0
 
     private var scrollTarget: ScrollTarget {
-        ScrollTarget(cue: progress.current, retakeCount: progress.retakeCount)
+        ScrollTarget(cue: progress.current, retakeCount: progress.retakeCount, highlighting: highlighting)
     }
 
     private var motion: Animation? {
@@ -51,95 +51,22 @@ struct PromptReadingView: View {
                 }
             }
         }
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            if highlighting, let speech = progress.unalignedSpeech {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("Unaligned speech")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(muted)
-                    Text(verbatim: speech)
-                        .font(.system(size: 13))
-                        .lineLimit(2)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 24)
-                .padding(.vertical, 9)
-                .background(.regularMaterial)
-                .overlay(alignment: .top) { Divider() }
-            }
-        }
-        .task(id: scrollTarget.retakeCount) {
-            guard progress.retakeCount > 0 else {
-                visibleRetake = nil
-                return
-            }
-            withAnimation(motion) { visibleRetake = progress.firstRetakeCueInUpdate ?? progress.retakeCue }
-            try? await Task.sleep(for: .seconds(2))
-            guard !Task.isCancelled else { return }
-            withAnimation(motion) { visibleRetake = nil }
-        }
     }
 
     private func cue(at index: Int) -> some View {
         let cue = progress.cues[index]
         let state = progress.states[index]
-        return VStack(alignment: .leading, spacing: 6) {
-            FollowAlongText(
-                cue: cue, spoken: highlighting ? state.spoken : [], contextual: highlighting ? state.contextual : []
-            )
-                .font(.system(size: 27))
-                .lineSpacing(10)
-                .foregroundStyle(ink)
-            if highlighting {
-                if visibleRetake == index {
-                    Label("Retake detected", systemImage: "arrow.uturn.backward")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(muted)
-                        .transition(.opacity)
-                }
-                if !state.changes.isEmpty {
-                    VStack(alignment: .leading, spacing: 3) {
-                        ForEach(Array(state.changes.enumerated()), id: \.offset) { _, change in
-                            Text(changeNote(change))
-                                .font(.system(size: 13))
-                                .foregroundStyle(muted)
-                                .accessibilityLabel(description(for: change))
-                        }
-                    }
-                }
-
-            }
-        }
+        return FollowAlongText(
+            cue: cue, spoken: highlighting ? state.spoken : [],
+            contextual: highlighting ? progress.reachedWords(in: index).subtracting(state.spoken) : []
+        )
+        .font(.system(size: 27))
+        .lineSpacing(10)
+        .foregroundStyle(ink)
         .padding(.horizontal, 10)
         .padding(.vertical, 7)
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.top, index > 0 && cue.startsParagraph ? 13 : 0)
-        .animation(motion, value: progress.retakeCount)
-    }
-
-    private func changeNote(_ change: PromptProgress.Change) -> AttributedString {
-        if change.spoken.isEmpty { return AttributedString("Not recognized: \(change.original)") }
-        if change.requiresReview { return AttributedString("Heard \(change.spoken) · Script \(change.original)") }
-        var note = AttributedString()
-        if !change.original.isEmpty {
-            var original = AttributedString(change.original)
-            original.strikethroughStyle = .single
-            note.append(original)
-        }
-        if !change.spoken.isEmpty {
-            note.append(AttributedString(change.original.isEmpty ? "+ " : " → "))
-            var spoken = AttributedString(change.spoken)
-            spoken.foregroundColor = Color(red: 0.09, green: 0.34, blue: 0.18)
-            note.append(spoken)
-        }
-        return note
-    }
-
-    private func description(for change: PromptProgress.Change) -> String {
-        if change.original.isEmpty { return "Added \(change.spoken)" }
-        if change.spoken.isEmpty { return "Not recognized: \(change.original)" }
-        if change.requiresReview { return "Heard \(change.spoken). Script says \(change.original)." }
-        return "Replaced \(change.original) with \(change.spoken)"
     }
 }
 

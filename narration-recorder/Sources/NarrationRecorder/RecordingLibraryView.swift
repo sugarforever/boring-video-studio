@@ -188,8 +188,8 @@ private struct RecordedProjectDetail: View {
         let url = edited ? take.editedMediaURL : take.mediaURL
         return VStack(alignment: .leading, spacing: 10) {
             Picker("Takes", selection: $takeID) {
-                ForEach(Array(project.takes.enumerated()), id: \.element.id) { index, version in
-                    Text("Take \(index + 1)").tag(version.id)
+                ForEach(project.takes) { version in
+                    Text("Take \(version.number)").tag(version.id)
                 }
             }
             .fixedSize()

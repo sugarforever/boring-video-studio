@@ -296,6 +296,28 @@ final class PromptProgressTests: XCTestCase {
         XCTAssertEqual(progress.retakeCount, 0)
     }
 
+    func testMandarinPhraseMismatchDoesNotBlockTheMatchingContinuation() {
+        var progress = PromptProgress(script: """
+        这盒药丸需要分次服用，然后喝一杯温水。
+        接下来我们看看包装上的注意事项。
+        """)
+        progress.receive("这盒要完了", isFinal: true)
+        XCTAssertEqual(progress.current, 0)
+        XCTAssertEqual(progress.reachedWords(in: 0), [0, 1])
+
+        progress.receive("需要分次服用，然后喝一杯温水", isFinal: true)
+        XCTAssertEqual(progress.current, 1)
+        XCTAssertEqual(progress.read, [0])
+        XCTAssertEqual(progress.reachedWords(in: 0), Set(progress.cues[0].wordRanges.indices))
+        XCTAssertFalse(progress.states[0].spoken.contains(2))
+        XCTAssertFalse(progress.states[0].spoken.contains(3))
+        XCTAssertEqual(progress.retakeCount, 0)
+
+        progress.receive("接下来我们看看包装上的注意事项", isFinal: true)
+        XCTAssertEqual(progress.read, [0, 1])
+        XCTAssertEqual(progress.retakeCount, 0)
+    }
+
     func testMandarinHomophonesAdvanceDisplayWhileDifferentWordsRemainVisible() throws {
         var progress = PromptProgress(script: """
         渡船刚靠岸，码头上还飘着薄雾。
