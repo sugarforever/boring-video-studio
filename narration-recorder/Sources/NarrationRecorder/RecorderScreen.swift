@@ -150,11 +150,11 @@ struct RecorderScreen: View {
                             }
                             .keyboardShortcut("l", modifiers: .command)
                         } else if let progress = model.promptProgress, !progress.cues.isEmpty {
-                            ProgressView(value: Double(progress.read.count), total: Double(progress.cues.count))
+                            ProgressView(value: Double(model.readingSnapshot?.read.count ?? 0), total: Double(progress.cues.count))
                                 .progressViewStyle(.linear)
                                 .frame(width: 76)
                                 .accessibilityLabel("Script progress")
-                                .accessibilityValue("\(progress.read.count) of \(progress.cues.count) sentences reached")
+                                .accessibilityValue("\(model.readingSnapshot?.read.count ?? 0) of \(progress.cues.count) sentences reached")
                                 .help("Script progress")
                         }
                     case .unavailable:
@@ -219,7 +219,8 @@ struct RecorderScreen: View {
                             .accessibilityHidden(true)
                     }
                 } else {
-                    let progress = model.promptProgress ?? model.readingDraft
+                    let snapshot = model.readingSnapshot ?? ReadingSnapshot(model.readingDraft)
+                    let progress = snapshot.alignment
                     if progress.cues.isEmpty {
                         ScrollView {
                             Text(model.draft)
@@ -231,7 +232,7 @@ struct RecorderScreen: View {
                         }
                     } else {
                         PromptReadingView(
-                            progress: progress, highlighting: model.busy && model.promptState != .unavailable,
+                            snapshot: snapshot, highlighting: model.busy && model.promptState != .unavailable,
                             fontSize: readingSize, manual: $manualScroll
                         )
                     }

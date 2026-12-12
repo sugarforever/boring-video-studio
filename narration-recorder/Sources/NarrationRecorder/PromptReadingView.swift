@@ -7,7 +7,8 @@ struct PromptReadingView: View {
         let y: CGFloat
     }
 
-    let progress: PromptProgress
+    let snapshot: ReadingSnapshot
+    private var progress: PromptProgress { snapshot.alignment }
     let highlighting: Bool
     let fontSize: CGFloat
     @Binding var manual: Bool
@@ -20,9 +21,9 @@ struct PromptReadingView: View {
 
     private var target: Int? {
         guard highlighting, !progress.cues.isEmpty,
-              progress.current > 0 || !progress.states[0].spoken.isEmpty || progress.retakeCount > 0
+              snapshot.current > 0 || !progress.states[0].spoken.isEmpty || progress.retakeCount > 0
         else { return nil }
-        return min(progress.current, progress.cues.count - 1)
+        return min(snapshot.current, progress.cues.count - 1)
     }
 
     var body: some View {
@@ -94,7 +95,7 @@ struct PromptReadingView: View {
     private func cue(at index: Int) -> some View {
         let cue = progress.cues[index]
         let state = progress.states[index]
-        let reached = highlighting ? progress.reachedWords(in: index) : []
+        let reached = highlighting ? snapshot.reachedWords(in: index) : []
         let active = index == target
         return FollowAlongText(
             cue: cue, spoken: highlighting ? state.spoken : [],
@@ -103,7 +104,7 @@ struct PromptReadingView: View {
         .font(.system(size: fontSize))
         .lineSpacing(10)
         .foregroundStyle(ink)
-        .opacity(progress.isRereadingEarlierParagraph && progress.read.contains(index) ? 0.72 : 1)
+        .opacity(progress.isRereadingEarlierParagraph && snapshot.read.contains(index) ? 0.72 : 1)
         .overlayPreferenceValue(Text.LayoutKey.self) { anchors in
             if active, let anchor = anchors.first,
                let line = anchor.layout.first(where: { line in

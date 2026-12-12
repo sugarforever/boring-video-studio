@@ -92,7 +92,10 @@ final class RecorderModel: ObservableObject {
     @Published private(set) var previewBusy = false
     @Published var showLargePreview = false
     @Published var showLibrary = false
-    @Published private(set) var promptProgress: PromptProgress?
+    @Published private(set) var readingSnapshot: ReadingSnapshot?
+    var promptProgress: PromptProgress? { readingSnapshot?.alignment }
+    private var promptRevision = 0
+    private var latestSnapshot: ReadingSnapshot?
     @Published private(set) var retakeNotice: RetakeNotice?
     private var confirmedRetakeNotice: RetakeNotice?
     @Published private(set) var promptState: PromptState = .preparing
@@ -107,7 +110,6 @@ final class RecorderModel: ObservableObject {
     private var pendingEndingReviews: [PromptProgress.EndingReview] = []
     private var matcher: SpeechMatcher?
     private var confirmedRetakeCount = 0
-    private var latestPrompt: PromptProgress?
     private var stopWhenStarted = false
     @Published private var startedAt: Date?
     @Published private var elapsed: TimeInterval = 0
@@ -328,10 +330,11 @@ final class RecorderModel: ObservableObject {
             activeTake = recording
             retakeNotice = nil
             confirmedRetakeNotice = nil
-            promptProgress = progress.cues.isEmpty ? nil : progress
+            promptRevision = 0
+            latestSnapshot = progress.cues.isEmpty ? nil : ReadingSnapshot(progress)
+            readingSnapshot = latestSnapshot
             matcher = SpeechMatcher(progress)
             confirmedRetakeCount = 0
-            latestPrompt = nil
             promptState = .preparing
             let audio = try await capture.start(mode: mode, to: temporary)
             guard activeTake?.id == recording.id else { return }
@@ -367,9 +370,9 @@ final class RecorderModel: ObservableObject {
             capture.resume()
             startedAt = Date()
             phase = .recording
-            if let latestPrompt {
+            if let latestPrompt = latestSnapshot?.alignment {
                 presentRetake(latestPrompt, isFinal: latestPrompt.retakeCount == confirmedRetakeCount)
-                showPrompt(latestPrompt)
+                readingSnapshot = latestSnapshot
             }
             persistPhase(.recording)
         default: break
@@ -754,19 +757,22 @@ final class RecorderModel: ObservableObject {
         case .ready: promptState = .ready
         case let .transcript(text, isFinal, timing):
             guard let matcher else { return }
+            promptRevision += 1
+            let revision = promptRevision
             let progress = await matcher.receive(text, isFinal: isFinal, timing: timing)
             guard activeTake?.id == takeID, !Task.isCancelled else { return }
             if isFinal {
                 confirmedRetakeCount = progress.retakeCount
                 take.journal.append(text: text, timing: timing, events: progress.events)
             }
-            latestPrompt = progress
+            guard revision > (latestSnapshot?.revision ?? 0) else { return }
+            latestSnapshot?.update(progress, revision: revision)
             if isFinal, phase == .recording || phase == .paused {
                 scheduleEndingReviews(progress.endingReviews, for: take)
             }
             if phase == .recording || phase == .saving {
                 presentRetake(progress, isFinal: isFinal)
-                showPrompt(progress)
+                readingSnapshot = latestSnapshot
             }
         }
     }
@@ -786,9 +792,9 @@ final class RecorderModel: ObservableObject {
                       await self.matcher?.confirm(review, transcript: transcript) == true,
                       self.activeTake?.id == take.id, !Task.isCancelled
                 else { continue }
-                if self.latestPrompt?.confirmEnding(review, with: transcript) == true,
-                   self.phase == .recording, let progress = self.latestPrompt {
-                    self.showPrompt(progress)
+                if self.latestSnapshot?.confirmEnding(review, with: transcript) == true,
+                   self.phase == .recording {
+                    self.readingSnapshot = self.latestSnapshot
                 }
             }
             if self?.activeTake?.id == take.id { self?.endingReviewTask = nil }
@@ -810,10 +816,6 @@ final class RecorderModel: ObservableObject {
         }
     }
 
-    private func showPrompt(_ progress: PromptProgress) {
-        promptProgress = progress
-    }
-
     private func promptUnavailable(takeID: String) {
         guard activeTake?.id == takeID else { return }
         promptState = .unavailable
@@ -827,8 +829,8 @@ final class RecorderModel: ObservableObject {
         pendingEndingReviews.removeAll()
         promptAudioHistory = nil
         matcher = nil
-        latestPrompt = nil
-        promptProgress = nil
+        readingSnapshot = nil
+        latestSnapshot = nil
     }
 }
 

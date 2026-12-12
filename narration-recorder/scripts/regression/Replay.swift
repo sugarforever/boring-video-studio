@@ -27,13 +27,14 @@ extension RecorderModel {
         activeTake = take
         phase = .recording
         matcher = SpeechMatcher(progress)
+        latestSnapshot = ReadingSnapshot(progress)
         promptAudioHistory = take.history
         let audio = try await PromptSpeech.sourceAudio(at: input)
         try await PromptSpeech.run(locale: take.locale, audio: audio.map { await take.history.retain($0) }) { update in
             await self.receivePrompt(update, takeID: id)
         }
         await endingReviewTask?.value
-        let reached = latestPrompt?.read.count ?? 0
+        let reached = readingSnapshot?.read.count ?? 0
         print(name, "followed", reached, "of", progress.cues.count)
         guard reached == progress.cues.count else { throw RecorderError.invalidTake("Incomplete follow: " + name) }
 
