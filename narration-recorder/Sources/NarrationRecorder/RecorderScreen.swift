@@ -14,6 +14,11 @@ struct RecorderScreen: View {
     @ObservedObject private var capture: MediaCapture
     @FocusState private var scriptFocused: Bool
     @State private var showingAgentGuide = false
+    @AppStorage("readingSize") private var readingSize = 27.0
+    @AppStorage("readingWidth") private var readingWidth = 920.0
+    @State private var manualScroll = false
+    @State private var hideTakes = false
+    @State private var transientNotice: String?
     @State private var takeToDelete: RecordingTake?
 
     init(model: RecorderModel) {
@@ -29,9 +34,11 @@ struct RecorderScreen: View {
                 HStack(spacing: 0) {
                     scriptPane
                         .frame(maxWidth: .infinity)
-                    Rectangle().fill(grid).frame(width: 1)
-                    mediaPane
-                        .frame(width: showsVideoPreview ? floor(area.size.width * 0.45) : 282)
+                    if sidebarVisible {
+                        Rectangle().fill(grid).frame(width: 1)
+                        mediaPane
+                            .frame(width: showsVideoPreview ? floor(area.size.width * 0.45) : 294)
+                    }
                 }
             }
             Divider().overlay(grid)
@@ -50,6 +57,26 @@ struct RecorderScreen: View {
         .foregroundStyle(ink)
         .tint(signal)
         .onDisappear { model.windowDidClose() }
+        .onChange(of: model.takes.count) { old, new in
+            if new > old { hideTakes = false }
+        }
+        .task(id: model.promptProgress?.retakeCount) {
+            guard let progress = model.promptProgress, progress.retakeCount > 0 else {
+                transientNotice = nil
+                return
+            }
+            transientNotice = "Retake detected"
+        }
+        .onChange(of: model.promptProgress?.isRereadingEarlierParagraph) { previous, current in
+            if previous == true && current == false, let paragraph = model.promptProgress?.readingParagraph {
+                transientNotice = "Resumed · ¶\(paragraph)"
+            }
+        }
+        .task(id: transientNotice) {
+            guard transientNotice != nil else { return }
+            try? await Task.sleep(for: .seconds(1.7))
+            if !Task.isCancelled { transientNotice = nil }
+        }
         .sheet(isPresented: $model.showLargePreview) { CameraPreviewSheet(capture: capture) }
         .sheet(isPresented: $model.showLibrary) { RecordingLibraryView(model: model) }
         .sheet(isPresented: $showingAgentGuide) { AgentConnectionGuide() }
@@ -64,34 +91,47 @@ struct RecorderScreen: View {
     }
 
     private var header: some View {
-        HStack(alignment: .bottom, spacing: 20) {
+        HStack(spacing: 16) {
             Text(model.title)
-                .font(.system(size: 38, weight: .semibold))
-                .tracking(-1.6)
+                .font(.system(size: 23, weight: .semibold))
+                .tracking(-0.65)
                 .lineLimit(1)
                 .accessibilityAddTraits(.isHeader)
             Spacer(minLength: 10)
-            HStack(spacing: 8) {
-                ToolbarButton(title: "Connect an Agent", symbol: "link", caption: "Agent") { showingAgentGuide = true }
-                ToolbarButton(title: "Projects", symbol: "archivebox") { model.browseProjects() }
-                ToolbarButton(title: "New Recording", symbol: "plus", iconOnly: true) { model.newDraft() }
+            if model.busy {
+                Label(capture.previewing ? "Camera" : "Audio only", systemImage: capture.previewing ? "video" : "mic")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(muted)
+            } else {
+                HStack(spacing: 8) {
+                    ToolbarButton(title: "Connect an Agent", symbol: "link", caption: "Agent") { showingAgentGuide = true }
+                    ToolbarButton(title: "Projects", symbol: "archivebox") { model.browseProjects() }
+                    ToolbarButton(title: "New Recording", symbol: "plus", iconOnly: true) { model.newDraft() }
+                }
+                .disabled(model.previewBusy)
             }
-            .disabled(model.busy || model.previewBusy)
         }
+        .frame(height: 34)
         .padding(.horizontal, 28)
-        .padding(.top, 27)
-        .padding(.bottom, 18)
+        .padding(.vertical, 16)
     }
 
     private var scriptPane: some View {
         VStack(alignment: .leading, spacing: 16) {
             HStack(spacing: 10) {
                 sectionTitle("Script")
-                if let notice = model.retakeNotice, notice.confirmed {
-                    Label("Retake detected · \(notice.line)", systemImage: "arrow.uturn.backward")
-                        .font(.system(size: 12, weight: .medium))
-                        .lineLimit(1)
-                        .foregroundStyle(signal)
+                if model.busy, let progress = model.promptProgress {
+                    if progress.isRereadingEarlierParagraph, let paragraph = progress.readingParagraph {
+                        Label("Retaking ¶\(paragraph)", systemImage: "arrow.uturn.backward")
+                            .foregroundStyle(signal)
+                        if let resume = progress.resumeParagraph {
+                            Text("Resume at ¶\(resume)").foregroundStyle(muted)
+                        }
+                    } else if let transientNotice {
+                        Label(transientNotice, systemImage: "arrow.turn.down.right").foregroundStyle(signal)
+                    } else if let paragraph = progress.readingParagraph {
+                        Text("¶\(paragraph) of \(progress.paragraphCount)").foregroundStyle(muted)
+                    }
                 }
                 Spacer(minLength: 0)
                 if model.busy, model.promptProgress != nil {
@@ -100,7 +140,12 @@ struct RecorderScreen: View {
                         ProgressView().controlSize(.small)
                             .accessibilityLabel("Preparing speech recognition")
                     case .ready:
-                        if let progress = model.promptProgress, !progress.cues.isEmpty {
+                        if manualScroll {
+                            ToolbarButton(title: "Resume Follow-Along", symbol: "location.fill", caption: "Follow") {
+                                manualScroll = false
+                            }
+                            .keyboardShortcut("l", modifiers: .command)
+                        } else if let progress = model.promptProgress, !progress.cues.isEmpty {
                             ProgressView(value: Double(progress.read.count), total: Double(progress.cues.count))
                                 .progressViewStyle(.linear)
                                 .frame(width: 76)
@@ -115,6 +160,21 @@ struct RecorderScreen: View {
                             .help("Speech recognition is unavailable. Scroll to keep reading.")
                     }
                 } else if !model.busy {
+                    if !sidebarVisible {
+                        if model.previewBusy {
+                            ProgressView().controlSize(.small).accessibilityLabel("Starting camera")
+                        } else {
+                            ToolbarButton(title: "Turn On Camera", symbol: "video", iconOnly: true) {
+                                Task { await model.togglePreview() }
+                            }
+                        }
+                    }
+                    if !model.takes.isEmpty && !showsVideoPreview && model.previewTake == nil {
+                        ToolbarButton(title: hideTakes ? "Show Takes" : "Hide Takes", symbol: "sidebar.right", iconOnly: true) {
+                            hideTakes.toggle()
+                        }
+                    }
+                    readingSettings
                     if !model.draft.isEmpty {
                         ToolbarButton(title: model.editingScript ? "Finish Editing" : "Edit Script",
                                       symbol: model.editingScript ? "checkmark" : "pencil",
@@ -127,12 +187,14 @@ struct RecorderScreen: View {
                     }
                 }
             }
+            .font(.system(size: 13, weight: .medium))
+            .lineLimit(1)
             .frame(height: 34)
 
             ZStack(alignment: .topLeading) {
                 if !model.busy && (model.editingScript || model.draft.isEmpty) {
                     TextEditor(text: $model.draft)
-                        .font(.system(size: 27))
+                        .font(.system(size: readingSize))
                         .lineSpacing(10)
                         .scrollContentBackground(.hidden)
                         .padding(19)
@@ -152,7 +214,7 @@ struct RecorderScreen: View {
                     if progress.cues.isEmpty {
                         ScrollView {
                             Text(model.draft)
-                                .font(.system(size: 27))
+                                .font(.system(size: readingSize))
                                 .lineSpacing(10)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .padding(24)
@@ -160,16 +222,45 @@ struct RecorderScreen: View {
                         }
                     } else {
                         PromptReadingView(
-                            progress: progress, highlighting: model.busy && model.promptState != .unavailable
+                            progress: progress, highlighting: model.busy && model.promptState != .unavailable,
+                            fontSize: readingSize, manual: $manualScroll
                         )
                     }
                 }
             }
-            .background(.white.opacity(0.68))
-            .overlay(Rectangle().strokeBorder(scriptFocused ? ink : grid, lineWidth: 1).allowsHitTesting(false))
+            .frame(maxWidth: readingWidth, maxHeight: .infinity, alignment: .topLeading)
+            .background(scriptFocused ? .white.opacity(0.6) : .clear)
+            .overlay(Rectangle().strokeBorder(scriptFocused ? ink : .clear).allowsHitTesting(false))
+            .frame(maxWidth: .infinity)
         }
         .padding(.horizontal, 28)
-        .padding(.vertical, 22)
+        .padding(.vertical, 16)
+    }
+
+    private var sidebarVisible: Bool {
+        showsVideoPreview || model.previewTake != nil || (!hideTakes && !model.takes.isEmpty)
+    }
+
+    private var readingSettings: some View {
+        Menu {
+            Picker("Text size", selection: $readingSize) {
+                ForEach([23.0, 27.0, 32.0, 38.0, 46.0], id: \.self) { size in
+                    Text("\(Int(size)) pt").tag(size)
+                }
+            }
+            Picker("Line width", selection: $readingWidth) {
+                Text("Narrow").tag(660.0)
+                Text("Standard").tag(920.0)
+                Text("Full").tag(10000.0)
+            }
+        } label: {
+            Image(systemName: "textformat.size").frame(width: 28, height: 32)
+        }
+        .menuStyle(.borderlessButton)
+        .tint(ink)
+        .fixedSize()
+        .accessibilityLabel("Reading settings")
+        .help("Text size and line width")
     }
 
     private var showsVideoPreview: Bool {
@@ -322,6 +413,7 @@ struct RecorderScreen: View {
             ToolbarButton(title: "Delete Take \(number)", symbol: "trash", iconOnly: true) {
                 takeToDelete = take
             }
+            .padding(.leading, 5)
             .disabled(model.editingTakeIDs.contains(take.id))
         }
         .frame(minHeight: 35)
@@ -344,6 +436,9 @@ struct RecorderScreen: View {
 
             Spacer(minLength: 10)
 
+            if model.phase == .recording {
+                InputMeter(session: capture.session)
+            }
             HStack(spacing: 8) {
                 Image(systemName: statusSymbol)
                     .font(.system(size: 12, weight: .semibold))
@@ -400,6 +495,41 @@ struct RecorderScreen: View {
         case .submitted: "paperplane.circle"
         case .idle: "circle"
         }
+    }
+}
+
+private struct InputMeter: View {
+    let session: AVCaptureSession
+    @State private var quietSince: Date?
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 0.1)) { frame in
+            if let channel = session.outputs.compactMap({ $0.connection(with: .audio) }).first?.audioChannels.first {
+                let power = channel.averagePowerLevel.isFinite ? channel.averagePowerLevel : -160
+                let quiet = power < -60
+                let silent = quiet && quietSince.map { frame.date.timeIntervalSince($0) >= 4 } == true
+                HStack(spacing: 3) {
+                    if silent {
+                        Label("Low input", systemImage: "mic.slash")
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(muted)
+                    } else {
+                        ForEach(0..<10, id: \.self) { index in
+                            Rectangle()
+                                .fill(power > Float(index * 6 - 60) ? signal : grid)
+                                .frame(width: 3, height: CGFloat(5 + index))
+                        }
+                    }
+                }
+                .onChange(of: quiet, initial: true) { _, value in
+                    quietSince = value ? frame.date : nil
+                }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(silent ? "Low microphone input" : "Microphone level")
+                .accessibilityValue("\(Int(power)) decibels")
+            }
+        }
+        .frame(width: 91)
     }
 }
 
@@ -497,7 +627,7 @@ struct ToolbarButton: View {
             .padding(.horizontal, iconOnly ? 0 : 10)
             .frame(minWidth: 34, minHeight: 34)
             .background(hovering && enabled ? ink.opacity(0.06) : .clear)
-            .overlay(Rectangle().strokeBorder(focused ? ink : grid, lineWidth: focused ? 2 : 1))
+            .overlay(Rectangle().strokeBorder(focused ? ink : .clear, lineWidth: 2))
             .contentShape(Rectangle())
         }
         .buttonStyle(PlainFeedback())
@@ -516,7 +646,7 @@ private struct FilledButton: ButtonStyle {
         configuration.label
             .foregroundStyle(Color.white)
             .padding(.horizontal, 15)
-            .frame(minHeight: 38)
+            .frame(minWidth: 103, minHeight: 38)
             .background(background.opacity(enabled ? (configuration.isPressed ? 0.77 : 1) : 0.42))
             .contentShape(Rectangle())
     }

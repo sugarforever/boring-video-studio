@@ -2,6 +2,25 @@ import XCTest
 @testable import RecorderCore
 
 final class PromptProgressTests: XCTestCase {
+    func testReadingPositionRestoresTheInterruptedParagraph() {
+        let first = "Morning runners cross the narrow bridge."
+        let second = "Bright lanterns fill the crowded square."
+        let third = "Heavy clouds rise above the harbor."
+        var progress = PromptProgress(script: [first, second, third].joined(separator: "\n\n"))
+        XCTAssertNil(PromptProgress(script: "").readingParagraph)
+        XCTAssertEqual(progress.paragraphCount, 3)
+        for text in [first, second, "Heavy clouds rise"] { progress.receive(text, isFinal: true) }
+        XCTAssertEqual(progress.readingParagraph, 3)
+        progress.receive("Morning runners cross the narrow", isFinal: true)
+        XCTAssertEqual(progress.readingParagraph, 1)
+        XCTAssertEqual(progress.resumeParagraph, 3)
+        progress.receive("bridge.", isFinal: true)
+        XCTAssertEqual(progress.readingParagraph, 3)
+        XCTAssertNil(progress.resumeParagraph)
+        progress.receive("above the harbor.", isFinal: true)
+        XCTAssertEqual(progress.readingParagraph, 3)
+    }
+
     func testWordsStartUnmarkedAndOnlyRecognizedWordsTurnRed() {
         var progress = PromptProgress(script: "Today we are testing the recorder. Then we review the take.")
         XCTAssertTrue(progress.states[0].spoken.isEmpty)

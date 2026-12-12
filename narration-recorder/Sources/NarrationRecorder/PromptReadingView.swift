@@ -2,23 +2,27 @@ import RecorderCore
 import SwiftUI
 
 struct PromptReadingView: View {
-    private struct ScrollTarget: Equatable {
+    private struct ReadingLine: Equatable {
         let cue: Int
-        let retakeCount: Int
-        let highlighting: Bool
+        let y: CGFloat
     }
 
     let progress: PromptProgress
     let highlighting: Bool
+    let fontSize: CGFloat
+    @Binding var manual: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var lastScrolledRetake = 0
+    @State private var position = ScrollPosition(point: .zero)
+    @State private var scrollTask: Task<Void, Never>?
+    @State private var visibleCues: Set<Int> = []
+    @State private var readingLine: ReadingLine?
+    @State private var viewport: CGRect = .zero
 
-    private var scrollTarget: ScrollTarget {
-        ScrollTarget(cue: progress.current, retakeCount: progress.retakeCount, highlighting: highlighting)
-    }
-
-    private var motion: Animation? {
-        reduceMotion ? nil : .easeInOut(duration: 0.22)
+    private var target: Int? {
+        guard highlighting, !progress.cues.isEmpty,
+              progress.current > 0 || !progress.states[0].spoken.isEmpty || progress.retakeCount > 0
+        else { return nil }
+        return min(progress.current, progress.cues.count - 1)
     }
 
     var body: some View {
@@ -28,63 +32,125 @@ struct PromptReadingView: View {
                     ForEach(progress.cues.indices, id: \.self) { index in
                         cue(at: index)
                             .id(index)
+                            .onAppear { visibleCues.insert(index) }
+                            .onDisappear { visibleCues.remove(index) }
                     }
                 }
                 .textSelection(.enabled)
-                .padding(14)
+                .padding(.vertical, 12)
+                .padding(.horizontal, 22)
+                .coordinateSpace(name: "manuscript")
+            }
+            .scrollPosition($position)
+            .onScrollGeometryChange(for: CGRect.self) { $0.visibleRect } action: { _, rect in
+                viewport = rect
+            }
+            .onScrollPhaseChange { _, phase in
+                if highlighting && phase == .interacting { manual = true }
             }
             .accessibilityLabel("Script")
-            .task(id: scrollTarget) {
-                guard highlighting else { return }
-                let detected = scrollTarget.retakeCount > lastScrolledRetake
-                lastScrolledRetake = scrollTarget.retakeCount
-                let retake = progress.firstRetakeCueInUpdate ?? progress.retakeCue
-                let target = detected ? retake ?? progress.current : progress.current
-                guard progress.cues.indices.contains(target) else { return }
-                withAnimation(motion) { reader.scrollTo(target, anchor: UnitPoint(x: 0, y: 0.31)) }
-                // A single speech update can contain an entire reread.
-                if target != progress.current, !progress.isRereadingEarlierParagraph,
-                   progress.cues.indices.contains(progress.current) {
-                    try? await Task.sleep(for: .seconds(1))
-                    guard !Task.isCancelled else { return }
-                    withAnimation(motion) { reader.scrollTo(progress.current, anchor: UnitPoint(x: 0, y: 0.31)) }
+            .onChange(of: highlighting) { _, enabled in
+                if !enabled { manual = false }
+            }
+            .onDisappear { scrollTask?.cancel() }
+            .onChange(of: FollowRequest(target: target, line: readingLine, manual: manual)) { _, _ in
+                scrollTask?.cancel()
+                guard let target, !manual, viewport.height > 0 else { return }
+                if let line = readingLine, line.cue == target {
+                    scrollTask = Task { await follow(line) }
+                } else if !visibleCues.contains(target) {
+                    // Materialize a distant cue before measuring the active line.
+                    reader.scrollTo(target, anchor: UnitPoint(x: 0, y: 0.32))
                 }
             }
+        }
+    }
+
+    private struct FollowRequest: Equatable {
+        let target: Int?
+        let line: ReadingLine?
+        let manual: Bool
+    }
+
+    private func follow(_ line: ReadingLine) async {
+        let relative = (line.y - viewport.minY) / viewport.height
+        guard !(0.16...0.63).contains(relative) else { return }
+        let start = viewport.minY
+        let destination = max(0, line.y - viewport.height * 0.32)
+        guard abs(destination - start) > 1 else { return }
+        // A new reading line, a retake or a manual scroll cancels this task.
+        // SwiftUI can defer scroll animations when the window is obscured.
+        let clock = ContinuousClock()
+        let began = clock.now
+        while !Task.isCancelled {
+            let time = min(1, Double((clock.now - began) / .milliseconds(220)))
+            let fraction = reduceMotion ? 1 : time * time * (3 - 2 * time)
+            position.scrollTo(y: start + (destination - start) * fraction)
+            if fraction >= 1 { return }
+            try? await Task.sleep(for: .milliseconds(16))
         }
     }
 
     private func cue(at index: Int) -> some View {
         let cue = progress.cues[index]
         let state = progress.states[index]
+        let reached = highlighting ? progress.reachedWords(in: index) : []
+        let active = index == target
         return FollowAlongText(
             cue: cue, spoken: highlighting ? state.spoken : [],
-            contextual: highlighting ? progress.reachedWords(in: index).subtracting(state.spoken) : []
+            contextual: reached.subtracting(state.spoken), focus: active ? reached.max() ?? 0 : nil
         )
-        .font(.system(size: 27))
+        .font(.system(size: fontSize))
         .lineSpacing(10)
         .foregroundStyle(ink)
-        .padding(.horizontal, 10)
+        .opacity(progress.isRereadingEarlierParagraph && progress.read.contains(index) ? 0.72 : 1)
+        .overlayPreferenceValue(Text.LayoutKey.self) { anchors in
+            if active, let anchor = anchors.first,
+               let line = anchor.layout.first(where: { line in
+                   line.contains { $0[ReadingWord.self] != nil }
+               }) {
+                GeometryReader { proxy in
+                    let center = proxy[anchor.origin].y + line.typographicBounds.rect.midY
+                    Rectangle()
+                        .fill(signal)
+                        .frame(width: 3, height: fontSize)
+                        .position(x: -15, y: center)
+                        .accessibilityHidden(true)
+                        .onGeometryChange(for: CGFloat.self) { geometry in
+                            geometry.frame(in: .named("manuscript")).minY + center
+                        } action: { y in
+                            readingLine = ReadingLine(cue: index, y: y)
+                        }
+                }
+                .allowsHitTesting(false)
+            }
+        }
         .padding(.vertical, 7)
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.top, index > 0 && cue.startsParagraph ? 13 : 0)
     }
 }
 
+private struct ReadingWord: TextAttribute {}
+
 private struct FollowAlongText: View {
-    private nonisolated static let fillDuration = 0.18
+    private nonisolated static let fillDuration = 0.15
 
     let cue: PromptProgress.Cue
     let spoken: Set<Int>
     let contextual: Set<Int>
+    let focus: Int?
+    @Environment(\.colorSchemeContrast) private var contrast
     private var highlighted: Set<Int> { spoken.union(contextual) }
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var fillStarts: [Int: Date] = [:]
     @State private var displayedSpoken: Set<Int>
 
-    init(cue: PromptProgress.Cue, spoken: Set<Int>, contextual: Set<Int>) {
+    init(cue: PromptProgress.Cue, spoken: Set<Int>, contextual: Set<Int>, focus: Int?) {
         self.cue = cue
         self.spoken = spoken
         self.contextual = contextual
+        self.focus = focus
         _displayedSpoken = State(initialValue: spoken.union(contextual))
     }
 
@@ -108,8 +174,11 @@ private struct FollowAlongText: View {
             fillStarts = fillStarts.filter {
                 current.contains($0.key) && now.timeIntervalSince($0.value) < Self.fillDuration
             }
-            for index in current.subtracting(previous) {
-                fillStarts[index] = now
+            if !previous.isSubset(of: current) { fillStarts.removeAll() }
+            // Finish older words immediately after a large speech update.
+            // The final three words sweep in order within a 200 ms budget.
+            for (slot, index) in current.subtracting(previous).sorted().suffix(3).enumerated() {
+                fillStarts[index] = now.addingTimeInterval(Double(slot) * 0.025)
             }
         }
         .onChange(of: reduceMotion) { _, enabled in
@@ -128,13 +197,16 @@ private struct FollowAlongText: View {
         var text = Text(verbatim: "")
         var start = cue.text.startIndex
         let visibleWords = reduceMotion ? highlighted : highlighted.intersection(displayedSpoken)
-        for index in visibleWords.sorted() {
+        for index in visibleWords.union([focus].compactMap { $0 }).sorted() {
             let range = cue.wordRanges[index]
             let intervening = Text(verbatim: String(cue.text[start..<range.lowerBound]))
-            let word = Text(verbatim: String(cue.text[range]))
-            let color = spoken.contains(index) ? signal : signal.opacity(0.73)
+            let plain = Text(verbatim: String(cue.text[range]))
+            let word = index == focus ? plain.customAttribute(ReadingWord()) : plain
+            let color = spoken.contains(index) || contrast == .increased ? signal : signal.opacity(0.82)
             let marked: Text
-            if !reduceMotion, let began = fillStarts[index] {
+            if !visibleWords.contains(index) {
+                marked = word
+            } else if !reduceMotion, let began = fillStarts[index] {
                 marked = overlay
                     ? word.foregroundColor(color).customAttribute(FillStart(date: began))
                     : word

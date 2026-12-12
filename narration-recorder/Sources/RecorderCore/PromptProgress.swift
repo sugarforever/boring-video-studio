@@ -115,6 +115,18 @@ public struct PromptProgress: Sendable {
     private let alignmentIndex: [String: [Int]]
     private var suspended: SuspendedReading?
     public var isRereadingEarlierParagraph: Bool { suspended != nil }
+    public var readingParagraph: Int? {
+        guard !cues.isEmpty else { return nil }
+        return paragraphForCue[min(current, cues.count - 1)] + 1
+    }
+
+    public var resumeParagraph: Int? {
+        guard let suspended, paragraphForCue.indices.contains(suspended.cue) else { return nil }
+        return paragraphForCue[suspended.cue] + 1
+    }
+
+    public var paragraphCount: Int { paragraphs.count }
+
     private var offset = 0
     private var pending: ArraySlice<Word> = []
     private var unalignedUpdates = 0
