@@ -27,7 +27,7 @@ public struct PromptProgress: Sendable {
         case matched(cue: Int, word: Int, startMs: Int?, endMs: Int?)
         case changed(cue: Int)
         case retake(cue: Int, abandoned: Bool, restart: CaptureSpan?)
-        case phraseRetake(cue: Int, previous: CaptureSpan, restart: CaptureSpan)
+        case phraseRetake(cue: Int, previous: CaptureSpan, restart: CaptureSpan, firstWordEnd: Int? = nil)
         case historicalRetake(cue: Int, interrupted: Int, wholeParagraph: Bool, verifiedOpening: Bool)
         case abandonedHistoricalRetake(cue: Int)
         case completed(cue: Int, matchedEnding: Bool)
@@ -348,7 +348,9 @@ public struct PromptProgress: Sendable {
         if recentMatches.count >= previousWords,
            let start = recentMatches.suffix(previousWords).first?.startSpan?.startMs,
            let lastEnd, let restart {
-            events.append(.phraseRetake(cue: current, previous: .init(startMs: start, endMs: lastEnd), restart: restart))
+            let firstWordEnd = previousWords >= 2 ? recentMatches.suffix(previousWords).first?.endMs : nil
+            events.append(.phraseRetake(cue: current, previous: .init(startMs: start, endMs: lastEnd),
+                                        restart: restart, firstWordEnd: firstWordEnd))
         }
         recentMatches.removeAll()
     }

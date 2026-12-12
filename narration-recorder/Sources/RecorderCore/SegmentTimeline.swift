@@ -24,7 +24,14 @@ public struct SegmentTimeline: Codable, Sendable {
         public fileprivate(set) var decision: Decision
     }
 
+    fileprivate struct PhraseJoin: Codable, Sendable {
+        let proposed: PromptProgress.CaptureSpan
+        let firstWordEnd: Int
+        let restart: PromptProgress.CaptureSpan
+    }
+
     public struct Segment: Codable, Sendable {
+        fileprivate var phraseJoins: [PhraseJoin]?
         public let script: String
         public fileprivate(set) var boundary: PromptProgress.CaptureSpan?
         public fileprivate(set) var cuts: [PromptProgress.CaptureSpan] = []
@@ -156,14 +163,20 @@ public struct SegmentTimeline: Codable, Sendable {
                 case let .retake(cue, abandoned, restart):
                     retake(cue: cue, abandoned: abandoned, restart: restart)
                     checkpoint = true
-                case let .phraseRetake(cue, previous, restart):
+                case let .phraseRetake(cue, previous, restart, firstWordEnd):
                     let segment = paragraphForCue[cue]
                     timeline.segments[segment].retakes += 1
                     if attempts[cue]?.changed == false, restart.startMs - previous.endMs >= 100,
                        let cut = Self.cut(
                         start: previous.startMs, end: previous.endMs, restart: restart
                     ) {
-                        attempts[cue]?.cuts.append(.init(startMs: cut.startMs, endMs: max(cut.endMs, previous.endMs)))
+                        attempts[cue]?.cuts.append(cut)
+                        if let firstWordEnd, firstWordEnd > previous.startMs, firstWordEnd < previous.endMs {
+                            if timeline.segments[segment].phraseJoins == nil { timeline.segments[segment].phraseJoins = [] }
+                            timeline.segments[segment].phraseJoins?.append(
+                                PhraseJoin(proposed: cut, firstWordEnd: firstWordEnd, restart: restart)
+                            )
+                        }
                     }
                 case let .historicalRetake(cue, interrupted, wholeParagraph, verifiedOpening):
                     startHistoricalRetake(cue: cue, interrupted: interrupted, wholeParagraph: wholeParagraph)
@@ -494,7 +507,13 @@ extension SegmentTimeline {
         }
         for index in result.segments.indices {
             let segment = result.segments[index]
-            result.segments[index].cuts = segment.cuts.compactMap { boundaries?.removedSpeech($0) }
+            result.segments[index].cuts = segment.cuts.compactMap { cut in
+                guard let boundaries else { return nil }
+                if let verified = boundaries.removedSpeech(cut) { return verified }
+                guard let join = segment.phraseJoins?.first(where: { $0.proposed == cut }) else { return nil }
+                return boundaries.joinRepeatedWords(firstEnd: join.firstWordEnd, restart: join.restart)
+            }
+            result.segments[index].phraseJoins = nil
             result.segments[index].replacement = segment.replacement.flatMap(verified)
             result.segments[index].sentenceReplacements = segment.sentenceReplacements?.compactMap(verified)
             for (id, reading) in (segment.readings ?? []).enumerated() where reading.decision == .selected {

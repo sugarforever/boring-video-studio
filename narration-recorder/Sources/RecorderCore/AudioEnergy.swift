@@ -57,17 +57,24 @@ public struct AudioEnergy: Sendable {
         let speech = sorted[(sorted.count - 1) * 4 / 5]
         let threshold = min(0.018, max(noise * 2.5, max(0.0015, speech * 0.055)))
 
-        var quiet: [PromptProgress.CaptureSpan] = []
-        var start: Int?
-        for (index, value) in rms.enumerated() {
-            if let value, value <= threshold {
-                if start == nil { start = index * stepMs }
-            } else if let beginning = start {
-                quiet.append(.init(startMs: beginning, endMs: index * stepMs))
-                start = nil
+        func windows(below limit: Double) -> [PromptProgress.CaptureSpan] {
+            var quiet: [PromptProgress.CaptureSpan] = []
+            var start: Int?
+            for (index, value) in rms.enumerated() {
+                if let value, value <= limit {
+                    if start == nil { start = index * stepMs }
+                } else if let beginning = start {
+                    quiet.append(.init(startMs: beginning, endMs: index * stepMs))
+                    start = nil
+                }
             }
+            if let start { quiet.append(.init(startMs: start, endMs: durationMs)) }
+            return quiet
         }
-        if let start { quiet.append(.init(startMs: start, endMs: durationMs)) }
-        return AcousticBoundaries(quiet: quiet, durationMs: durationMs)
+        // A matched word boundary can be a soft consonant. Only paired
+        // phrase joins use this level, never pause trimming or paragraph cuts.
+        let wordLevel = min(0.022, threshold * 2)
+        return AcousticBoundaries(quiet: windows(below: threshold), durationMs: durationMs,
+                                  wordGaps: windows(below: wordLevel))
     }
 }

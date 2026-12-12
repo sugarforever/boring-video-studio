@@ -204,6 +204,23 @@ final class SegmentTimelineTests: XCTestCase {
         XCTAssertEqual(planner.finish(durationMs: 2300).retained, [.init(startMs: 0, endMs: 2300)])
     }
 
+    func testContinuousPhraseCanJoinInsideMatchingWordsOnlyWithAcousticSupport() {
+        var progress = PromptProgress(script: "We can now listen to the finished recording.")
+        var planner = SegmentTimeline.Planner(cues: progress.cues)
+        say("We can now listen to the finished", at: 1000, wordMs: 200, progress: &progress, planner: &planner)
+        say("the finished recording", at: 3300, wordMs: 200, progress: &progress, planner: &planner)
+        let plan = planner.finish(durationMs: 4200)
+        let pause = PromptProgress.CaptureSpan(startMs: 2410, endMs: 3300)
+        let first = PromptProgress.CaptureSpan(startMs: 2180, endMs: 2220)
+        let second = PromptProgress.CaptureSpan(startMs: 3480, endMs: 3520)
+        func cuts(_ quiet: [PromptProgress.CaptureSpan]) -> [PromptProgress.CaptureSpan] {
+            plan.verifyingSplices(with: .init(quiet: quiet, durationMs: 4200)).proposedCuts
+        }
+        XCTAssertEqual(cuts([pause, first, second]), [.init(startMs: 2200, endMs: 3500)])
+        XCTAssertTrue(cuts([pause, first]).isEmpty)
+        XCTAssertTrue(cuts([first, second]).isEmpty)
+    }
+
     func testOneInflectionInAbandonedPhraseCanBeVerifiedAgainstTheContinuation() {
         let sentence = "Today we are testing the narration recorder."
         var progress = PromptProgress(script: sentence)

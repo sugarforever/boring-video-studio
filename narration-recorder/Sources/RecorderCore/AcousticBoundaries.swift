@@ -6,12 +6,14 @@ public struct AcousticBoundaries: Sendable {
     private let quiet: [PromptProgress.CaptureSpan]
     let quietWindows: [PromptProgress.CaptureSpan]
     private let durationMs: Int
+    private let wordGaps: [PromptProgress.CaptureSpan]
 
-    public init(quiet: [PromptProgress.CaptureSpan], durationMs: Int) {
+    public init(quiet: [PromptProgress.CaptureSpan], durationMs: Int, wordGaps: [PromptProgress.CaptureSpan]? = nil) {
         quietWindows = quiet.filter { $0.startMs >= 0 && $0.endMs <= durationMs && $0.endMs > $0.startMs }
             .sorted { $0.startMs < $1.startMs }
         self.quiet = quietWindows.filter { $0.endMs - $0.startMs >= 100 }
         self.durationMs = durationMs
+        self.wordGaps = wordGaps ?? quietWindows
     }
 
     private func leadIn(at hint: Int) -> Int? {
@@ -80,6 +82,26 @@ public struct AcousticBoundaries: Sendable {
         guard let quietLead = early ?? (openingDuration <= 2_500 ? candidates.last : nil) else { return nil }
         let start = quietLead.endMs - 45
         return end > start ? .init(startMs: start, endMs: end) : nil
+    }
+
+    // Continuous speech may have no silence before a repeated phrase. Keep
+    // its first word once and join at the same low-energy boundary in both reads.
+    func joinRepeatedWords(firstEnd: Int, restart: PromptProgress.CaptureSpan) -> PromptProgress.CaptureSpan? {
+        guard restart.endMs - restart.startMs >= 60,
+              restart.endMs - restart.startMs <= 650,
+              nearby(restart.startMs, before: 150, after: 60).contains(where: {
+                  $0.startMs >= firstEnd && abs($0.endMs - restart.startMs) <= 150
+              }) else { return nil }
+        func interior(near hint: Int) -> Int? {
+            wordGaps.compactMap { window -> Int? in
+                guard window.endMs - window.startMs >= 20 else { return nil }
+                let point = min(max(hint, window.startMs + 10), window.endMs - 10)
+                return abs(point - hint) <= 50 ? point : nil
+            }.min { abs($0 - hint) < abs($1 - hint) }
+        }
+        guard let left = interior(near: firstEnd), let right = interior(near: restart.endMs),
+              left < restart.startMs, right > restart.startMs else { return nil }
+        return .init(startMs: left, endMs: right)
     }
 
     func removedSpeech(_ hint: PromptProgress.CaptureSpan) -> PromptProgress.CaptureSpan? {
