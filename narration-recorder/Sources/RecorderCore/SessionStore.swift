@@ -254,6 +254,10 @@ public struct SessionStore: Sendable {
             }
 
             let folder = try takeDirectory(id: id, create: false)
+            guard let lease = try EditLease(folder: folder) else {
+                throw RecorderError.invalidTake("The take is being edited.")
+            }
+            defer { withExtendedLifetime(lease) {} }
             var state = previous
             for offset in state.takes.indices where state.takes[offset].number == nil {
                 state.takes[offset].number = offset + 1
@@ -309,6 +313,7 @@ public struct SessionStore: Sendable {
             try Self.requireNonemptyFile(at: folder.appendingPathComponent(analysis.timelineName))
             let edit = EditedTake(media: "takes/\(id)/\(name)", durationMs: durationMs, cutCount: cutCount, analysis: analysis)
             try Self.writeOnce(Self.encode(edit), to: folder.appendingPathComponent("edit.json"))
+            try? FileManager.default.removeItem(at: folder.appendingPathComponent("edit-job.json"))
         }
     }
 
@@ -327,9 +332,12 @@ public struct SessionStore: Sendable {
         return edit
     }
 
-    public func submit(useEdited: Bool = false) throws -> URL {
+    public func submit(useEdited: Bool = false, expectedTakeID: String? = nil) throws -> URL {
         try Self.locked(in: directory) {
             var state = try currentState()
+            if let expectedTakeID, expectedTakeID != state.selectedTakeId {
+                throw RecorderError.invalidTake("The selected take has changed. Select it again before sending.")
+            }
             if state.phase == .submitted, let path = state.manifestPath {
                 return try manifestURL(path: path)
             }
@@ -368,6 +376,9 @@ public struct SessionStore: Sendable {
         try Self.requireNonemptyFile(at: folder.appendingPathComponent("original.\(take.mode.fileExtension)"))
         try Self.requireNonemptyFile(at: folder.appendingPathComponent("script.txt"))
         let edited = useEdited ? try loadEditedTake(id: take.id) : nil
+        guard !useEdited || edited != nil else {
+            throw RecorderError.invalidTake("The selected edit is unavailable. Select Original to send the recording.")
+        }
         let analysis = edited?.selectedAnalysis ?? .live
         let transcript = folder.appendingPathComponent(analysis.transcriptName)
         return HandoffManifest.Selection(
@@ -594,5 +605,103 @@ extension SessionStore {
     private static func fileDate(_ url: URL) -> Date? {
         guard let attributes = try? FileManager.default.attributesOfItem(atPath: url.path) else { return nil }
         return (attributes[.creationDate] ?? attributes[.modificationDate]) as? Date
+    }
+}
+
+/// An OS lock is released on process exit even if an export was interrupted.
+public final class EditLease: Sendable {
+    private let descriptor: Int32
+
+    fileprivate init?(folder: URL) throws {
+        let path = folder.appendingPathComponent(".edit.lock").path
+        let fd = Darwin.open(path, O_CREAT | O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC, 0o600)
+        guard fd >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        guard flock(fd, LOCK_EX | LOCK_NB) == 0 else {
+            let code = errno
+            _ = Darwin.close(fd)
+            if code == EWOULDBLOCK { return nil }
+            throw POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO)
+        }
+        descriptor = fd
+    }
+
+    deinit { _ = Darwin.close(descriptor) }
+}
+
+public struct PendingEdit: Codable, Sendable {
+    public enum Stage: String, Codable, Sendable { case captured, analyzing, exporting, failed }
+    public let id: String
+    public let mode: RecordingMode
+    public let durationMs: Int
+    public let hasSourceTiming: Bool
+    public let script: String
+    let captureName: String
+    public var stage: Stage
+    public var analysis: EditAnalysis?
+}
+
+extension SessionStore {
+    public func beginFinalization(
+        id: String, capture: URL, mode: RecordingMode, durationMs: Int, script: String, hasSourceTiming: Bool
+    ) throws -> (PendingEdit, EditLease) {
+        try Self.locked(in: directory) {
+            let folder = try takeDirectory(id: id, create: false)
+            guard let lease = try EditLease(folder: folder),
+                  capture == folder.appendingPathComponent(capture.lastPathComponent),
+                  capture.lastPathComponent.hasPrefix("capture-"), capture.pathExtension == mode.fileExtension,
+                  durationMs > 0 else { throw RecorderError.invalidTake("The capture is unavailable.") }
+            try Self.requireNonemptyFile(at: capture)
+            let job = PendingEdit(id: id, mode: mode, durationMs: durationMs, hasSourceTiming: hasSourceTiming,
+                                  script: script, captureName: capture.lastPathComponent, stage: .captured)
+            try Self.writeOnce(Self.encode(job), to: folder.appendingPathComponent("edit-job.json"))
+            return (job, lease)
+        }
+    }
+
+    public func pendingEditIDs() throws -> [String] {
+        let takes = directory.appendingPathComponent("takes")
+        guard try Self.itemType(at: takes) == .typeDirectory else { return [] }
+        return try FileManager.default.contentsOfDirectory(atPath: takes.path).filter { id in
+            guard let folder = try? takeDirectory(id: id, create: false) else { return false }
+            return try Self.itemType(at: folder.appendingPathComponent("edit-job.json")) == .typeRegular
+        }
+    }
+
+    public func resumeEdit(id: String) throws -> (PendingEdit, EditLease)? {
+        try Self.locked(in: directory) {
+            let folder = try takeDirectory(id: id, create: false)
+            guard let lease = try EditLease(folder: folder) else { return nil }
+            let url = folder.appendingPathComponent("edit-job.json")
+            guard try Self.itemType(at: url) != nil else { return nil }
+            if try loadEditedTake(id: id) != nil {
+                try FileManager.default.removeItem(at: url)
+                return nil
+            }
+            let job = try Self.decode(PendingEdit.self, at: url)
+            guard job.id == id else { throw RecorderError.invalidTake("Mismatched edit request.") }
+            return (job, lease)
+        }
+    }
+
+    /// Safe to replay after either the rename or the session-state write.
+    public func finalizeOriginal(_ job: PendingEdit) throws -> URL {
+        let folder = try takeDirectory(id: job.id, create: false)
+        let original = folder.appendingPathComponent("original.\(job.mode.fileExtension)")
+        if try Self.itemType(at: original) == nil {
+            try Self.checkComponent(job.captureName)
+            let capture = folder.appendingPathComponent(job.captureName)
+            guard job.captureName.hasPrefix("capture-"), capture.pathExtension == job.mode.fileExtension else {
+                throw RecorderError.invalidPath(capture.path)
+            }
+            try Self.requireNonemptyFile(at: capture)
+            try FileManager.default.moveItem(at: capture, to: original)
+        }
+        try completeTake(id: job.id, mode: job.mode, durationMs: job.durationMs, script: job.script)
+        return original
+    }
+
+    public func checkpoint(_ job: PendingEdit) throws {
+        let folder = try takeDirectory(id: job.id, create: false)
+        try Self.encode(job).write(to: folder.appendingPathComponent("edit-job.json"), options: .atomic)
     }
 }

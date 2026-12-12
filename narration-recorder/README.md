@@ -24,7 +24,9 @@ Click **Connect an Agent** to copy instructions with the full path to the bundle
 narration-recorder record --script /path/to/narration.md
 ```
 
-The command accepts TXT, Markdown, SRT, and VTT. It uses the current directory as the project folder unless you specify `--workspace`. It opens the app with the script and waits for you to finish recording and send a take. When the status is `submitted`, the result includes the absolute `mediaPath` and `scriptPath`. The `tracks` field identifies which tracks were recorded. When an Edited version is ready, `mediaPath` points to it and `originalMediaPath`, `editTimelinePath`, and, when available, `timedTranscriptPath` point to the source files.
+The command accepts TXT, Markdown, SRT, and VTT. It uses the current directory as the project folder unless you specify `--workspace`. It opens the app with the script and waits for you to finish recording and send a take. When the status is `submitted`, the result includes the absolute `mediaPath` and `scriptPath`. The `tracks` field identifies which tracks were recorded. The Send button names the version to be delivered. Playback selects Original or Edited for that take, including after closing playback. Edited is the default when available. For an edited delivery, `mediaPath` points to the edit and `originalMediaPath`, `editTimelinePath`, and, when available, `timedTranscriptPath` point to the source files.
+
+After capture finishes, interrupted edits resume on relaunch or when reopening the request. A failed edit leaves the original available. Use the retry arrow in Takes to run it again.
 
 The default wait is 30 minutes. Use `--timeout` to choose another duration in seconds. To resume waiting for the same project, run `record --id <recordingId>` from the same folder. Callers can also use `open --request`, `status`, or `wait` individually. Recordings and script snapshots are saved under `narration/recordings/` in the project.
 

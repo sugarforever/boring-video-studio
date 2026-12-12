@@ -21,6 +21,26 @@ final class SegmentJournal: @unchecked Sendable {
         planner = SegmentTimeline.Planner(cues: cues)
     }
 
+    /// Rebuild the planner from durable final packets before scheduling new work.
+    func restore(script: String) throws {
+        let url = directory.appendingPathComponent(analysis.transcriptName)
+        guard FileManager.default.fileExists(atPath: url.path) else {
+            planner.invalidateTiming()
+            return
+        }
+        let bytes = try Data(contentsOf: url)
+        var progress = PromptProgress(script: script)
+        let decoder = JSONDecoder()
+        for line in bytes.split(separator: 10) {
+            guard let packet = try? decoder.decode(TranscriptPacket.self, from: line) else {
+                planner.invalidateTiming()
+                return
+            }
+            progress.receive(packet.text, isFinal: true, timing: packet.timing)
+            _ = planner.consume(progress.events)
+        }
+    }
+
     func append(text: String, timing: [PromptProgress.TimedText], events: [PromptProgress.Event]) {
         queue.async {
             guard self.failure == nil else { return }

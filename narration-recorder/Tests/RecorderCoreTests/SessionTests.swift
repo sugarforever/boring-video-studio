@@ -202,6 +202,70 @@ final class SessionTests: XCTestCase {
         XCTAssertEqual(try store.state().selectedTakeId, "second")
     }
 
+    func testInterruptedCaptureCanResumeBeforeOrAfterMediaRename() throws {
+        for alreadyMoved in [false, true] {
+            let store = try SessionStore.prepare(request: makeRequest(), workspace: makeWorkspace())
+            let original = try store.makeTakeURL(id: "interrupted", mode: .audio)
+            let folder = original.deletingLastPathComponent()
+            let capture = folder.appendingPathComponent("capture-test.wav")
+            try Data([1, 2, 3]).write(to: capture)
+            do {
+                let (_, lease) = try store.beginFinalization(
+                    id: "interrupted", capture: capture, mode: .audio, durationMs: 300, script: "新版稿件", hasSourceTiming: true
+                )
+                try withExtendedLifetime(lease) {
+                    XCTAssertNil(try store.resumeEdit(id: "interrupted"))
+                    if alreadyMoved { try FileManager.default.moveItem(at: capture, to: original) }
+                }
+            }
+            let reopened = try SessionStore(requestURL: store.requestURL)
+            XCTAssertEqual(try reopened.pendingEditIDs(), ["interrupted"])
+            do {
+                var (job, lease) = try XCTUnwrap(try reopened.resumeEdit(id: "interrupted"))
+                defer { withExtendedLifetime(lease) {} }
+                XCTAssertEqual(try reopened.finalizeOriginal(job), original)
+                XCTAssertEqual(try reopened.finalizeOriginal(job), original)
+                XCTAssertThrowsError(try reopened.deleteTake(id: job.id) { _ in XCTFail("Editing take was deleted") })
+                XCTAssertEqual(try reopened.state().takes.map(\.id), ["interrupted"])
+                XCTAssertEqual(try String(contentsOf: folder.appendingPathComponent("script.txt"), encoding: .utf8), "新版稿件")
+                job.stage = .failed
+                job.analysis = .live
+                try reopened.checkpoint(job)
+            }
+            let (pending, lease) = try XCTUnwrap(try store.resumeEdit(id: "interrupted"))
+            defer { withExtendedLifetime(lease) {} }
+            XCTAssertEqual(pending.stage, .failed)
+            XCTAssertEqual(pending.analysis, .live)
+            let edited = folder.appendingPathComponent("edited-test.wav")
+            try Data([2, 3]).write(to: edited)
+            XCTAssertThrowsError(try store.publishEditedTake(id: pending.id, file: edited, durationMs: 200, cutCount: 1))
+            XCTAssertEqual(try store.pendingEditIDs(), ["interrupted"])
+            try Data([4]).write(to: folder.appendingPathComponent("segment-timeline.json"))
+            try store.publishEditedTake(id: pending.id, file: edited, durationMs: 200, cutCount: 1)
+            XCTAssertTrue(try store.pendingEditIDs().isEmpty)
+            XCTAssertEqual(try Data(contentsOf: original), Data([1, 2, 3]))
+        }
+    }
+
+    func testOriginalDeliveryStaysBoundToSelectedTakeEvenAfterEditFinishes() throws {
+        let store = try SessionStore.prepare(request: makeRequest(), workspace: makeWorkspace())
+        try completeTake("first", script: "First", in: store)
+        try completeTake("second", script: "Second", in: store)
+        XCTAssertThrowsError(try store.submit(useEdited: false, expectedTakeID: "first"))
+        XCTAssertThrowsError(try store.submit(useEdited: true, expectedTakeID: "second"))
+        let folder = store.directory.appendingPathComponent("takes/second")
+        let edited = folder.appendingPathComponent("edited-test.wav")
+        try Data([2, 3]).write(to: edited)
+        try Data([4]).write(to: folder.appendingPathComponent("segment-timeline.json"))
+        try store.publishEditedTake(id: "second", file: edited, durationMs: 100, cutCount: 1)
+        _ = try store.submit(useEdited: false, expectedTakeID: "second")
+        let selection = try XCTUnwrap(try store.snapshot().handoff?.selections.first)
+        XCTAssertEqual(selection.media, "takes/second/original.wav")
+        XCTAssertNil(selection.originalMedia)
+        XCTAssertEqual(selection.durationMs, 200)
+        XCTAssertTrue(try store.pendingEditIDs().isEmpty)
+    }
+
     private func makeWorkspace() throws -> URL {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("Recorder tests 口播 \(UUID().uuidString)", isDirectory: true)

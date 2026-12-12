@@ -14,7 +14,6 @@ struct RecorderScreen: View {
     @ObservedObject private var capture: MediaCapture
     @FocusState private var scriptFocused: Bool
     @State private var showingAgentGuide = false
-    @State private var editingScript = false
     @State private var takeToDelete: RecordingTake?
 
     init(model: RecorderModel) {
@@ -54,9 +53,6 @@ struct RecorderScreen: View {
         .sheet(isPresented: $model.showLargePreview) { CameraPreviewSheet(capture: capture) }
         .sheet(isPresented: $model.showLibrary) { RecordingLibraryView(model: model) }
         .sheet(isPresented: $showingAgentGuide) { AgentConnectionGuide() }
-        .onChange(of: model.busy) { _, busy in
-            if busy { editingScript = false }
-        }
         .alert("Move this take to the Trash?", isPresented: Binding(
             get: { takeToDelete != nil }, set: { if !$0 { takeToDelete = nil } }
         ), presenting: takeToDelete) { take in
@@ -120,22 +116,21 @@ struct RecorderScreen: View {
                     }
                 } else if !model.busy {
                     if !model.draft.isEmpty {
-                        ToolbarButton(title: editingScript ? "Finish Editing" : "Edit Script",
-                                      symbol: editingScript ? "checkmark" : "pencil",
-                                      caption: editingScript ? "Done" : "Edit") {
-                            editingScript.toggle()
+                        ToolbarButton(title: model.editingScript ? "Finish Editing" : "Edit Script",
+                                      symbol: model.editingScript ? "checkmark" : "pencil",
+                                      caption: model.editingScript ? "Done" : "Edit") {
+                            model.editingScript.toggle()
                         }
                     }
                     ToolbarButton(title: "Import Script", symbol: "arrow.down.doc", caption: "Import") {
                         model.importScript()
-                        editingScript = false
                     }
                 }
             }
             .frame(height: 34)
 
             ZStack(alignment: .topLeading) {
-                if !model.busy && (editingScript || model.draft.isEmpty) {
+                if !model.busy && (model.editingScript || model.draft.isEmpty) {
                     TextEditor(text: $model.draft)
                         .font(.system(size: 27))
                         .lineSpacing(10)
@@ -312,6 +307,12 @@ struct RecorderScreen: View {
             }
             .buttonStyle(.plain)
             .accessibilityAddTraits(model.selected?.id == take.id ? .isSelected : [])
+            if model.failedEditIDs.contains(take.id) {
+                Button { model.retryEdit(take) } label: { Image(systemName: "arrow.clockwise") }
+                    .buttonStyle(.plain)
+                    .help("Retry editing")
+                    .accessibilityLabel("Retry editing")
+            }
             Text(displayDuration(take.durationMs))
                 .font(.system(size: 12).monospacedDigit())
                 .foregroundStyle(muted)
@@ -369,7 +370,7 @@ struct RecorderScreen: View {
                 if model.selected != nil {
                     ToolbarButton(title: model.manifest == nil ? "Send to Agent" : "Show Handoff",
                                   symbol: model.manifest == nil ? "paperplane" : "doc.text",
-                                  caption: model.manifest == nil ? "Send" : "Handoff") {
+                                  caption: model.manifest == nil ? (model.sendEdited ? "Send Edited" : "Send Original") : "Handoff") {
                         if model.manifest == nil { model.submit() } else { model.revealSession() }
                     }
                     .disabled(model.busy || (model.manifest == nil && model.selectedIsEditing))

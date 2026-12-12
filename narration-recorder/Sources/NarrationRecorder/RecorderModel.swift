@@ -37,6 +37,16 @@ final class RecorderModel: ObservableObject {
 
     let capture = MediaCapture()
     @Published var draft = ""
+    @Published var editingScript = true
+    @Published private var playbackChoices: [String: Bool] = [:]
+    @Published private(set) var failedEditIDs: Set<String> = []
+    private var finalization: (PendingEdit, EditLease)?
+    private static let recoveryKey = "pendingEditRequests"
+
+    var sendEdited: Bool {
+        guard let selected else { return false }
+        return playbackChoices[selected.id] ?? (edits[selected.id] != nil)
+    }
     @Published private(set) var phase: Phase = .idle
     @Published private(set) var workspace: URL?
     @Published private(set) var store: SessionStore?
@@ -154,6 +164,7 @@ final class RecorderModel: ObservableObject {
         guard panel.runModal() == .OK, let url = panel.url else { return }
         do {
             draft = try RecordingRequest.readText(from: url)
+            editingScript = draft.isEmpty
             alertText = nil
         } catch { report(error) }
     }
@@ -179,7 +190,10 @@ final class RecorderModel: ObservableObject {
             confirmedRetakeNotice = nil
             workspace = nil
             draft = opened.request.text
+            editingScript = false
+            playbackChoices = [:]
             alertText = nil
+            resumePendingEdits(in: opened)
             let current = try opened.state()
             if [.opening, .busy].contains(current.phase) {
                 try opened.setPhase(current.takes.isEmpty ? .readyToRecord : .review)
@@ -213,6 +227,8 @@ final class RecorderModel: ObservableObject {
         store = nil
         workspace = nil
         draft = ""
+        editingScript = true
+        playbackChoices = [:]
         takes = []
         retakeNotice = nil
         confirmedRetakeNotice = nil
@@ -251,6 +267,7 @@ final class RecorderModel: ObservableObject {
         let mode: RecordingMode = capture.previewing ? .video : .audio
         alertText = nil
         dismissPlayback()
+        editingScript = false
         phase = .preparing
         stopWhenStarted = false
         do {
@@ -340,7 +357,7 @@ final class RecorderModel: ObservableObject {
             phase = manifest != nil ? .submitted : .review
             if !listen { dismissPlayback(); return }
             previewTake = take
-            playVariant(edited: edits[take.id] != nil)
+            playVariant(edited: sendEdited)
         } catch { report(error) }
     }
 
@@ -362,6 +379,7 @@ final class RecorderModel: ObservableObject {
         let url = store.directory.appendingPathComponent(edit?.media ?? take.media)
         player?.pause()
         previewEdited = edit != nil
+        playbackChoices[take.id] = previewEdited
         let next = AVPlayer(url: url)
         player = next
         next.play()
@@ -377,7 +395,7 @@ final class RecorderModel: ObservableObject {
     func submit() {
         guard !busy, !selectedIsEditing, let store, let selected else { return }
         do {
-            manifest = try store.submit(useEdited: edits[selected.id] != nil)
+            manifest = try store.submit(useEdited: sendEdited, expectedTakeID: selected.id)
             phase = .submitted
             alertText = nil
         } catch { report(error) }
@@ -430,8 +448,13 @@ final class RecorderModel: ObservableObject {
         phase = .saving
         do {
             let media = try result.get()
-            try FileManager.default.moveItem(at: take.temporary, to: take.final)
-            try take.store.completeTake(id: take.id, mode: take.mode, durationMs: media.durationMs, script: take.script)
+            rememberPendingRequest(take.store)
+            let pending = try take.store.beginFinalization(
+                id: take.id, capture: take.temporary, mode: take.mode, durationMs: media.durationMs,
+                script: take.script, hasSourceTiming: media.hasSourceTiming
+            )
+            finalization = pending
+            _ = try take.store.finalizeOriginal(pending.0)
             try refresh()
             elapsed = Double(media.durationMs) / 1000
             editingTakeIDs.insert(take.id)
@@ -439,18 +462,19 @@ final class RecorderModel: ObservableObject {
                 // Capture has closed the stream. Give Speech a bounded window to flush the last paragraph.
                 let timeout = Task {
                     try await Task.sleep(for: .seconds(3))
-                    self.finalizeCapture(take, media: media)
+                    self.finalizeCapture(take)
                 }
                 Task {
                     await speech.value
                     timeout.cancel()
-                    self.finalizeCapture(take, media: media)
+                    self.finalizeCapture(take)
                 }
             } else {
-                finalizeCapture(take, media: media)
+                finalizeCapture(take)
             }
         } catch {
             activeTake = nil
+            finalization = nil
             endPrompt()
             try? take.store.setPhase(.failed, failure: error.localizedDescription)
             try? refresh()
@@ -459,82 +483,177 @@ final class RecorderModel: ObservableObject {
         }
     }
 
-    private func finalizeCapture(_ take: ActiveTake, media: CapturedMedia) {
+    private func finalizeCapture(_ take: ActiveTake) {
         guard activeTake?.id == take.id else { return }
         activeTake = nil
         endPrompt()
         retakeNotice = confirmedRetakeNotice
         phase = .review
-        prepareEdit(for: take, media: media)
+        guard let (job, lease) = finalization else { return }
+        finalization = nil
+        prepareEdit(for: take, job: job, lease: lease, recovering: false)
     }
 
-    private func prepareEdit(for take: ActiveTake, media: CapturedMedia) {
+    private func rememberPendingRequest(_ store: SessionStore) {
+        var requests = UserDefaults.standard.stringArray(forKey: Self.recoveryKey) ?? []
+        if !requests.contains(store.requestURL.path) {
+            requests.append(store.requestURL.path)
+            UserDefaults.standard.set(requests, forKey: Self.recoveryKey)
+        }
+    }
+
+    private func forgetCompletedRequest(_ store: SessionStore) {
+        guard (try? store.pendingEditIDs().isEmpty) == true else { return }
+        var requests = UserDefaults.standard.stringArray(forKey: Self.recoveryKey) ?? []
+        requests.removeAll { $0 == store.requestURL.path }
+        UserDefaults.standard.set(requests, forKey: Self.recoveryKey)
+    }
+
+    func restoreInterruptedEdits() {
+        for path in UserDefaults.standard.stringArray(forKey: Self.recoveryKey) ?? [] {
+            guard let pending = try? SessionStore(requestURL: URL(fileURLWithPath: path)) else { continue }
+            if store == nil, draft.isEmpty, (try? pending.pendingEditIDs().isEmpty) == false {
+                openRequest(pending.requestURL)
+            } else {
+                resumePendingEdits(in: pending)
+            }
+        }
+    }
+
+    func retryEdit(_ take: RecordingTake) {
+        guard !busy, let store else { return }
+        alertText = nil
+        resumePendingEdits(in: store, retry: take.id)
+    }
+
+    private func resumePendingEdits(in pending: SessionStore, retry: String? = nil) {
+        do {
+            for id in try pending.pendingEditIDs() where retry == nil || id == retry {
+                guard !editingTakeIDs.contains(id), let (job, lease) = try pending.resumeEdit(id: id) else { continue }
+                let original = try pending.finalizeOriginal(job)
+                let journal = SegmentJournal(directory: original.deletingLastPathComponent(),
+                                             cues: PromptProgress(script: job.script).cues)
+                let take = ActiveTake(id: id, store: pending, mode: job.mode, script: job.script,
+                                      temporary: original, final: original, journal: journal)
+                failedEditIDs.remove(id)
+                editingTakeIDs.insert(id)
+                prepareEdit(for: take, job: job, lease: lease, recovering: true)
+            }
+            forgetCompletedRequest(pending)
+        } catch { report(error) }
+    }
+
+    private func prepareEdit(for take: ActiveTake, job: PendingEdit, lease: EditLease, recovering: Bool) {
         let work = Task.detached(priority: .utility) {
-            let live = try await take.journal.finish(durationMs: media.durationMs, sourceTiming: media.hasSourceTiming)
-            var timeline = live
-            var analysis = EditAnalysis.live
-            if !live.timingVerified, let source = try? await Self.reanalyzeSource(for: take, durationMs: media.durationMs),
-               source.timingVerified, source.segments.contains(where: { $0.boundary != nil }) {
-                timeline = source
-                analysis = .source
-            }
-            let directory = take.final.deletingLastPathComponent()
-            let boundaries = try? await SourceAudioActivity.boundaries(at: take.final, durationMs: media.durationMs)
-            timeline = timeline.verifyingSplices(with: boundaries)
-            if let boundaries {
-                if analysis == .live, timeline.needsParagraphReview,
-                   let source = try? await Self.reanalyzeSource(for: take, durationMs: media.durationMs, reviewingFile: true) {
-                    let recovered = timeline.incorporatingVerifiedParagraphs(from: source.verifyingSplices(with: boundaries))
-                    if recovered.appliedCutCount > timeline.appliedCutCount {
-                        timeline = recovered
-                        analysis = .source
-                    }
-                }
-                if take.locale.language.languageCode?.identifier == "zh",
-                   let recovered = try? await MandarinRetakeReview.apply(
-                       to: timeline, original: take.final, script: take.script, locale: take.locale,
-                       boundaries: boundaries, sidecarsAt: directory
-                   ), recovered.appliedCutCount > timeline.appliedCutCount {
-                    timeline = recovered
-                    analysis = .source
-                }
-                let transcript = directory.appendingPathComponent(analysis.transcriptName)
-                // Only source-clock transcripts can corroborate that brief
-                // sounds at the edges are outside the spoken material.
-                let timedSpeech = timeline.timingVerified ? (try? SegmentJournal.speechSpans(at: transcript)) ?? [] : []
-                timeline = timeline.shorteningPauses(with: boundaries, speech: timedSpeech)
-            }
-            let path = directory.appendingPathComponent(analysis.timelineName)
-            let encoder = JSONEncoder()
-            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-            try encoder.encode(timeline).write(to: path, options: .atomic)
-            let output = take.final.deletingLastPathComponent()
-                .appendingPathComponent("edited-\(UUID().uuidString.lowercased())")
-                .appendingPathExtension(take.final.pathExtension)
+            defer { withExtendedLifetime(lease) {} }
+            var checkpoint = job
             do {
-                let duration = try await EditedMedia.export(
-                    original: take.final, output: output, mode: take.mode, timeline: timeline
-                )
-                try take.store.publishEditedTake(
-                    id: take.id, file: output, durationMs: duration, cutCount: timeline.appliedCutCount, analysis: analysis
-                )
+                let (timeline, analysis) = try await Self.analyze(take, job: job, recovering: recovering)
+                checkpoint.stage = .exporting
+                checkpoint.analysis = analysis
+                try take.store.checkpoint(checkpoint)
+                try await Self.export(take, timeline: timeline, analysis: analysis)
             } catch {
-                try? FileManager.default.removeItem(at: output)
+                checkpoint.stage = .failed
+                try? take.store.checkpoint(checkpoint)
                 throw error
             }
         }
         Task {
-            defer { editingTakeIDs.remove(take.id) }
+            defer {
+                editingTakeIDs.remove(take.id)
+                forgetCompletedRequest(take.store)
+            }
             do {
                 try await work.value
                 if store?.directory == take.store.directory, let edit = try take.store.editedTake(id: take.id) {
                     edits[take.id] = edit
                 }
             } catch {
+                failedEditIDs.insert(take.id)
                 if store?.directory == take.store.directory {
                     alertText = "Could not prepare the edited version. The original is available. \(error.localizedDescription)"
                 }
             }
+        }
+    }
+
+    private nonisolated static func analyze(
+        _ take: ActiveTake, job: PendingEdit, recovering: Bool
+    ) async throws -> (SegmentTimeline, EditAnalysis) {
+        let directory = take.final.deletingLastPathComponent()
+        if let analysis = job.analysis,
+           let data = try? Data(contentsOf: directory.appendingPathComponent(analysis.timelineName)),
+           let saved = try? JSONDecoder().decode(SegmentTimeline.self, from: data),
+           saved.durationMs == job.durationMs, !saved.retained.isEmpty {
+            return (saved, analysis)
+        }
+        var checkpoint = job
+        checkpoint.stage = .analyzing
+        checkpoint.analysis = nil
+        try take.store.checkpoint(checkpoint)
+        if recovering {
+            try take.journal.restore(script: take.script)
+            // Interrupted source passes are rebuilt from the immutable original.
+            let partial = directory.appendingPathComponent(EditAnalysis.source.transcriptName)
+            if FileManager.default.fileExists(atPath: partial.path) { try FileManager.default.removeItem(at: partial) }
+        }
+        let live = try await take.journal.finish(durationMs: job.durationMs, sourceTiming: job.hasSourceTiming)
+        var timeline = live
+        var analysis = EditAnalysis.live
+        if !live.timingVerified, let source = try? await Self.reanalyzeSource(for: take, durationMs: job.durationMs),
+           source.timingVerified, source.segments.contains(where: { $0.boundary != nil }) {
+            timeline = source
+            analysis = .source
+        }
+        let boundaries = try? await SourceAudioActivity.boundaries(at: take.final, durationMs: job.durationMs)
+        timeline = timeline.verifyingSplices(with: boundaries)
+        if let boundaries {
+            if analysis == .live, timeline.needsParagraphReview,
+               let source = try? await Self.reanalyzeSource(for: take, durationMs: job.durationMs, reviewingFile: true) {
+                let recovered = timeline.incorporatingVerifiedParagraphs(from: source.verifyingSplices(with: boundaries))
+                if recovered.appliedCutCount > timeline.appliedCutCount {
+                    timeline = recovered
+                    analysis = .source
+                }
+            }
+            if take.locale.language.languageCode?.identifier == "zh",
+               let recovered = try? await MandarinRetakeReview.apply(
+                   to: timeline, original: take.final, script: take.script, locale: take.locale,
+                   boundaries: boundaries, sidecarsAt: directory
+               ), recovered.appliedCutCount > timeline.appliedCutCount {
+                timeline = recovered
+                analysis = .source
+            }
+            let transcript = directory.appendingPathComponent(analysis.transcriptName)
+            // Only source-clock transcripts can corroborate that brief
+            // sounds at the edges are outside the spoken material.
+            let timedSpeech = timeline.timingVerified ? (try? SegmentJournal.speechSpans(at: transcript)) ?? [] : []
+            timeline = timeline.shorteningPauses(with: boundaries, speech: timedSpeech)
+        }
+        let path = directory.appendingPathComponent(analysis.timelineName)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        try encoder.encode(timeline).write(to: path, options: .atomic)
+        return (timeline, analysis)
+    }
+
+    private nonisolated static func export(
+        _ take: ActiveTake, timeline: SegmentTimeline, analysis: EditAnalysis
+    ) async throws {
+        let output = take.final.deletingLastPathComponent()
+            .appendingPathComponent("edited-\(UUID().uuidString.lowercased())")
+            .appendingPathExtension(take.final.pathExtension)
+        do {
+            let duration = try await EditedMedia.export(
+                original: take.final, output: output, mode: take.mode, timeline: timeline
+            )
+            try take.store.publishEditedTake(
+                id: take.id, file: output, durationMs: duration, cutCount: timeline.appliedCutCount, analysis: analysis
+            )
+        } catch {
+            try? FileManager.default.removeItem(at: output)
+            throw error
         }
     }
 
