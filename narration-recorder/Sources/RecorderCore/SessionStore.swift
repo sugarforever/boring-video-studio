@@ -323,7 +323,19 @@ public struct SessionStore: Sendable {
                timeline.timingVerified, let source = try? Self.regularFile(transcript),
                let content = try? Data(contentsOf: source),
                let mapped = try? timeline.playbackTranscript(from: content, durationMs: durationMs), !mapped.isEmpty {
-                try mapped.write(to: folder.appendingPathComponent("playback-transcript.jsonl"), options: .atomic)
+                var captions = mapped
+                if analysis == .source,
+                   let live = try? Self.decode(SegmentTimeline.self, at: folder.appendingPathComponent(EditAnalysis.live.timelineName)),
+                   live.timingVerified,
+                   let journal = try? Self.regularFile(folder.appendingPathComponent(EditAnalysis.live.transcriptName)),
+                   let original = try? Data(contentsOf: journal),
+                   let alternate = try? timeline.playbackTranscript(from: original, durationMs: durationMs),
+                   let scriptURL = try? Self.regularFile(folder.appendingPathComponent("script.txt")),
+                   let script = try? String(contentsOf: scriptURL, encoding: .utf8),
+                   let recovered = try? CaptionRecovery.recover(mapped, live: alternate, script: script) {
+                    captions = recovered
+                }
+                try captions.write(to: folder.appendingPathComponent("playback-transcript.jsonl"), options: .atomic)
                 edit.hasPlaybackTranscript = true
             }
             try Self.writeOnce(Self.encode(edit), to: folder.appendingPathComponent("edit.json"))
