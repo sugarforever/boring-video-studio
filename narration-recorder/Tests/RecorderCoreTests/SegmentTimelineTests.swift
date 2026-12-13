@@ -396,6 +396,41 @@ final class SegmentTimelineTests: XCTestCase {
         XCTAssertTrue(sharedOpening.mandarinRetakeEvidence(in: abandoned + complete).retakes.isEmpty)
     }
 
+    func testBookstoreAbandonedStartsAndRestartedEnding() {
+        let prompt = PromptProgress(script: """
+        靠墙的书架上，摆着三本蓝色封面的旅行日记。
+        我把车票放回原来的位置，买下这本书，沿着河边慢慢走回家。
+        """)
+        let first = timedHan("靠墙的书桌上摆着三本蓝色封面的", at: 1000)
+        let retry = timedHan("靠墙的书架上摆着三本蓝色封面的旅行日记", at: 4000)
+        let fragment = timedHan("我把车票放回原来的", at: 8000)
+        let full = timedHan("我把车票放回原来的位置买下这本书沿着河边慢慢走回家", at: 10000)
+        let ending = timedHan("买下这本书沿着河边慢慢走回家", at: 15000)
+        let edits = prompt.mandarinRetakeEvidence(in: first + retry + fragment + full + ending).retakes
+        XCTAssertEqual(edits.map { $0.previous.opening.startMs }, [1000, 8000, 11650])
+        XCTAssertEqual(edits.map { $0.repeatRead.opening.startMs }, [4000, 10000, 15000])
+        let changed = timedHan("靠墙的书架上摆着两本蓝色封面的", at: 1000)
+        XCTAssertTrue(prompt.mandarinRetakeEvidence(in: changed + retry).retakes.isEmpty)
+        let scripted = PromptProgress(script: "我把车票放回原来的位置，买下这本书，沿着河边慢慢走回家。买下这本书，沿着河边慢慢走回家。")
+        XCTAssertTrue(scripted.mandarinRetakeEvidence(in: full + ending).retakes.isEmpty)
+    }
+
+    func testLateAbandonedStartRequiresClearanceFromPriorWord() {
+        let prompt = PromptProgress(script: "我把车票放回原来的位置，买下这本书，沿着河边慢慢走回家。")
+        let fragment = timedHan("我把车票放回原来的", at: 2000)
+        let full = timedHan("我把车票放回原来的位置买下这本书沿着河边慢慢走回家", at: 4000)
+        let boundaries = AcousticBoundaries(quiet: [
+            .init(startMs: 1150, endMs: 1400), .init(startMs: 3350, endMs: 4000),
+            .init(startMs: 7750, endMs: 8200)
+        ], durationMs: 8200)
+        func cuts(priorStart: Int) -> [PromptProgress.CaptureSpan] {
+            let input = timedHan("上", at: priorStart) + fragment + full
+            return prompt.mandarinRetakeEvidence(in: input).retakes.compactMap(boundaries.verifiedAdjacentRetake)
+        }
+        XCTAssertEqual(cuts(priorStart: 1000), [.init(startMs: 1355, endMs: 3955)])
+        XCTAssertTrue(cuts(priorStart: 1300).isEmpty)
+    }
+
     func testMissingMandarinOpeningNeedsAnIndependentReadOfTheEarlierAudio() throws {
         let line = "店员把刚出炉的面包摆上木架整条街都闻得到香味"
         let prompt = PromptProgress(script: line + "。")

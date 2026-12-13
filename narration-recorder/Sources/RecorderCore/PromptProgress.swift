@@ -831,6 +831,7 @@ extension PromptProgress {
         public struct Rendition: Sendable {
             public let opening: CaptureSpan
             public let endMs: Int
+            var precedingEndMs: Int? = nil
         }
 
         public let paragraph: Int
@@ -846,8 +847,8 @@ extension PromptProgress {
     }
 
     /// Proposes a cut when a complete reading immediately follows another
-    /// reading of the same cue or its unique opening. A matching suffix
-    /// alone can only request a second listen.
+    /// reading of the same cue or its unique opening. A trailing clause
+    /// may restart after a full reading if both copies match exactly.
     public func mandarinRetakeEvidence(
         in transcript: [TimedText], verifiedLive: [TimedText] = []
     ) -> (retakes: [MandarinRetake], windows: [MandarinRetakeWindow]) {
@@ -892,6 +893,9 @@ extension PromptProgress {
                 } else {
                     windows.append(window)
                 }
+            }
+            if let tail = repeatedMandarinEnding(cue: cue, end: end, speech: speech, first: rendition) {
+                retakes.append(tail)
             }
             previous = (cue, end, rendition)
             position = end
@@ -1008,24 +1012,58 @@ extension PromptProgress {
         return .init(opening: opening, endMs: endMs)
     }
 
+    private func repeatedMandarinEnding(
+        cue: Int, end: Int, speech: [Word], first: MandarinRetake.Rendition
+    ) -> MandarinRetake? {
+        let expected = words[cue]
+        guard expected.count > 8, end < speech.count, let restart = speech[end].startSpan,
+              (0...3000).contains(restart.startMs - first.endMs) else { return nil }
+        for offset in 1...(expected.count - 8) {
+            let separator = cues[cue].text[expected[offset - 1].range.upperBound..<expected[offset].range.lowerBound]
+            let count = expected.count - offset
+            guard separator.contains(where: { "，,；;".contains($0) }), end + count <= speech.count,
+                  let opening = speech[end - count].startSpan, let finish = speech[end + count - 1].endMs,
+                  finish > restart.endMs else { continue }
+            let tail = expected[offset...].map(\.key)
+            guard speech[(end - count)..<end].map(\.key) == tail,
+                  speech[end..<(end + count)].map(\.key) == tail,
+                  !words.indices.contains(where: { other in
+                      other != cue && words[other].prefix(8).map(\.key) == Array(tail.prefix(8))
+                  }) else { continue }
+            return .init(paragraph: paragraphForCue[cue], previous: .init(opening: opening, endMs: first.endMs),
+                         repeatRead: .init(opening: restart, endMs: finish))
+        }
+        return nil
+    }
+
     private func abandonedMandarinPrefix(
         cue: Int, before position: Int, after lowerBound: Int, speech: [Word], restartMs: Int
     ) -> MandarinRetake.Rendition? {
         let expected = words[cue]
-        let minimum = max(8, (expected.count * 2 + 4) / 5)
+        let minimum = 8
         let maximum = min(expected.count - 2, position - lowerBound)
         guard maximum >= minimum, let end = speech[position - 1].endMs,
               end <= restartMs, restartMs - end <= 3_000 else { return nil }
         for count in stride(from: maximum, through: minimum, by: -1) {
             let start = position - count
             let prefix = speech[start..<position]
-            guard zip(expected.prefix(count), prefix).allSatisfy({ Self.sameMandarinSound($0, $1) }),
-                  let opening = speech[start].startSpan,
+            let differences = (0..<count).filter { !Self.sameMandarinSound(expected[$0], speech[start + $0]) }
+            // Long abandoned starts can have a single internal substitution.
+            // Require a clean replacement and never infer a changed quantity.
+            if !differences.isEmpty {
+                guard differences.count == 1, let slot = differences.first, count >= 12,
+                      slot >= 4, slot < count - 4, speech[start + slot].isHan,
+                      !Self.numberKeys.values.contains(expected[slot].key),
+                      !Self.numberKeys.values.contains(speech[start + slot].key),
+                      expected.map(\.key) == speech[position..<(position + expected.count)].map(\.key)
+                else { continue }
+            }
+            guard let opening = speech[start].startSpan,
                   !words.indices.contains(where: { other in
                       other != cue && words[other].count >= count &&
                           zip(words[other].prefix(count), prefix).allSatisfy { Self.sameMandarinSound($0, $1) }
                   }) else { continue }
-            return .init(opening: opening, endMs: end)
+            return .init(opening: opening, endMs: end, precedingEndMs: start > 0 ? speech[start - 1].endMs : nil)
         }
         return nil
     }

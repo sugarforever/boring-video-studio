@@ -80,8 +80,15 @@ public struct AcousticBoundaries: Sendable {
         // Over that wider search window, ignore short gaps inside a syllable.
         let minimumQuiet = openingDuration > 700 ? 240 : 100
         guard openingDuration <= 3_500, let end = end(at: speech.endMs), end >= opening.endMs else { return nil }
-        let candidates = nearby(opening.startMs, before: 500, after: openingDuration).filter {
-            $0.endMs <= opening.endMs && $0.endMs >= opening.startMs - 500 &&
+        // An abandoned start may be timestamped late. Only reach farther
+        // back across a substantial pause that clears the preceding word.
+        let candidates = nearby(opening.startMs, before: 650, after: openingDuration).filter {
+            let extended = $0.endMs < opening.startMs - 500
+            if extended {
+                guard let prior = speech.precedingEndMs, $0.endMs - 45 >= prior,
+                      $0.endMs - $0.startMs >= 240 else { return false }
+            }
+            return $0.endMs <= opening.endMs &&
                 $0.endMs - $0.startMs >= minimumQuiet
         }
         let early = openingDuration > 700
