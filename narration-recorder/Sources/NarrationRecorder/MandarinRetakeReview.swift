@@ -21,10 +21,12 @@ enum MandarinRetakeReview {
         var packets = try await transcribe(source, locale: locale)
         let progress = PromptProgress(script: script)
         let journal = directory.appendingPathComponent(EditAnalysis.live.transcriptName)
+        var verifiedLive: [PromptProgress.TimedText] = []
         if liveTimingVerified, let data = try? Data(contentsOf: journal),
            let livePackets = try? data.split(separator: 10).map({ try JSONDecoder().decode(Packet.self, from: $0) }) {
+            verifiedLive = livePackets.flatMap(\.timing)
             let reconciled = MandarinReviewConsensus.reconcile(
-                source: packets.flatMap(\.timing), live: livePackets.flatMap(\.timing), prompt: progress
+                source: packets.flatMap(\.timing), live: verifiedLive, prompt: progress
             )
             var offset = 0
             packets = packets.map { packet in
@@ -33,7 +35,7 @@ enum MandarinRetakeReview {
                 return runs == packet.timing ? packet : Packet(text: runs.map(\.text).joined(), timing: runs)
             }
         }
-        let evidence = progress.mandarinRetakeEvidence(in: packets.flatMap(\.timing))
+        let evidence = progress.mandarinRetakeEvidence(in: packets.flatMap(\.timing), verifiedLive: verifiedLive)
         var reviewed = live.incorporatingMandarinRetakes(evidence.retakes, boundaries: boundaries)
         var checks: [Packet] = []
         for window in evidence.windows {

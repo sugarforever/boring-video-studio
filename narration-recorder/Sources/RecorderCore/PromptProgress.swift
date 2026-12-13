@@ -849,7 +849,7 @@ extension PromptProgress {
     /// reading of the same cue or its unique opening. A matching suffix
     /// alone can only request a second listen.
     public func mandarinRetakeEvidence(
-        in transcript: [TimedText]
+        in transcript: [TimedText], verifiedLive: [TimedText] = []
     ) -> (retakes: [MandarinRetake], windows: [MandarinRetakeWindow]) {
         let eligible = words.indices.filter { words[$0].count >= 8 && words[$0].allSatisfy(\.isHan) }
         let sounds = Dictionary(uniqueKeysWithValues: eligible.map { cue in
@@ -859,6 +859,7 @@ extension PromptProgress {
         let unique = bySound.values.filter { $0.count == 1 }.compactMap(\.first)
         let openings = Dictionary(grouping: unique) { cue in Array((sounds[cue] ?? []).prefix(2)) }
         let speech = Self.tokenize(transcript.map(\.text).joined(), timing: transcript)
+        let live = Self.tokenize(verifiedLive.map(\.text).joined(), timing: verifiedLive)
         var previous: (cue: Int, end: Int, rendition: MandarinRetake.Rendition)?
         var retakes: [MandarinRetake] = []
         var windows: [MandarinRetakeWindow] = []
@@ -885,12 +886,47 @@ extension PromptProgress {
                                                               restartMs: rendition.opening.startMs) {
                 retakes.append(MandarinRetake(paragraph: paragraphForCue[cue], previous: abandoned, repeatRead: rendition))
             } else if let window = mandarinReviewWindow(cue: cue, before: position, repeatRead: rendition, speech: speech) {
-                windows.append(window)
+                if let retake = corroboratedRetake(window, before: position, file: speech, live: live) {
+                    retakes.append(retake)
+                } else {
+                    windows.append(window)
+                }
             }
             previous = (cue, end, rendition)
             position = end
         }
         return (retakes, windows)
+    }
+
+    /// Only resolve an existing file review window. Both full readings must
+    /// be adjacent on the live clock, and each disputed character must have
+    /// exact support in at least one pass. Keep the file's acoustic hints.
+    private func corroboratedRetake(
+        _ window: MandarinRetakeWindow, before position: Int, file: [Word], live: [Word]
+    ) -> MandarinRetake? {
+        let expected = words[window.cue]
+        let count = expected.count
+        guard position >= count, live.count >= count * 2,
+              let opening = file[position - count].startSpan else { return nil }
+        let earlier = file[(position - count)..<position]
+        for restart in count...(live.count - count) {
+            guard let end = live[restart - 1].endMs, abs(end - window.earlierEnd) <= 150,
+                  let second = mandarinRendition(cue: window.cue, at: restart, speech: live),
+                  end <= second.opening.startMs, abs(second.endMs - window.repeatRead.endMs) <= 150,
+                  let onset = live[restart - count].startSpan,
+                  onset.startMs <= opening.endMs, opening.startMs <= onset.endMs else { continue }
+            let first = live[(restart - count)..<restart]
+            guard zip(expected, zip(earlier, first)).allSatisfy({ word, pair in
+                let (source, spoken) = pair
+                return Self.sameMandarinSound(word, spoken) &&
+                    (word.key == source.key || word.key == spoken.key)
+            }) else { continue }
+            return MandarinRetake(
+                paragraph: paragraphForCue[window.cue],
+                previous: .init(opening: opening, endMs: window.earlierEnd), repeatRead: window.repeatRead
+            )
+        }
+        return nil
     }
 
     public func confirmMandarinRetake(
