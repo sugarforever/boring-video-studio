@@ -49,6 +49,14 @@ public struct AcousticBoundaries: Sendable {
         return tail.prefix { $0.startMs <= hint + after }
     }
 
+    func confirmedOpening(start: Int, end: Int, anchor: Int) -> Int? {
+        let pauses = nearby(anchor, before: 450, after: 0).filter {
+            $0.startMs >= start && $0.endMs <= end && $0.endMs - $0.startMs >= 500 &&
+                abs($0.endMs - anchor) <= 450 && end - $0.endMs <= 650
+        }
+        return pauses.count == 1 ? pauses[0].endMs : nil
+    }
+
     func retainedSpeech(_ hint: PromptProgress.CaptureSpan) -> PromptProgress.CaptureSpan? {
         guard let start = leadIn(at: hint.startMs), let end = end(at: hint.endMs), end > start else { return nil }
         return .init(startMs: start, endMs: end)

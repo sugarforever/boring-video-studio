@@ -663,7 +663,7 @@ final class RecorderModel: ObservableObject {
         if let boundaries {
             if analysis == .live, timeline.needsParagraphReview,
                let source = try? await Self.reanalyzeSource(for: take, durationMs: job.durationMs, reviewingFile: true) {
-                let recovered = timeline.incorporatingVerifiedParagraphs(from: source.verifyingSplices(with: boundaries))
+                let recovered = timeline.incorporatingVerifiedParagraphs(from: source, confirmingWith: boundaries)
                 if recovered.retained != timeline.retained {
                     timeline = recovered
                     analysis = .source
@@ -763,7 +763,7 @@ final class RecorderModel: ObservableObject {
             guard activeTake?.id == takeID, !Task.isCancelled else { return }
             if isFinal {
                 confirmedRetakeCount = progress.retakeCount
-                take.journal.append(text: text, timing: timing, events: progress.events)
+                take.journal.append(text: text, timing: timing, events: progress.events, revision: revision)
             }
             guard revision > (latestSnapshot?.revision ?? 0) else { return }
             latestSnapshot?.update(progress, revision: revision)

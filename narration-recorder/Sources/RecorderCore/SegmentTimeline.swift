@@ -26,7 +26,7 @@ public struct SegmentTimeline: Codable, Sendable {
 
     fileprivate struct PhraseJoin: Codable, Sendable {
         let proposed: PromptProgress.CaptureSpan
-        let firstWordEnd: Int
+        let firstWordEnd: Int?
         let restart: PromptProgress.CaptureSpan
     }
 
@@ -41,6 +41,7 @@ public struct SegmentTimeline: Codable, Sendable {
         public fileprivate(set) var sentenceReplacements: [Replacement]?
         public fileprivate(set) var readings: [Reading]?
         fileprivate var latestWholeParagraphRetakeStartMs: Int?
+        fileprivate var latestOpeningWordEndMs: Int?
 
         fileprivate mutating func record(
             from first: Int, through last: Int, interrupted: Int?, wholeParagraph: Bool,
@@ -167,17 +168,15 @@ public struct SegmentTimeline: Codable, Sendable {
                 case let .phraseRetake(cue, previous, restart, firstWordEnd):
                     let segment = paragraphForCue[cue]
                     timeline.segments[segment].retakes += 1
-                    if attempts[cue]?.changed == false, restart.startMs - previous.endMs >= 100,
+                    if attempts[cue]?.changed == false,
                        let cut = Self.cut(
                         start: previous.startMs, end: previous.endMs, restart: restart
                     ) {
                         attempts[cue]?.cuts.append(cut)
-                        if let firstWordEnd, firstWordEnd > previous.startMs, firstWordEnd < previous.endMs {
-                            if timeline.segments[segment].phraseJoins == nil { timeline.segments[segment].phraseJoins = [] }
-                            timeline.segments[segment].phraseJoins?.append(
-                                PhraseJoin(proposed: cut, firstWordEnd: firstWordEnd, restart: restart)
-                            )
-                        }
+                        if timeline.segments[segment].phraseJoins == nil { timeline.segments[segment].phraseJoins = [] }
+                        timeline.segments[segment].phraseJoins?.append(
+                            PhraseJoin(proposed: cut, firstWordEnd: firstWordEnd, restart: restart)
+                        )
                     }
                 case let .historicalRetake(cue, interrupted, wholeParagraph, verifiedOpening):
                     startHistoricalRetake(cue: cue, interrupted: interrupted, wholeParagraph: wholeParagraph)
@@ -210,6 +209,7 @@ public struct SegmentTimeline: Codable, Sendable {
             if word == 0 {
                 if historical == segment, verifiedHistoricalOpening, firstCue.contains(cue) {
                     timeline.segments[segment].latestWholeParagraphRetakeStartMs = startMs
+                    timeline.segments[segment].latestOpeningWordEndMs = endMs
                 }
                 attempts[cue, default: Attempt()].start = startMs
                 if historicalSentence != cue, firstCue.contains(cue), paragraphs[segment] == nil {
@@ -431,6 +431,36 @@ extension SegmentTimeline {
         }
     }
 
+    /// A file recognizer can assign the preceding utterance's tail and a whole
+    /// pause to the first word. Only move that hint across a measured pause
+    /// when both passes independently identify the same completed detour.
+    public func incorporatingVerifiedParagraphs(
+        from source: SegmentTimeline, confirmingWith boundaries: AcousticBoundaries
+    ) -> SegmentTimeline {
+        guard timingVerified, source.timingVerified, durationMs == source.durationMs,
+              segments.map(\.script) == source.segments.map(\.script) else { return self }
+        var reviewed = source
+        for index in segments.indices {
+            let live = segments[index], file = source.segments[index]
+            guard let anchor = live.latestWholeParagraphRetakeStartMs,
+                  var replacement = file.replacement, let raw = replacement.renditions.last,
+                  raw.startMs == file.latestWholeParagraphRetakeStartMs,
+                  raw.startMs < anchor - 450, let wordEnd = file.latestOpeningWordEndMs,
+                  let a = live.readings?.last, let b = file.readings?.last,
+                  a.wholeParagraph, b.wholeParagraph, a.verifiedOpening, b.verifiedOpening,
+                  a.matchedEnding, b.matchedEnding, a.interruptedCue != nil,
+                  a.interruptedCue == b.interruptedCue, a.lastCue == b.lastCue,
+                  a.source.first?.startMs == anchor, let end = a.source.last?.endMs,
+                  b.source == [raw], abs(end - raw.endMs) <= 450,
+                  wordEnd >= anchor, wordEnd <= raw.endMs,
+                  let onset = boundaries.confirmedOpening(start: raw.startMs, end: wordEnd, anchor: anchor)
+            else { continue }
+            replacement.renditions[replacement.renditions.count - 1] = .init(startMs: onset, endMs: raw.endMs)
+            reviewed.segments[index].replacement = replacement
+        }
+        return incorporatingVerifiedParagraphs(from: reviewed.verifyingSplices(with: boundaries))
+    }
+
     /// The file recognizer may recover a word missed during live capture. Add a
     /// paragraph only when both passes place the retake at the same occurrence.
     public func incorporatingVerifiedParagraphs(from source: SegmentTimeline) -> SegmentTimeline {
@@ -510,9 +540,12 @@ extension SegmentTimeline {
             let segment = result.segments[index]
             result.segments[index].cuts = segment.cuts.compactMap { cut in
                 guard let boundaries else { return nil }
-                if let verified = boundaries.removedSpeech(cut) { return verified }
-                guard let join = segment.phraseJoins?.first(where: { $0.proposed == cut }) else { return nil }
-                return boundaries.joinRepeatedWords(firstEnd: join.firstWordEnd, restart: join.restart)
+                let join = segment.phraseJoins?.first { $0.proposed == cut }
+                if let verified = boundaries.removedSpeech(cut),
+                   verified.endMs <= (join?.restart.startMs ?? Int.max) { return verified }
+                guard let join, let firstEnd = join.firstWordEnd,
+                      firstEnd > cut.startMs, firstEnd < join.restart.startMs else { return nil }
+                return boundaries.joinRepeatedWords(firstEnd: firstEnd, restart: join.restart)
             }
             result.segments[index].phraseJoins = nil
             result.segments[index].replacement = segment.replacement.flatMap(verified)

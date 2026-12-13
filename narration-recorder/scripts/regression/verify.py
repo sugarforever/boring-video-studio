@@ -72,7 +72,10 @@ def verify(folder, kept, removed, anchors):
     recheck = normalize((folder / "recheck.txt").read_text())
     if folder.name == "MiniMax":
         for transcript in (text, recheck):
-            check(transcript.count("finished") == 1 and "thefinishedrecording" in transcript,
+            # The next sentence starts "Before we finish, check ...". Apple
+            # sometimes inflects its verb. Count retries inside the target sentence.
+            passage = transcript.split("beforewefinish", 1)[0]
+            check(passage.count("finished") == 1 and "thefinishedrecording" in passage,
                   "missing or repeated English phrase")
     print(f"PASS {folder.name}: {len(edited)/96000:.3f}s, {len(anchors)} caption anchors, PCM and timing")
 

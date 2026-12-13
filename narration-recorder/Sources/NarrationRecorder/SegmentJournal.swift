@@ -13,6 +13,9 @@ final class SegmentJournal: @unchecked Sendable {
     private let analysis: EditAnalysis
     private var planner: SegmentTimeline.Planner
     private var transcript: FileHandle?
+    // Serialized on queue along with transcript and checkpoint writes.
+    private var lastRevision = 0
+    private var sealed = false
     private var failure: (any Error)?
     private var finalText = ""
     private var spans: [PromptProgress.CaptureSpan] = []
@@ -66,9 +69,15 @@ final class SegmentJournal: @unchecked Sendable {
         }
     }
 
-    func append(text: String, timing: [PromptProgress.TimedText], events: [PromptProgress.Event]) {
+    func append(
+        text: String, timing: [PromptProgress.TimedText], events: [PromptProgress.Event], revision: Int? = nil
+    ) {
         queue.async {
-            guard self.failure == nil else { return }
+            guard !self.sealed, self.failure == nil else { return }
+            if let revision {
+                guard revision > self.lastRevision else { return }
+                self.lastRevision = revision
+            }
             do {
                 if self.transcript == nil {
                     let path = self.directory.appendingPathComponent(self.analysis.transcriptName)
@@ -92,6 +101,7 @@ final class SegmentJournal: @unchecked Sendable {
     func finish(durationMs: Int, sourceTiming: Bool) async throws -> SegmentTimeline {
         try await withCheckedThrowingContinuation { continuation in
             queue.async {
+                self.sealed = true
                 continuation.resume(with: Result {
                     defer {
                         try? self.transcript?.close()
