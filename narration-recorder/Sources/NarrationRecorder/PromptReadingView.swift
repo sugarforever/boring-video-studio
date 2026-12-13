@@ -40,7 +40,8 @@ struct PromptReadingView: View {
                             .onDisappear { visibleCues.remove(index) }
                     }
                 }
-                .textSelection(.enabled)
+                // Selectable macOS text bypasses TextRenderer during the sweep.
+                .modifier(ManuscriptSelection(enabled: !highlighting))
                 .padding(.vertical, 12)
                 .padding(.horizontal, 22)
                 .coordinateSpace(name: "manuscript")
@@ -159,6 +160,15 @@ struct PromptReadingView: View {
     }
 }
 
+private struct ManuscriptSelection: ViewModifier {
+    let enabled: Bool
+
+    func body(content: Content) -> some View {
+        if enabled { content.textSelection(.enabled) }
+        else { content.textSelection(.disabled) }
+    }
+}
+
 private struct ReadingWord: TextAttribute {}
 
 private struct FollowAlongText: View {
@@ -183,18 +193,10 @@ private struct FollowAlongText: View {
     }
 
     var body: some View {
-        markedText(overlay: false)
-            .overlay {
-                if !fillStarts.isEmpty, !reduceMotion {
-                    let text = markedText(overlay: true)
-                    TimelineView(.animation) { frame in
-                        text.textRenderer(FillRenderer(date: frame.date))
-                    }
-                    .textSelection(.disabled)
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
-                }
-            }
+        let text = markedText()
+        TimelineView(.animation(paused: fillStarts.isEmpty || reduceMotion)) { frame in
+            text.textRenderer(FillRenderer(date: frame.date))
+        }
         .onChange(of: highlighted) { previous, current in
             displayedSpoken = current
             guard !reduceMotion else { return }
@@ -221,7 +223,7 @@ private struct FollowAlongText: View {
         }
     }
 
-    private func markedText(overlay: Bool) -> Text {
+    private func markedText() -> Text {
         var text = Text(verbatim: "")
         var start = cue.text.startIndex
         let visibleWords = reduceMotion ? highlighted : highlighted.intersection(displayedSpoken)
@@ -235,9 +237,7 @@ private struct FollowAlongText: View {
             if !visibleWords.contains(index) {
                 marked = word
             } else if !reduceMotion, let began = fillStarts[index] {
-                marked = overlay
-                    ? word.foregroundColor(color).customAttribute(FillStart(date: began))
-                    : word
+                marked = word.customAttribute(FillStart(date: began, color: color))
             } else {
                 marked = word.foregroundColor(color)
             }
@@ -250,6 +250,7 @@ private struct FollowAlongText: View {
 
     private struct FillStart: TextAttribute {
         let date: Date
+        let color: Color
     }
 
     private struct FillRenderer: TextRenderer {
@@ -258,18 +259,27 @@ private struct FollowAlongText: View {
         func draw(layout: Text.Layout, in context: inout GraphicsContext) {
             for line in layout {
                 for run in line {
-                    guard let began = run[FillStart.self]?.date else { continue }
-                    let fraction = min(1, max(0, date.timeIntervalSince(began) / fillDuration))
-                    guard fraction > 0 else { continue }
-                    if fraction == 1 {
+                    guard let fill = run[FillStart.self] else {
                         context.draw(run)
-                    } else {
-                        let bounds = run.typographicBounds.rect.insetBy(dx: -1, dy: -2)
-                        var clipped = context
-                        clipped.clip(to: Path(CGRect(
-                            x: bounds.minX, y: bounds.minY, width: bounds.width * fraction, height: bounds.height
-                        )))
-                        clipped.draw(run)
+                        continue
+                    }
+                    let fraction = min(1, max(0, date.timeIntervalSince(fill.date) / fillDuration))
+                    let bounds = run.typographicBounds.rect
+                    // Draw each glyph once. A hard color stop partitions its alpha
+                    // mask, so even translucent highlights have no ink beneath.
+                    context.drawLayer { layer in
+                        layer.draw(run)
+                        layer.blendMode = .sourceIn
+                        let gradient = Gradient(stops: [
+                            .init(color: fill.color, location: 0),
+                            .init(color: fill.color, location: fraction),
+                            .init(color: ink, location: fraction),
+                            .init(color: ink, location: 1)
+                        ])
+                        layer.fill(Path(bounds.insetBy(dx: -4, dy: -4)), with: .linearGradient(
+                            gradient, startPoint: CGPoint(x: bounds.minX, y: 0),
+                            endPoint: CGPoint(x: bounds.maxX, y: 0)
+                        ))
                     }
                 }
             }
