@@ -5,13 +5,52 @@ final class MandarinWindowTests: XCTestCase {
     typealias Run = PromptProgress.TimedText
     typealias Span = PromptProgress.CaptureSpan
 
+    private func runs(_ text: String, _ times: [Int]) -> [Run] {
+        text.split(separator: " ").enumerated().map { index, token in
+            Run(text: String(token), span: Span(startMs: times[index], endMs: times[index + 1]))
+        }
+    }
+
+    func testLiveSuffixMustResolveOneDisputedCharacterDuringTheSameWord() {
+        let prompt = PromptProgress(script: "店员把刚出炉的面包摆上木架，整条街都闻得到香味。")
+        let first = runs("店 员 把 刚 出 炉 的 面 包 摆 上 墨 架 整 条 街 都 闻 得 到 香 味", [
+            36231, 38631, 38751, 38991, 39231, 39591, 39711, 39831, 40191, 40371, 41931, 42171,
+            42531, 42711, 43131, 43251, 43731, 44031, 44391, 44631, 44751, 45351, 45471
+        ])
+        let last = runs("店 员 把 刚 出 炉 的 面 包 摆 上 木 架 整 条 街 都 闻 得 到 香 味", [
+            48231, 48411, 48651, 48891, 49131, 49431, 49551, 49731, 49911, 50091, 50391, 50571,
+            50751, 50931, 53091, 53331, 53571, 53811, 54111, 54291, 54411, 54651, 54771
+        ])
+        let live = runs("把 刚 出炉 的 面包 摆上 木架 整条街 都 闻 得到 香味", [
+            38677, 39037, 39277, 39637, 39937, 40627, 42277, 42787, 43687, 43957, 44437, 44917, 45517
+        ]) + runs("电源 把 刚 出炉 的 面包 摆上 木架 整条街 都 稳 在 到 香味", [
+            48187, 48727, 48967, 49207, 49597, 49777, 50197, 50617, 51067, 53617, 53797, 54097, 54217, 54427, 54907
+        ])
+        let source = first + last
+        XCTAssertEqual(prompt.mandarinRetakeEvidence(in: source).windows.count, 1)
+        let evidence = prompt.mandarinRetakeEvidence(in: source, verifiedLive: live)
+        XCTAssertEqual(evidence.retakes.count, 1)
+        let gaps = [Span(startMs: 37420, endMs: 37860), Span(startMs: 38020, endMs: 38280),
+                    Span(startMs: 45530, endMs: 47390), Span(startMs: 47540, endMs: 48240),
+                    Span(startMs: 54830, endMs: 54950)]
+        var planner = SegmentTimeline.Planner(cues: prompt.cues)
+        let plan = planner.finish(durationMs: 56000)
+        let verified = plan.incorporatingMandarinRetakes(evidence.retakes, boundaries: .init(quiet: gaps, durationMs: 56000))
+        XCTAssertEqual(verified.proposedCuts, [Span(startMs: 37815, endMs: 45575)])
+        var late = live
+        late[6] = Run(text: "木架", span: Span(startMs: 42560, endMs: 42787))
+        var changed = live
+        changed[6] = Run(text: "墨架", span: live[6].span)
+        for incomplete in [late, changed, Array(live.dropFirst(3))] {
+            XCTAssertTrue(prompt.mandarinRetakeEvidence(in: source, verifiedLive: incomplete).retakes.isEmpty)
+        }
+        var numeric = source
+        numeric[11] = Run(text: "三", span: first[11].span)
+        XCTAssertTrue(prompt.mandarinRetakeEvidence(in: numeric, verifiedLive: live).retakes.isEmpty)
+    }
+
     func testCameraWindowNeedsIndependentReadingsAndMeasuredSilence() {
         let prompt = PromptProgress(script: "清晨的渡船刚靠岸，码头上还飘着薄雾。")
-        func runs(_ text: String, _ times: [Int]) -> [Run] {
-            text.split(separator: " ").enumerated().map { index, token in
-                Run(text: String(token), span: Span(startMs: times[index], endMs: times[index + 1]))
-            }
-        }
         let source = runs("清 晨 的 渡 船 刚 考 完 码 头 上 还 飘 着 薄 雾", [
             3200, 4460, 4640, 4940, 5420, 5720, 6260, 6440, 6680, 7460, 7700, 7940, 8300, 8780, 9020, 9380, 9620
         ]) + runs("清 晨 的 渡 船 刚 靠 岸 。 码 头 上 还 飘 着 薄 雾", [

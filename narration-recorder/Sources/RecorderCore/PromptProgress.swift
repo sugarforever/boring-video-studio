@@ -886,7 +886,8 @@ extension PromptProgress {
                                                               restartMs: rendition.opening.startMs) {
                 retakes.append(MandarinRetake(paragraph: paragraphForCue[cue], previous: abandoned, repeatRead: rendition))
             } else if let window = mandarinReviewWindow(cue: cue, before: position, repeatRead: rendition, speech: speech) {
-                if let retake = corroboratedRetake(window, before: position, file: speech, live: live) {
+                if let retake = corroboratedRetake(window, before: position, file: speech, live: live)
+                    ?? corroboratedSuffix(window, before: position, file: speech, live: live) {
                     retakes.append(retake)
                 } else {
                     windows.append(window)
@@ -921,6 +922,46 @@ extension PromptProgress {
                 return Self.sameMandarinSound(word, spoken) &&
                     (word.key == source.key || word.key == spoken.key)
             }) else { continue }
+            return MandarinRetake(
+                paragraph: paragraphForCue[window.cue],
+                previous: .init(opening: opening, endMs: window.earlierEnd), repeatRead: window.repeatRead
+            )
+        }
+        return nil
+    }
+
+    /// Live recognition may omit the first few characters. Require the file
+    /// to supply both openings and an exact second reading. The long live
+    /// suffix must resolve the only disagreement at its actual word time.
+    private func corroboratedSuffix(
+        _ window: MandarinRetakeWindow, before position: Int, file: [Word], live: [Word]
+    ) -> MandarinRetake? {
+        let expected = words[window.cue]
+        let count = expected.count
+        let length = max(12, count - 3)
+        guard position >= count, live.count >= length + count,
+              let opening = file[position - count].startSpan,
+              file[position..<(position + count)].map(\.text) == expected.map(\.text) else { return nil }
+        let first = file[(position - count)..<position]
+        let differences = expected.indices.filter { first[first.startIndex + $0].text != expected[$0].text }
+        guard differences.count == 1, let slot = differences.first,
+              slot >= count - length + 4, slot < count - 4 else { return nil }
+        let disputed = first[first.startIndex + slot]
+        guard let hint = disputed.startSpan,
+              [disputed, expected[slot]].allSatisfy({
+                  $0.isHan && $0.text.first?.isNumber == false && !Self.numberKeys.values.contains($0.key)
+              }) else { return nil }
+
+        for restart in length...(live.count - count) {
+            guard let end = live[restart - 1].endMs, abs(end - window.earlierEnd) <= 150,
+                  let onset = live[restart].startSpan, onset.startMs < window.repeatRead.opening.endMs,
+                  onset.endMs > window.repeatRead.opening.startMs,
+                  let last = live[restart + count - 1].endMs, abs(last - window.repeatRead.endMs) <= 150,
+                  zip(expected.prefix(2), live[restart...]).allSatisfy({ Self.sameMandarinSound($0, $1) }),
+                  live[(restart - length)..<restart].map(\.text) == expected.suffix(length).map(\.text),
+                  let word = live[(restart - length)...(restart - count + slot)].reversed().compactMap(\.startSpan).first,
+                  word.endMs - word.startMs <= 1000, word.startMs < hint.endMs, hint.startMs < word.endMs
+            else { continue }
             return MandarinRetake(
                 paragraph: paragraphForCue[window.cue],
                 previous: .init(opening: opening, endMs: window.earlierEnd), repeatRead: window.repeatRead
