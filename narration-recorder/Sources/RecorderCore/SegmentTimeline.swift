@@ -2,13 +2,13 @@ import Foundation
 
 /// Source-relative milliseconds. Original media remains the authority for all segments.
 public struct SegmentTimeline: Codable, Sendable {
-    public struct Replacement: Codable, Sendable {
+    public struct Replacement: Codable, Equatable, Sendable {
         public let original: [PromptProgress.CaptureSpan]
         public fileprivate(set) var renditions: [PromptProgress.CaptureSpan]
     }
 
     /// Evidence is kept even when the audio is left in place for manual review.
-    public struct Reading: Codable, Sendable {
+    public struct Reading: Codable, Equatable, Sendable {
         public enum Decision: String, Codable, Sendable {
             case original, incomplete, unverifiedOpening, missingTiming, unsafeSplice
             case selected, superseded, conflict, sourceConfirmed
@@ -24,13 +24,13 @@ public struct SegmentTimeline: Codable, Sendable {
         public fileprivate(set) var decision: Decision
     }
 
-    fileprivate struct PhraseJoin: Codable, Sendable {
+    fileprivate struct PhraseJoin: Codable, Equatable, Sendable {
         let proposed: PromptProgress.CaptureSpan
         let firstWordEnd: Int?
         let restart: PromptProgress.CaptureSpan
     }
 
-    public struct Segment: Codable, Sendable {
+    public struct Segment: Codable, Equatable, Sendable {
         fileprivate var phraseJoins: [PhraseJoin]?
         public let script: String
         public fileprivate(set) var boundary: PromptProgress.CaptureSpan?
@@ -526,7 +526,31 @@ extension SegmentTimeline {
         return result.retained != retained ? result : self
     }
 
-    public func verifyingSplices(with boundaries: AcousticBoundaries?) -> SegmentTimeline {
+    public struct ParagraphPass: Sendable {
+        fileprivate let input: Segment
+        fileprivate let output: Segment
+        fileprivate let quiet: [PromptProgress.CaptureSpan]
+        fileprivate let window: Range<Int>
+    }
+
+    /// Cache only settled, local splices. Detours and word-interior joins
+    /// require the complete recording and are always verified again.
+    public func paragraphPass(_ index: Int, verified: SegmentTimeline,
+                              boundaries: AcousticBoundaries) -> ParagraphPass? {
+        guard timingVerified, segments.indices.contains(index), verified.segments.indices.contains(index),
+              let durationMs, let span = segments[index].boundary else { return nil }
+        let input = segments[index]
+        guard input.completed, input.phraseJoins == nil, input.replacement == nil,
+              input.sentenceReplacements == nil, span.endMs + 1200 <= durationMs,
+              input.cuts.allSatisfy({ $0.startMs >= 0 && $0.endMs <= span.endMs }) else { return nil }
+        let earliest = min(span.startMs, input.cuts.map(\.startMs).min() ?? span.startMs)
+        let window = max(0, earliest - 1200)..<(span.endMs + 1200)
+        return ParagraphPass(input: input, output: verified.segments[index],
+                             quiet: boundaries.windows(in: window), window: window)
+    }
+
+    public func verifyingSplices(with boundaries: AcousticBoundaries?,
+                                 reusing passes: [Int: ParagraphPass] = [:]) -> SegmentTimeline {
         var result = self
         func verified(_ replacement: Replacement) -> Replacement? {
             guard timingVerified, let boundaries else { return nil }
@@ -538,6 +562,11 @@ extension SegmentTimeline {
         }
         for index in result.segments.indices {
             let segment = result.segments[index]
+            if timingVerified, let pass = passes[index], segment == pass.input,
+               let boundaries, boundaries.windows(in: pass.window) == pass.quiet {
+                result.segments[index] = pass.output
+                continue
+            }
             result.segments[index].cuts = segment.cuts.compactMap { cut in
                 guard let boundaries else { return nil }
                 let join = segment.phraseJoins?.first { $0.proposed == cut }
@@ -677,5 +706,41 @@ extension SegmentTimeline {
         }
         if cursor < span.endMs { kept.append(.init(startMs: cursor, endMs: span.endMs)) }
         return kept
+    }
+}
+
+extension SegmentTimeline {
+    /// Use the next opening rather than a segment's last match. A detour
+    /// can push that match past the end of several unrelated paragraphs.
+    public func paragraphRange(_ index: Int) -> PromptProgress.CaptureSpan? {
+        guard timingVerified, segments.indices.contains(index), let durationMs,
+              let duration = playbackIntervals.last?.playback.endMs else { return nil }
+        let map = ReviewMap(playbackIntervals)
+        func opening(_ i: Int) -> Int? {
+            let segment = segments[i]
+            guard let start = segment.replacement?.renditions.last?.startMs ?? segment.boundary?.startMs,
+                  start >= 0, start < durationMs else { return nil }
+            return map.convert(start, toEdited: true)
+        }
+        guard let start = opening(index),
+              let end = index + 1 == segments.count ? duration : opening(index + 1),
+              end > start else { return nil }
+        return .init(startMs: start, endMs: end)
+    }
+
+    /// Keep source clocks intact, even for cuts spanning several reordered clips.
+    public func removing(_ cut: PromptProgress.CaptureSpan, inParagraph index: Int) -> SegmentTimeline? {
+        guard let range = paragraphRange(index), cut.startMs >= range.startMs, cut.endMs <= range.endMs,
+              cut.endMs > cut.startMs, cut.endMs - cut.startMs < range.endMs - range.startMs else { return nil }
+        var copy = self
+        copy.retained = playbackIntervals.flatMap { clip -> [PromptProgress.CaptureSpan] in
+            let a = max(clip.playback.startMs, cut.startMs)
+            let b = min(clip.playback.endMs, cut.endMs)
+            guard a < b else { return [clip.source] }
+            let delta = clip.source.startMs - clip.playback.startMs
+            return [PromptProgress.CaptureSpan(startMs: clip.source.startMs, endMs: a + delta),
+                    .init(startMs: b + delta, endMs: clip.source.endMs)].filter { $0.endMs > $0.startMs }
+        }
+        return copy
     }
 }

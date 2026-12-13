@@ -44,3 +44,11 @@ Conservative limits remain. A short ambiguous retry can stay in the output. Rese
 - Run the [recorded regression suite](README.md#recorded-regression-suite) with Theater, Harbor and MiniMax. Verify source selection, PCM samples, ordering and caption times. Preserve failing recognition packets for deterministic tests when a fresh transcription varies.
 - Run `swift test` for intentional emphasis, chained retries with reset remarks, abandoned replacements, skipped passages, long improvisation and different speaking rates. Include both successful edits and conservative preservation.
 - Verify microphone and camera recording, pause, resume, stop, playback and handoff on a Mac. Compare audio and video at joins. A transcript-only replay cannot verify those paths.
+
+## Paragraph drafts and review
+
+Capture stays continuous. A stable speech packet that completes a paragraph queues an acoustic pass while recording continues. A new attempt invalidates that paragraph's draft. The worker stores source-relative decisions in `paragraph-N.json` alongside the take. The manuscript margin shows a return arrow during a retry, an ellipsis during processing, a check for a saved rough cut or a clock when review needs to wait. Recognition may finalize several paragraphs together.
+
+Finalization can reuse settled local splices when both the plan and quiet intervals match. It checks the closed file for clock issues, rechecks detours and word joins, reviews uncertain Mandarin readings, and computes pauses across joins before exporting once. A draft is disposable. Recovery uses the transcript and original recording.
+
+For a matching script, open Edited playback and use the play icon beside a paragraph. From and To mark positions relative to that paragraph. Listen to Selection auditions what will be removed. Preview Join auditions either side. Export Copy renders the full take with that interval removed into a new folder, including its timeline and available captions. The stored take and agent handoff remain unchanged. Review controls are hidden for missing or unverified paragraph boundaries.

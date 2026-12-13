@@ -44,16 +44,20 @@ public struct AudioEnergy: Sendable {
         }
     }
 
+    public var capturedMs: Int { Int(((last ?? 0) * 1000).rounded()) }
+
     /// Reject discontinuous microphone clocks or an unflushed tail. The caller
     /// can always rebuild the same summaries from the finalized media file.
-    public func boundaries(durationMs: Int, requireContinuous: Bool = true) -> AcousticBoundaries? {
+    public func boundaries(durationMs: Int, requireContinuous: Bool = true, fromMs: Int = 0) -> AcousticBoundaries? {
         let stepMs = Self.stepMs
         guard durationMs > 0, let first, let last else { return nil }
         if requireContinuous {
             guard continuous, first <= 0.04, abs(last * 1000 - Double(durationMs)) <= 40 else { return nil }
         }
         let count = (durationMs + stepMs - 1) / stepMs
-        let rms: [Double?] = (0..<count).map { index in
+        let lower = max(0, fromMs / stepMs)
+        guard lower < count else { return nil }
+        let rms: [Double?] = (lower..<count).map { index in
             guard samples.indices.contains(index), samples[index] > 0 else { return nil }
             return sqrt(energy[index] / Double(samples[index]))
         }
@@ -66,7 +70,8 @@ public struct AudioEnergy: Sendable {
         func windows(below limit: Double) -> [PromptProgress.CaptureSpan] {
             var quiet: [PromptProgress.CaptureSpan] = []
             var start: Int?
-            for (index, value) in rms.enumerated() {
+            for (offset, value) in rms.enumerated() {
+                let index = lower + offset
                 if let value, value <= limit {
                     if start == nil { start = index * stepMs }
                 } else if let beginning = start {

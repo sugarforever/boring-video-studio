@@ -12,6 +12,9 @@ struct PromptReadingView: View {
     let highlighting: Bool
     let fontSize: CGFloat
     @Binding var manual: Bool
+    var states: [Int: ParagraphState] = [:]
+    var review: SegmentTimeline?
+    var onListen: (Int) -> Void = { _ in }
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var position = ScrollPosition(point: .zero)
     @State private var scrollTask: Task<Void, Never>?
@@ -128,6 +131,30 @@ struct PromptReadingView: View {
         }
         .padding(.vertical, 7)
         .frame(maxWidth: .infinity, alignment: .leading)
+        .overlay(alignment: .topTrailing) {
+            if cue.startsParagraph {
+                Group {
+                    if let state = states[index] {
+                        Image(systemName: state == .ready ? "checkmark.circle" :
+                              state == .editing ? "ellipsis.circle" : state == .retaking ? "arrow.uturn.backward" : "clock")
+                            .foregroundStyle(state == .ready ? Color.green : muted)
+                            .symbolEffect(.pulse, isActive: state == .editing && !reduceMotion)
+                            .help(state.rawValue).accessibilityLabel(state.rawValue)
+                    } else if let review {
+                        let number = progress.cues[..<index].filter(\.startsParagraph).count
+                        if review.paragraphRange(number) != nil {
+                            Button { onListen(number) } label: {
+                                Image(systemName: "play.circle").frame(width: 20, height: 24)
+                            }.buttonStyle(.plain).foregroundStyle(muted)
+                                .help("Review paragraph \(number + 1)").accessibilityLabel("Review paragraph \(number + 1)")
+                        }
+                    }
+                }
+                .font(.system(size: 13, weight: .medium))
+                .frame(width: 20, height: 24)
+                .offset(x: 20, y: 7 + max(0, (fontSize - 20) / 2))
+            }
+        }
         .padding(.top, index > 0 && cue.startsParagraph ? 13 : 0)
     }
 }

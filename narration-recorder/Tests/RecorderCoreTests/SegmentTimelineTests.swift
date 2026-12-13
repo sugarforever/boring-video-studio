@@ -589,6 +589,44 @@ final class SegmentTimelineTests: XCTestCase {
         XCTAssertEqual(clips, [4, 2, 3, 5])
     }
 
+    func testParagraphReviewUsesPlaybackClockAndRejectsCrossingNextOpening() throws {
+        var progress = PromptProgress(script: "Today we are testing the recorder.\nTomorrow we will visit the museum.")
+        var planner = SegmentTimeline.Planner(cues: progress.cues)
+        say("Today we are", at: 100, progress: &progress, planner: &planner)
+        say("Today we are testing the recorder.", at: 1200, progress: &progress, planner: &planner)
+        say("Tomorrow we will visit the museum.", at: 3000, progress: &progress, planner: &planner)
+        let plan = planner.finish(durationMs: 4800)
+        XCTAssertEqual(plan.paragraphRange(1), .init(startMs: 1980, endMs: 3780))
+        XCTAssertNil(plan.removing(.init(startMs: 1900, endMs: 2200), inParagraph: 0))
+        let edit = try XCTUnwrap(plan.removing(.init(startMs: 200, endMs: 600), inParagraph: 0))
+        XCTAssertEqual(edit.retained, [.init(startMs: 0, endMs: 100), .init(startMs: 1120, endMs: 1220),
+                                       .init(startMs: 1620, endMs: 4800)])
+        XCTAssertEqual(edit.paragraphRange(1), .init(startMs: 1580, endMs: 3380))
+        planner.invalidateTiming()
+        XCTAssertNil(planner.finish(durationMs: 4800).paragraphRange(0))
+    }
+
+    func testParagraphPassCannotOverrideChangedAcoustics() throws {
+        let progress = PromptProgress(script: "Today we are testing the recorder.")
+        var planner = SegmentTimeline.Planner(cues: progress.cues)
+        _ = planner.consume([
+            .matched(cue: 0, word: 0, startMs: 100, endMs: 500),
+            .retake(cue: 0, abandoned: true, restart: .init(startMs: 1200, endMs: 1300)),
+            .matched(cue: 0, word: 0, startMs: 1200, endMs: 1300),
+            .matched(cue: 0, word: 5, startMs: 1700, endMs: 1800),
+            .completed(cue: 0, matchedEnding: true)
+        ])
+        let plan = planner.finish(durationMs: 5000)
+        let sound = AcousticBoundaries(quiet: [.init(startMs: 0, endMs: 100),
+                                               .init(startMs: 500, endMs: 1200)], durationMs: 5000)
+        let verified = plan.verifyingSplices(with: sound)
+        XCTAssertEqual(verified.appliedCutCount, 1)
+        let pass = try XCTUnwrap(plan.paragraphPass(0, verified: verified, boundaries: sound))
+        XCTAssertEqual(plan.verifyingSplices(with: sound, reusing: [0: pass]).retained, verified.retained)
+        let noise = AcousticBoundaries(quiet: [], durationMs: 5000)
+        XCTAssertEqual(plan.verifyingSplices(with: noise, reusing: [0: pass]).appliedCutCount, 0)
+    }
+
     private func say(_ text: String, at start: Int, wordMs: Int = 100, progress: inout PromptProgress, planner: inout SegmentTimeline.Planner) {
         let timing = text.components(separatedBy: " ").enumerated().map { index, word in
             let time = start + index * wordMs

@@ -19,6 +19,8 @@ struct RecorderScreen: View {
     @State private var manualScroll = false
     @State private var hideTakes = false
     @State private var transientNotice: String?
+    private struct SelectedParagraph: Identifiable { let id: Int }
+    @State private var paragraph: SelectedParagraph?
     @State private var takeToDelete: RecordingTake?
 
     init(model: RecorderModel) {
@@ -233,8 +235,15 @@ struct RecorderScreen: View {
                     } else {
                         PromptReadingView(
                             snapshot: snapshot, highlighting: model.busy && model.promptState != .unavailable,
-                            fontSize: readingSize, manual: $manualScroll
-                        )
+                            fontSize: readingSize, manual: $manualScroll,
+                            states: model.paragraphStates, review: model.paragraphTimeline
+                        ) { index in
+                            model.player?.pause()
+                            paragraph = SelectedParagraph(id: index)
+                        }
+                        .sheet(item: $paragraph) { selection in
+                            model.paragraphReview(selection.id)
+                        }
                     }
                 }
             }

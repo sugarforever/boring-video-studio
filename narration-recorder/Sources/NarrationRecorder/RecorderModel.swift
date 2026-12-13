@@ -38,7 +38,7 @@ final class RecorderModel: ObservableObject {
 
     let capture = MediaCapture()
     @Published var draft = "" {
-        didSet { cachedDraft = nil }
+        didSet { cachedDraft = nil; paragraphTimeline = nil }
     }
     private var cachedDraft: PromptProgress?
     private var warmedLanguage: String?
@@ -86,12 +86,23 @@ final class RecorderModel: ObservableObject {
     @Published private(set) var editingTakeIDs: Set<String> = []
     @Published private(set) var previewEdited = false
     @Published private(set) var player: AVPlayer?
+    @Published private(set) var paragraphTimeline: SegmentTimeline?
+    func paragraphReview(_ index: Int) -> ParagraphReview? {
+        guard let store, let take = previewTake, let edit = edits[take.id], previewEdited,
+              let timeline = paragraphTimeline, let range = timeline.paragraphRange(index) else { return nil }
+        return ParagraphReview(timeline: timeline, index: index, range: range,
+                               edited: store.directory.appendingPathComponent(edit.media),
+                               original: store.directory.appendingPathComponent(take.media),
+                               analysis: edit.selectedAnalysis, mode: take.mode)
+    }
     private(set) var reviewMap = ReviewMap([])
     @Published private(set) var manifest: URL?
     @Published private(set) var alertText: String?
     @Published private(set) var previewBusy = false
     @Published var showLargePreview = false
     @Published var showLibrary = false
+    @Published private(set) var paragraphStates: [Int: ParagraphState] = [:]
+    private var paragraphRevisions: [Int: Int] = [:]
     @Published private(set) var readingSnapshot: ReadingSnapshot?
     var promptProgress: PromptProgress? { readingSnapshot?.alignment }
     private var promptRevision = 0
@@ -418,7 +429,10 @@ final class RecorderModel: ObservableObject {
         let url = store.directory.appendingPathComponent(edit?.media ?? take.media)
         if let available = edits[take.id] {
             let folder = store.directory.appendingPathComponent(take.media).deletingLastPathComponent()
-            reviewMap = ReviewMap(timelineURL: folder.appendingPathComponent(available.selectedAnalysis.timelineName))
+            let path = folder.appendingPathComponent(available.selectedAnalysis.timelineName)
+            let timeline = try? JSONDecoder().decode(SegmentTimeline.self, from: Data(contentsOf: path))
+            reviewMap = ReviewMap(timeline?.playbackIntervals ?? [])
+            paragraphTimeline = edited && (try? String(contentsOf: folder.appendingPathComponent("script.txt"), encoding: .utf8)) == draft ? timeline : nil
         }
         previewEdited = edit != nil
         playbackChoices[take.id] = previewEdited
@@ -429,6 +443,7 @@ final class RecorderModel: ObservableObject {
         player?.pause()
         player = nil
         reviewMap = ReviewMap([])
+        paragraphTimeline = nil
         previewTake = nil
         previewEdited = false
     }
@@ -659,7 +674,7 @@ final class RecorderModel: ObservableObject {
         if boundaries == nil {
             boundaries = try? await SourceAudioActivity.boundaries(at: take.final, durationMs: job.durationMs)
         }
-        timeline = timeline.verifyingSplices(with: boundaries)
+        timeline = timeline.verifyingSplices(with: boundaries, reusing: analysis == .live ? take.journal.settledPasses : [:])
         if let boundaries {
             if analysis == .live, timeline.needsParagraphReview,
                let source = try? await Self.reanalyzeSource(for: take, durationMs: job.durationMs, reviewingFile: true) {
@@ -763,7 +778,13 @@ final class RecorderModel: ObservableObject {
             guard activeTake?.id == takeID, !Task.isCancelled else { return }
             if isFinal {
                 confirmedRetakeCount = progress.retakeCount
-                take.journal.append(text: text, timing: timing, events: progress.events, revision: revision)
+                take.journal.append(text: text, timing: timing, events: progress.events,
+                                    revision: revision, history: take.history) { [weak self] cue, version, state in
+                    guard let self, self.activeTake?.id == takeID,
+                          version >= self.paragraphRevisions[cue, default: 0] else { return }
+                    self.paragraphRevisions[cue] = version
+                    self.paragraphStates[cue] = state
+                }
             }
             guard revision > (latestSnapshot?.revision ?? 0) else { return }
             latestSnapshot?.update(progress, revision: revision)
@@ -829,6 +850,8 @@ final class RecorderModel: ObservableObject {
         pendingEndingReviews.removeAll()
         promptAudioHistory = nil
         matcher = nil
+        paragraphStates = [:]
+        paragraphRevisions = [:]
         readingSnapshot = nil
         latestSnapshot = nil
     }

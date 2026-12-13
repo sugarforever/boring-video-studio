@@ -49,6 +49,10 @@ public struct AcousticBoundaries: Sendable {
         return tail.prefix { $0.startMs <= hint + after }
     }
 
+    func windows(in range: Range<Int>) -> [PromptProgress.CaptureSpan] {
+        Array(nearby(range.lowerBound, before: 0, after: range.count))
+    }
+
     func confirmedOpening(start: Int, end: Int, anchor: Int) -> Int? {
         let pauses = nearby(anchor, before: 450, after: 0).filter {
             $0.startMs >= start && $0.endMs <= end && $0.endMs - $0.startMs >= 500 &&

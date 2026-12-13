@@ -11,6 +11,11 @@ final class SegmentJournal: @unchecked Sendable {
     private let queue = DispatchQueue(label: "NarrationRecorder.segments", qos: .utility)
     private let directory: URL
     private let analysis: EditAnalysis
+    private let starts: [Int]
+    private var passes: [Int: SegmentTimeline.ParagraphPass] = [:]
+    var settledPasses: [Int: SegmentTimeline.ParagraphPass] { queue.sync { passes } }
+    private var workers: [Int: Task<Void, Never>] = [:]
+    private var versions: [Int: Int] = [:]
     private var planner: SegmentTimeline.Planner
     private var transcript: FileHandle?
     // Serialized on queue along with transcript and checkpoint writes.
@@ -45,6 +50,7 @@ final class SegmentJournal: @unchecked Sendable {
     init(directory: URL, cues: [PromptProgress.Cue], analysis: EditAnalysis = .live) {
         self.directory = directory
         self.analysis = analysis
+        starts = cues.indices.filter { cues[$0].startsParagraph }
         planner = SegmentTimeline.Planner(cues: cues)
     }
 
@@ -70,7 +76,9 @@ final class SegmentJournal: @unchecked Sendable {
     }
 
     func append(
-        text: String, timing: [PromptProgress.TimedText], events: [PromptProgress.Event], revision: Int? = nil
+        text: String, timing: [PromptProgress.TimedText], events: [PromptProgress.Event], revision: Int? = nil,
+        history: PromptAudioHistory? = nil,
+        status: (@MainActor @Sendable (Int, Int, ParagraphState) -> Void)? = nil
     ) {
         queue.async {
             guard !self.sealed, self.failure == nil else { return }
@@ -88,12 +96,57 @@ final class SegmentJournal: @unchecked Sendable {
                 var packet = try JSONEncoder().encode(TranscriptPacket(text: text, timing: timing))
                 packet.append(10)
                 try self.transcript?.write(contentsOf: packet)
-                if self.planner.consume(events) {
+                var changed = false
+                var updates: [Int: Bool] = [:]
+                for event in events {
+                    let checkpoint = self.planner.consume([event])
+                    changed = changed || checkpoint
+                    guard checkpoint else { continue }
+                    switch event {
+                    case let .completed(cue, _), let .abandonedHistoricalRetake(cue):
+                        if let i = self.starts.lastIndex(where: { $0 <= cue }) { updates[i] = true }
+                    case let .retake(cue, _, _), let .historicalRetake(cue, _, _, _), let .phraseRetake(cue, _, _, _):
+                        if let i = self.starts.lastIndex(where: { $0 <= cue }) { updates[i] = false }
+                    default: break
+                    }
+                }
+                if changed {
                     try self.transcript?.synchronize()
                     try self.write(self.planner.timeline)
+                    if let history, let status, let revision {
+                        for (index, finished) in updates {
+                            self.schedule(index, finished: finished, revision: revision, history: history, status: status)
+                        }
+                    }
                 }
             } catch {
                 self.failure = error
+            }
+        }
+    }
+
+    private func schedule(_ index: Int, finished: Bool, revision: Int, history: PromptAudioHistory,
+                          status: @escaping @MainActor @Sendable (Int, Int, ParagraphState) -> Void) {
+        passes[index] = nil
+        workers[index]?.cancel()
+        versions[index] = revision
+        let url = directory.appendingPathComponent("paragraph-\(index).json")
+        try? FileManager.default.removeItem(at: url)
+        let cue = starts[index]
+        workers[index] = Task.detached(priority: .utility) { [planner, spans, weak self] in
+            guard !Task.isCancelled else { return }
+            await status(cue, revision, finished ? .editing : .retaking)
+            guard finished, !Task.isCancelled else { return }
+            let energy = await history.completedEnergy()
+            let draft = energy.flatMap {
+                ParagraphDraft.make(planner: planner, index: index, revision: revision, energy: $0, speech: spans)
+            }
+            guard !Task.isCancelled, let self else { return }
+            self.queue.async {
+                guard !self.sealed, self.versions[index] == revision else { return }
+                self.passes[index] = draft?.pass
+                let saved = draft.flatMap { try? JSONEncoder().encode($0).write(to: url, options: .atomic) } != nil
+                Task { @MainActor in status(cue, revision, saved ? .ready : .review) }
             }
         }
     }
@@ -102,6 +155,7 @@ final class SegmentJournal: @unchecked Sendable {
         try await withCheckedThrowingContinuation { continuation in
             queue.async {
                 self.sealed = true
+                self.workers.values.forEach { $0.cancel() }
                 continuation.resume(with: Result {
                     defer {
                         try? self.transcript?.close()
