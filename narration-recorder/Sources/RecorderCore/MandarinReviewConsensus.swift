@@ -48,6 +48,31 @@ public enum MandarinReviewConsensus {
             }) else { continue }
             output[target] = Run(text: replacement, span: source[target].span)
         }
+        // The file pass can collapse a two-character word into one syllable.
+        // Require an independently detected retry, overlapping timestamps,
+        // exact context on both sides and a unique occurrence in the script.
+        let scripts = prompt.cues.map { cue in cue.wordRanges.map { String(cue.text[$0]) }.joined() }
+        var position = 0
+        for (i, run) in live.enumerated() {
+            guard let span = run.span, run.text.count == 2,
+                  run.text.allSatisfy({ $0.isLetter && !$0.isNumber }),
+                  repeats.contains(where: {
+                      $0.repeatRead.opening.endMs <= span.startMs && span.endMs < $0.repeatRead.endMs
+                  }) else { continue }
+            while position < source.count, (source[position].span?.endMs ?? 0) <= span.startMs { position += 1 }
+            guard position >= 4, position + 4 < source.count,
+                  let file = source[position].span, file.startMs < span.endMs,
+                  abs(file.endMs - span.endMs) <= 150, source[position].text.count == 1,
+                  source[position].text.first?.isNumber == false,
+                  source[position].text.range(of: #"^\p{Han}$"#, options: .regularExpression) != nil else { continue }
+            let left = source[(position-4)..<position].map(\.text).joined()
+            let right = source[(position+1)...(position+4)].map(\.text).joined()
+            guard left.count == 4, right.count == 4,
+                  live[max(0, i-4)..<i].map(\.text).joined().hasSuffix(left),
+                  live.dropFirst(i+1).prefix(4).map(\.text).joined().hasPrefix(right),
+                  scripts.filter({ $0.contains(left + run.text + right) }).count == 1 else { continue }
+            output[position] = Run(text: run.text, span: file)
+        }
         return output
     }
 }

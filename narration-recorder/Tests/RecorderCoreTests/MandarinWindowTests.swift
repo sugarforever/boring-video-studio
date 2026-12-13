@@ -11,6 +11,27 @@ final class MandarinWindowTests: XCTestCase {
         }
     }
 
+    func testConfirmedRetryRestoresCollapsedWordOnlyWithMatchingTimeAndContext() {
+        let prompt = PromptProgress(script: "靠墙的书架上，摆着三本蓝色封面的旅行日记。")
+        let first = runs("靠墙 的 书桌 上 摆着 三 本 蓝色 封面 的", Array(stride(from: 1000, through: 3000, by: 200)))
+        let live = first + runs("靠墙 的 书架 上 摆着 三 本 蓝色 封面 的 旅行 日记",
+                                Array(stride(from: 4000, through: 6400, by: 200)))
+        let file = first + runs("靠 墙 的 书 架 上 的 三 本 蓝 色 封 面 的 旅 行 日 记",
+                               [4000,4100,4200,4400,4500,4600,4800,5000,5200,5400,5500,5600,5700,5800,6000,6100,6200,6300,6400])
+        let recovered = MandarinReviewConsensus.reconcile(source: file, live: live, prompt: prompt)
+        XCTAssertEqual(recovered[16].text, "摆着")
+        XCTAssertEqual(recovered[16].span, file[16].span)
+        XCTAssertEqual(prompt.mandarinRetakeEvidence(in: recovered).retakes.count, 1)
+        for word in ["三", "两"] {
+            var numeric = file
+            numeric[16] = Run(text: word, span: file[16].span)
+            XCTAssertEqual(MandarinReviewConsensus.reconcile(source: numeric, live: live, prompt: prompt), numeric)
+        }
+        var shifted = file
+        shifted[16] = Run(text: "的", span: .init(startMs: 5100, endMs: 5200))
+        XCTAssertEqual(MandarinReviewConsensus.reconcile(source: shifted, live: live, prompt: prompt), shifted)
+    }
+
     func testLiveSuffixMustResolveOneDisputedCharacterDuringTheSameWord() {
         let prompt = PromptProgress(script: "店员把刚出炉的面包摆上木架，整条街都闻得到香味。")
         let first = runs("店 员 把 刚 出 炉 的 面 包 摆 上 墨 架 整 条 街 都 闻 得 到 香 味", [
