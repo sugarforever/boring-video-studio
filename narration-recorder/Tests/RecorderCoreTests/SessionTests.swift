@@ -158,6 +158,28 @@ final class SessionTests: XCTestCase {
         XCTAssertEqual(selection.timedTranscript, "takes/first/source-transcript.jsonl")
     }
 
+    func testCaptionWriteFailureStillHandsOffEditAndOriginalClock() throws {
+        let store = try SessionStore.prepare(request: makeRequest(), workspace: makeWorkspace())
+        try completeTake("first", script: "Speech", in: store)
+        let folder = store.directory.appendingPathComponent("takes/first")
+        let edited = folder.appendingPathComponent("edited-test.wav")
+        try Data([4, 5]).write(to: edited)
+        var planner = SegmentTimeline.Planner(cues: PromptProgress(script: "Speech").cues)
+        let timeline = planner.finish(durationMs: 125)
+        try JSONEncoder().encode(timeline).write(to: folder.appendingPathComponent("segment-timeline.json"))
+        let source = Data(#"{"text":"Speech","timing":[{"text":"Speech","span":{"startMs":5,"endMs":125}}]}"#.utf8)
+        try source.write(to: folder.appendingPathComponent("transcript.jsonl"))
+        try FileManager.default.createDirectory(at: folder.appendingPathComponent("playback-transcript.jsonl"),
+                                                withIntermediateDirectories: false)
+        try store.publishEditedTake(id: "first", file: edited, durationMs: 120, cutCount: 0)
+        _ = try store.submit(useEdited: true)
+        let selection = try XCTUnwrap(try store.snapshot().handoff?.selections.first)
+        XCTAssertEqual(selection.media, "takes/first/edited-test.wav")
+        XCTAssertEqual(selection.timedTranscript, "takes/first/transcript.jsonl")
+        XCTAssertEqual(selection.timedTranscriptClock, "original")
+        XCTAssertNil(selection.playbackTranscript)
+    }
+
     func testEditedHandoffHasIndependentPlaybackTranscriptAndOriginalClock() throws {
         let store = try SessionStore.prepare(request: makeRequest(), workspace: makeWorkspace())
         try completeTake("first", script: "第一遍", in: store)

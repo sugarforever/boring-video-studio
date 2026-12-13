@@ -16,19 +16,51 @@ enum CaptionRecovery {
         func packets(_ bytes: Data) throws -> [Packet] {
             try bytes.split(separator: 10).map { try JSONDecoder().decode(Packet.self, from: Data($0)) }
         }
-        let alternate = try packets(live).flatMap(\.timing)
+        let livePackets = try packets(live)
+        let alternate = livePackets.flatMap(\.timing)
         let prompt = PromptProgress(script: script)
-        let openings = Dictionary(grouping: prompt.cues.compactMap { cue -> [String]? in
+        let cues = prompt.cues.compactMap { cue -> [String]? in
             guard cue.wordRanges.count >= 4 else { return nil }
-            return cue.wordRanges.prefix(4).map { key(String(cue.text[$0])) }
-        }, by: { $0[0] })
+            return cue.wordRanges.map { key(String(cue.text[$0])) }
+        }
+        let openings = Dictionary(grouping: cues.map { Array($0.prefix(4)) }, by: { $0[0] })
+        let sentences = Set(cues.map { $0.joined() })
+
+        // Each mapped packet comes from one retained interval. Accept a whole
+        // live sentence only inside an uncovered gap, never across a splice.
+        // Match spelling separately from the original text and punctuation.
+        var candidates = livePackets.filter { packet in
+            let words = packet.timing.compactMap { run -> String? in
+                guard run.span != nil else { return nil }
+                let word = key(run.text)
+                return word.isEmpty ? nil : word
+            }
+            return words.count >= 2 && sentences.contains(words.joined())
+        }[...]
         var result = Data()
-        var cursor = 0
         var lastEnd = 0
+        func fillGap(to end: Int) throws {
+            while let packet = candidates.first, let first = packet.timing.first?.span, first.startMs < end {
+                candidates.removeFirst()
+                guard first.startMs >= lastEnd, let last = packet.timing.last(where: { $0.span != nil })?.span,
+                      last.endMs <= end else { continue }
+                try append(packet.timing)
+                lastEnd = last.endMs
+            }
+        }
+        func append(_ runs: [Run]) throws {
+            guard !runs.isEmpty else { return }
+            result.append(try JSONEncoder().encode(Packet(text: runs.map(\.text).joined(), timing: runs)))
+            result.append(10)
+        }
+        var cursor = 0
         var prior = ""
         for packet in try packets(source) {
             var output: [Run] = []
             let runs = packet.timing
+            if let first = runs.first?.span {
+                try fillGap(to: first.startMs)
+            }
             for (index, run) in runs.enumerated() {
                 let current = key(run.text)
                 guard let span = run.span, !current.isEmpty else { output.append(run); continue }
@@ -60,9 +92,10 @@ enum CaptionRecovery {
                 lastEnd = span.endMs
                 prior = current
             }
-            result.append(try JSONEncoder().encode(Packet(text: output.map(\.text).joined(), timing: output)))
-            result.append(10)
+            try append(output)
+            lastEnd = runs.last(where: { $0.span != nil })?.span?.endMs ?? lastEnd
         }
+        try fillGap(to: .max)
         return result
     }
 }

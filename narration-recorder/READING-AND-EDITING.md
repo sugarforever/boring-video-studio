@@ -36,9 +36,11 @@ Each work item owns a separate decision and regression test. Keep recognition up
 
 ## Regression evidence and remaining work
 
-At commit 6fb3e84f, revisioned display snapshots, Mandarin retry evidence reconciliation and playback caption recovery have separate implementations. Live position and retry decisions still share PromptProgress. The checks below cover examples, not every behavior in the table.
+PromptProgress coordinates ordered speech observations. SpeechLocator searches exact forward openings across the manuscript and limits approximate matches to nearby cues. RetryResolver ranks historical targets and resolves local attempts. ReadingSnapshot controls visible coverage independently of edits. SegmentJournal checkpoints the planner on a serial queue and seals it at finish. PauseTrimming works in playback order. CaptionRecovery can recover missing speech only from timing that survived the edit.
+
+Conservative limits remain. A short ambiguous retry can stay in the output. Reset remarks use a small English and Mandarin vocabulary. The pause estimate uses nearby speech and silence durations, with extra space between paragraphs. It cannot infer all expressive pauses. Recognition may vary between runs. The following checks cover examples of these behaviors.
 
 - Replay 渡口的一天. The first line must retain 21 spoken characters through the second 水杯 and 摆上. Check intermediate updates, not just the final transcript.
 - Run the [recorded regression suite](README.md#recorded-regression-suite) with Theater, Harbor and MiniMax. Verify source selection, PCM samples, ordering and caption times. Preserve failing recognition packets for deterministic tests when a fresh transcription varies.
-- Add focused cases for intentional emphasis, chained retries with reset remarks, abandoned replacements, skipped passages, long improvisation and different speaking rates. Test both successful edits and conservative preservation.
+- Run `swift test` for intentional emphasis, chained retries with reset remarks, abandoned replacements, skipped passages, long improvisation and different speaking rates. Include both successful edits and conservative preservation.
 - Verify microphone and camera recording, pause, resume, stop, playback and handoff on a Mac. Compare audio and video at joins. A transcript-only replay cannot verify those paths.

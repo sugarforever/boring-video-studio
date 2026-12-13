@@ -318,29 +318,37 @@ public struct SessionStore: Sendable {
                 throw RecorderError.invalidTake("This edit has already been published.")
             }
             var edit = EditedTake(media: "takes/\(id)/\(name)", durationMs: durationMs, cutCount: cutCount, analysis: analysis)
-            let transcript = folder.appendingPathComponent(analysis.transcriptName)
-            if let timeline = try? Self.decode(SegmentTimeline.self, at: folder.appendingPathComponent(analysis.timelineName)),
-               timeline.timingVerified, let source = try? Self.regularFile(transcript),
-               let content = try? Data(contentsOf: source),
-               let mapped = try? timeline.playbackTranscript(from: content, durationMs: durationMs), !mapped.isEmpty {
-                var captions = mapped
-                if analysis == .source,
-                   let live = try? Self.decode(SegmentTimeline.self, at: folder.appendingPathComponent(EditAnalysis.live.timelineName)),
-                   live.timingVerified,
-                   let journal = try? Self.regularFile(folder.appendingPathComponent(EditAnalysis.live.transcriptName)),
-                   let original = try? Data(contentsOf: journal),
-                   let alternate = try? timeline.playbackTranscript(from: original, durationMs: durationMs),
-                   let scriptURL = try? Self.regularFile(folder.appendingPathComponent("script.txt")),
-                   let script = try? String(contentsOf: scriptURL, encoding: .utf8),
-                   let recovered = try? CaptionRecovery.recover(mapped, live: alternate, script: script) {
-                    captions = recovered
-                }
-                try captions.write(to: folder.appendingPathComponent("playback-transcript.jsonl"), options: .atomic)
+            if (try? publishCaptions(in: folder, analysis: analysis, durationMs: durationMs)) == true {
                 edit.hasPlaybackTranscript = true
             }
             try Self.writeOnce(Self.encode(edit), to: folder.appendingPathComponent("edit.json"))
             try? FileManager.default.removeItem(at: folder.appendingPathComponent("edit-job.json"))
         }
+    }
+
+    /// Optional sidecar. A failure here must not invalidate an exported recording.
+    private func publishCaptions(in folder: URL, analysis: EditAnalysis, durationMs: Int) throws -> Bool {
+        let transcript = folder.appendingPathComponent(analysis.transcriptName)
+        if let timeline = try? Self.decode(SegmentTimeline.self, at: folder.appendingPathComponent(analysis.timelineName)),
+           timeline.timingVerified, let source = try? Self.regularFile(transcript),
+           let content = try? Data(contentsOf: source),
+           let mapped = try? timeline.playbackTranscript(from: content, durationMs: durationMs), !mapped.isEmpty {
+            var captions = mapped
+            if analysis == .source,
+               let live = try? Self.decode(SegmentTimeline.self, at: folder.appendingPathComponent(EditAnalysis.live.timelineName)),
+               live.timingVerified,
+               let journal = try? Self.regularFile(folder.appendingPathComponent(EditAnalysis.live.transcriptName)),
+               let original = try? Data(contentsOf: journal),
+               let alternate = try? timeline.playbackTranscript(from: original, durationMs: durationMs),
+               let scriptURL = try? Self.regularFile(folder.appendingPathComponent("script.txt")),
+               let script = try? String(contentsOf: scriptURL, encoding: .utf8),
+               let recovered = try? CaptionRecovery.recover(mapped, live: alternate, script: script) {
+                captions = recovered
+            }
+            try captions.write(to: folder.appendingPathComponent("playback-transcript.jsonl"), options: .atomic)
+            return true
+        }
+        return false
     }
 
     private func loadEditedTake(id: String) throws -> EditedTake? {
@@ -407,19 +415,19 @@ public struct SessionStore: Sendable {
         }
         let analysis = edited?.selectedAnalysis ?? .live
         let transcript = folder.appendingPathComponent(analysis.transcriptName)
-        if edited?.hasPlaybackTranscript == true {
-            try Self.requireNonemptyFile(at: folder.appendingPathComponent("playback-transcript.jsonl"))
-        }
+        let hasTranscript = edited != nil && (try? Self.requireNonemptyFile(at: transcript)) != nil
+        let hasCaptions = edited?.hasPlaybackTranscript == true &&
+            (try? Self.requireNonemptyFile(at: folder.appendingPathComponent("playback-transcript.jsonl"))) != nil
         return HandoffManifest.Selection(
             cardId: "whole", takeId: take.id, script: "takes/\(take.id)/script.txt",
             media: edited?.media ?? take.media, mediaType: take.mode.mediaType, tracks: take.mode.tracks,
             durationMs: edited?.durationMs ?? take.durationMs,
             originalMedia: edited == nil ? nil : take.media,
             editTimeline: edited.map { _ in "takes/\(take.id)/\(analysis.timelineName)" },
-            timedTranscript: edited != nil && (try? Self.requireNonemptyFile(at: transcript)) != nil
+            timedTranscript: hasTranscript
                 ? "takes/\(take.id)/\(analysis.transcriptName)" : nil,
-            timedTranscriptClock: edited?.hasPlaybackTranscript == true ? "original" : nil,
-            playbackTranscript: edited?.hasPlaybackTranscript == true ? "takes/\(take.id)/playback-transcript.jsonl" : nil
+            timedTranscriptClock: hasTranscript ? "original" : nil,
+            playbackTranscript: hasCaptions ? "takes/\(take.id)/playback-transcript.jsonl" : nil
         )
     }
 
