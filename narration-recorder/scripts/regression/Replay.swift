@@ -2,8 +2,63 @@
 @main struct Regression {
     @MainActor static func main() async throws {
         for path in CommandLine.arguments.dropFirst() {
-            try await RecorderModel().replay(URL(fileURLWithPath: path, isDirectory: true))
+            let folder = URL(fileURLWithPath: path, isDirectory: true)
+            if folder.lastPathComponent == "Ferry" {
+                try await checkFerry(folder)
+            } else {
+                try await RecorderModel().replay(folder)
+            }
         }
+    }
+
+    // This take ends mid-script. Check intermediate snapshots instead of expecting all cues.
+    @MainActor static func checkFerry(_ folder: URL) async throws {
+        struct Packet: Decodable {
+            let text: String
+            let timing: [PromptProgress.TimedText]
+        }
+        let script = try String(contentsOf: folder.appendingPathComponent("script.txt"), encoding: .utf8)
+        let initial = PromptProgress(script: script)
+        let packets = try Data(contentsOf: folder.appendingPathComponent("transcript.jsonl"))
+            .split(separator: 10).map { try JSONDecoder().decode(Packet.self, from: Data($0)) }
+        guard packets.count == 3 else { throw RecorderError.invalidTake("Missing Ferry packets") }
+        let matcher = SpeechMatcher(initial)
+        var snapshot = ReadingSnapshot(initial)
+        let first = packets[0]
+        let opening = await matcher.receive(first.text, isFinal: true, timing: first.timing)
+        snapshot.update(opening, revision: 1)
+        for partial in ["管理员把水", "管理员把水杯"] {
+            guard let end = packets[1].text.range(of: partial)?.upperBound else {
+                throw RecorderError.invalidTake("Missing Ferry anchor")
+            }
+            let p = await matcher.receive(String(packets[1].text[..<end]), isFinal: false, timing: [])
+            snapshot.update(p, revision: snapshot.revision + 1)
+            guard snapshot.reachedWords(in: 0).count == 21 else {
+                throw RecorderError.invalidTake("Lost Ferry opening at " + partial)
+            }
+        }
+        for packet in packets.dropFirst() {
+            let p = await matcher.receive(packet.text, isFinal: true, timing: packet.timing)
+            snapshot.update(p, revision: snapshot.revision + 1)
+            guard p.reachedWords(in: 0).count == 21, snapshot.reachedWords(in: 0).count == 21,
+                  p.retakeCount == 1 else { throw RecorderError.invalidTake("Ferry retry lost") }
+        }
+        let fresh = SpeechMatcher(initial)
+        var screen = ReadingSnapshot(initial)
+        var lostOpening = false
+        let stream = try await PromptSpeech.sourceAudio(at: folder.appendingPathComponent("original.wav"))
+        try await PromptSpeech.run(locale: Locale(identifier: "zh-CN"), audio: stream) { update in
+            guard case let .transcript(text, final, timing) = update else { return }
+            let p = await fresh.receive(text, isFinal: final, timing: timing)
+            screen.update(p, revision: screen.revision + 1)
+            if screen.current >= 1 && screen.reachedWords(in: 0).count != 21 { lostOpening = true }
+        }
+        let counts = initial.cues.indices.map { screen.reachedWords(in: $0).count }
+        print("Ferry final highlights", counts)
+        guard !lostOpening, counts.prefix(3).elementsEqual([21, 13, 10]), counts[3] >= 9 else {
+            throw RecorderError.invalidTake("Ferry audio follow failed")
+        }
+        print("PASS Ferry: stored packets, incremental replay and fresh speech")
     }
 }
 

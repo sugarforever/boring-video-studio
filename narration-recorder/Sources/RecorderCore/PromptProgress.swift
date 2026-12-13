@@ -74,7 +74,7 @@ public struct PromptProgress: Sendable {
     public private(set) var possibleRetakeCue: Int?
     public private(set) var unalignedSpeech: String?
 
-    private struct Word: Sendable {
+    struct Word: Sendable {
         let text: String
         let key: String
         let isHan: Bool
@@ -111,6 +111,7 @@ public struct PromptProgress: Sendable {
     private let openings: [[Word]]
     private let anchorsByFirstWord: [String: [Int]]
     private let sentenceAnchors: [String: [Int]]
+    private let locator: SpeechLocator
     private let alignment: CueAlignment
     private let alignmentIndex: [String: [Int]]
     private var suspended: SuspendedReading?
@@ -161,6 +162,7 @@ public struct PromptProgress: Sendable {
             sentences[$0].1[0].key
         })
         let keys = sentences.map { $0.1.map(\.key) }
+        locator = SpeechLocator(script: keys)
         alignment = CueAlignment(script: keys)
         var index: [String: [Int]] = [:]
         for (cue, words) in keys.enumerated() {
@@ -247,7 +249,7 @@ public struct PromptProgress: Sendable {
             } else if let next = nextCueAnchor() {
                 let recovering = needsRecovery(skipping: next.skipped)
                 if next.cue == current {
-                    if offset > 0 {
+                    if next.word < offset {
                         events.append(.retake(cue: current, abandoned: false, restart: nil))
                         rewind(to: current)
                     }
@@ -568,10 +570,10 @@ public struct PromptProgress: Sendable {
         return (best.cue, best.scope)
     }
 
-    private func nextCueAnchor() -> (cue: Int, skipped: Int)? {
-        let upperBound = min(suspended?.rereadRange.upperBound ?? cues.count, current + 4)
+    private func nextCueAnchor() -> (cue: Int, word: Int, skipped: Int)? {
+        let upperBound = suspended?.rereadRange.upperBound ?? cues.count
         guard current < upperBound else { return nil }
-        var firstApproximate: (cue: Int, skipped: Int)?
+        var firstApproximate: (cue: Int, word: Int, skipped: Int)?
         for (skipped, index) in pending.indices.enumerated() {
             let recovering = needsRecovery(skipping: skipped)
             // A short unmatched tail from a previous packet can precede a clean
@@ -580,31 +582,39 @@ public struct PromptProgress: Sendable {
             let firstCue = recovering || checkRestart ? current : current + 1
             guard firstCue < upperBound else { continue }
             let speech = pending[index...]
-            var exact: [Int] = []
-            var approximate: [(cue: Int, score: Int)] = []
-            let spoken = recovering && firstApproximate == nil ? speech.prefix(16).map(\.key) : []
-            for cue in firstCue..<upperBound {
-                let expected = words[cue]
-                let required = max(seedLength(for: expected), min(6, expected.count))
-                guard required >= 3 else { continue }
-                if prefix(in: expected, from: 0, spoken: speech) >= required {
-                    exact.append(cue)
-                } else if !spoken.isEmpty, let score = alignment.score(
-                    expected: expected.map(\.key), spoken: spoken, minimumMatches: expected[0].isHan ? 6 : 4
-                ) {
-                    approximate.append((cue, score))
-                }
-            }
-            if exact.count == 1, let cue = exact.first {
-                if let firstApproximate, firstApproximate.cue < cue { return firstApproximate }
+            switch locator.anchor(
+                in: firstCue..<upperBound, continuation: recovering ? (current, offset) : nil, speech: speech
+            ) {
+            case .ambiguous:
+                // A fuzzy alignment may have consumed the same shared opening.
+                firstApproximate = nil
+                continue
+            case .none:
+                break
+            case .unique(let anchor):
+                let cue = anchor.cue
+                if let firstApproximate, firstApproximate.cue < cue,
+                   firstApproximate.skipped + 4 <= skipped { return firstApproximate }
                 if !recovering, skipped > 0, let edit = editAnchor(in: words[current]),
                    cue != current || edit.skipped < skipped { return nil }
-                return (cue, skipped)
+                return (cue, anchor.words.lowerBound, skipped)
             }
-            if exact.isEmpty, firstApproximate == nil {
+            // Fuzzy evidence is weaker. Keep that search local to avoid jumping
+            // across the manuscript on a handful of common words.
+            if recovering, firstApproximate == nil {
+                let spoken = speech.prefix(16).map(\.key)
+                var approximate: [(cue: Int, score: Int)] = []
+                for cue in firstCue..<min(upperBound, current + 4) {
+                    let expected = words[cue]
+                    if let score = alignment.score(
+                        expected: expected.map(\.key), spoken: spoken, minimumMatches: expected[0].isHan ? 6 : 4
+                    ) {
+                        approximate.append((cue, score))
+                    }
+                }
                 let ranked = approximate.sorted { $0.score > $1.score }
                 if let best = ranked.first, best.score >= (ranked.dropFirst().first?.score ?? 0) + 3 {
-                    firstApproximate = (best.cue, skipped)
+                    firstApproximate = (best.cue, 0, skipped)
                 }
             }
         }
