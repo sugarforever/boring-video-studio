@@ -21,7 +21,7 @@ struct PromptReadingView: View {
 
     private var target: Int? {
         guard highlighting, !progress.cues.isEmpty,
-              snapshot.current > 0 || !progress.states[0].spoken.isEmpty || progress.retakeCount > 0
+              snapshot.current > 0 || !snapshot.reachedWords(in: 0).isEmpty || progress.retakeCount > 0
         else { return nil }
         return min(snapshot.current, progress.cues.count - 1)
     }
@@ -98,7 +98,7 @@ struct PromptReadingView: View {
         let reached = highlighting ? snapshot.reachedWords(in: index) : []
         let active = index == target
         return FollowAlongText(
-            cue: cue, spoken: highlighting ? state.spoken : [],
+            cue: cue, spoken: reached.intersection(state.spoken),
             contextual: reached.subtracting(state.spoken), focus: active ? reached.max() ?? 0 : nil
         )
         .font(.system(size: fontSize))
