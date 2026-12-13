@@ -589,7 +589,13 @@ extension SegmentTimeline {
         with boundaries: AcousticBoundaries, speech: [PromptProgress.CaptureSpan]
     ) -> SegmentTimeline {
         guard pauseCuts == nil else { return self }
-        let trimmed = PauseTrimming.trim(retained, quiet: boundaries.quietWindows, speech: speech)
+        let openings = segments.dropFirst().compactMap { segment in
+            segment.replacement?.renditions.last?.startMs ?? segment.boundary?.startMs
+        }
+        let trimmed = PauseTrimming.trim(
+            retained, quiet: boundaries.quietWindows, speech: speech,
+            paragraphStarts: timingVerified ? openings : []
+        )
         var result = self
         // Keep measured silence across recovery and publication, including
         // pauses straddling a retake even when no further trim is needed.
