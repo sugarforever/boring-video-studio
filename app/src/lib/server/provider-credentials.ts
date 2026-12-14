@@ -23,6 +23,22 @@ export function readCredential(slot: string): Credential | undefined {
     db.close();
   }
 }
+/**
+ * Whether a slot holds a Credential: none, one that opens, or a row that opens
+ * to nothing (saved before sealing, or under another data key).
+ */
+export function credentialState(slot: string): "missing" | "present" | "unreadable" {
+  const db = database();
+  try {
+    const row = db
+      .prepare("SELECT value FROM provider_credentials WHERE slot=?")
+      .get(slot) as { value: string } | undefined;
+    if (!row) return "missing";
+    return openSecret(row.value, purpose(slot)) === undefined ? "unreadable" : "present";
+  } finally {
+    db.close();
+  }
+}
 // SQLite leases serialize token rotation across bundles/processes without holding a DB transaction over network I/O.
 async function locked<T>(
   slot: string,
