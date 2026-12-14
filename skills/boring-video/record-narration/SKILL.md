@@ -1,6 +1,6 @@
 ---
 name: record-narration
-description: Use for webcam framing, script-based narration recording with optional video, or reviewing takes into narration audio, subtitles and synchronized camera exports.
+description: Use for webcam framing, script-based narration recording with optional video, local fan-noise repair, or reviewing takes into narration audio, subtitles and synchronized camera exports.
 ---
 
 # Record Narration
@@ -70,6 +70,8 @@ For audio outside the working folder, use the script as above.
 For transcript-based decisions, acoustic cuts and local review previews, follow [agent-edit.md](references/agent-edit.md).
 
 Before subtitle correction, follow [retakes.md](references/retakes.md), even when transcription is fluent. Preserve raw recognition as evidence. For segmented submissions, apply the same review to the assembled audio.
+
+Scan the full listening version for changing background levels. If fan noise remains audible after ordinary treatment, follow [local fan repair](references/processing.md#local-fan-repair) before final speech review and subtitle correction.
 
 **Supported edits exported:** cuts have an edit report and a fresh transcript; without cuts, reuse step 3's artifacts. The audio-review ledger accounts for candidates, user reports and remaining gaps; `REVIEW.md` summarizes its status. Correct only the final audio's transcript.
 
