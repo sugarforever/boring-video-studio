@@ -2,6 +2,7 @@ import argparse
 import importlib.util
 import json
 from pathlib import Path
+import shutil
 import sys
 import tempfile
 import unittest
@@ -11,6 +12,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 import fan_noise as fan
+from edit_audio import edit
 
 
 class FanNoiseTest(unittest.TestCase):
@@ -42,7 +44,7 @@ class FanNoiseTest(unittest.TestCase):
         self.assertEqual(report['status'], 'awaiting_audio_approval')
         self.assertEqual(report['settings']['delay_samples'], 960)
         self.assertEqual(report['settings']['baseline_delay_samples'], 1200)
-        self.assertAlmostEqual(report['settings']['wet_gain'], 2)
+        self.assertAlmostEqual(report['settings']['region_gains'][0]['wet_gain'], 2)
         result = fan.read(out / 'narration.edited.wav')
         self.assertEqual(len(result), len(self.old))
         # With a pure attenuation and delay, only the recreated join fades differ.
@@ -55,6 +57,30 @@ class FanNoiseTest(unittest.TestCase):
                 np.testing.assert_array_equal(fan.read(out / 'ab' / f'{index}-{label}.wav'), track[region])
         with self.assertRaises(FileExistsError):
             fan.repair(self.args)
+
+    def test_region_gains_and_quiet_fallback(self):
+        old = self.raw.astype('f')
+        old[2 * fan.RATE:] = 0
+        wet = old.copy()
+        wet[:fan.RATE] /= 4
+        wet[fan.RATE:2 * fan.RATE] /= 2
+        ranges = [(i * fan.RATE, (i + 1) * fan.RATE) for i in range(3)]
+        expected = fan.speech_gains(old, wet, old)
+        gains = fan.match_regions(old, wet, old, ranges, .06)
+        self.assertEqual([g['wet_gain'] for g in gains], [4, 2, expected[0]])
+        self.assertEqual(gains[-1]['gain_source'], 'track')
+        np.testing.assert_allclose(wet, old, atol=.001)
+
+    @unittest.skipUnless(shutil.which('ffmpeg'), 'FFmpeg needed for edit export')
+    def test_real_edit_join(self):
+        audio = edit(self.args.original, self.report['cuts'], self.args.output)
+        old = fan.read(audio)
+        report = json.loads(audio.with_name('edit-report.json').read_text())
+        spans, fade = fan.mapping(report, audio, len(self.raw), len(old))
+        with patch.object(fan, 'denoise', return_value=np.pad(self.raw.astype('f'), (960, 960))):
+            restored, _ = fan.restore(self.raw, old, spans, fade, 0, [(0, fan.RATE // 2)])
+        # Allow one fade step for FFmpeg's endpoint convention.
+        np.testing.assert_allclose(restored, old, atol=6000 / fade + 1)
 
     def test_crossfade_and_untouched_samples(self):
         with patch.object(fan, 'restore', return_value=(np.zeros(len(self.old)), {})):

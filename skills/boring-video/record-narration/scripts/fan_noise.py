@@ -107,6 +107,12 @@ def denoise(raw):
     return wet
 
 
+def loud_starts(levels, size):
+    for group in np.array_split(np.arange(len(levels)), min(12, len(levels))):
+        if levels[group].max():
+            yield int(group[levels[group].argmax()]) * size
+
+
 def align(raw, wet):
     # Score whole-frame latencies on loud excerpts distributed across the take.
     size = 4 * WINDOW
@@ -114,10 +120,7 @@ def align(raw, wet):
         raise ValueError("Need at least 200 ms to measure delay")
     energy = power(raw[:len(raw) // size * size], size)
     scores = []
-    for group in np.array_split(np.arange(len(energy)), min(12, len(energy))):
-        if not energy[group].max():
-            continue
-        i = int(group[energy[group].argmax()]) * size
+    for i in loud_starts(energy, size):
         x = raw[i:i + size].astype(float)
         x -= x.mean()
         candidates = np.stack([wet[i + d:i + d + size] for d in range(0, MAX_DELAY + 1, FRAME)])
@@ -141,8 +144,7 @@ def baseline_delay(old, dry):
     size = 8 * WINDOW
     levels = power(old, size)
     offsets = []
-    for group in np.array_split(np.arange(len(levels)), min(12, len(levels))):
-        i = int(group[levels[group].argmax()]) * size
+    for i in loud_starts(levels, size):
         x, y = old[i:i + size].astype(float), dry[i:i + size].astype(float)
         x -= x.mean()
         y -= y.mean()
@@ -166,15 +168,12 @@ def remap(track, spans, offset):
     return np.concatenate([track[a + shift:b + shift] for a, b in spans])
 
 
-def restore(raw, old, spans, fade, dry_mix):
-    offset = baseline_delay(old, remap(raw, spans, 0))
-    wet, delay = align(raw, denoise(raw))
-    mapped = remap(wet, spans, offset)
-    dry = remap(raw, spans, offset).astype(np.float32)
-    loud = db(power(old, FRAME)) > SPEECH_DB
+def speech_gains(old, wet, dry):
+    levels = power(old, FRAME)
+    loud = db(levels) > SPEECH_DB
     if not loud.any():
-        raise ValueError('No loud speech windows for gain matching')
-    target = power(old, FRAME)[loud].mean()
+        return None
+    target = levels[loud].mean()
 
     def gain(track):
         level = power(track, FRAME)[loud].mean()
@@ -182,9 +181,35 @@ def restore(raw, old, spans, fade, dry_mix):
             raise ValueError('Cannot match speech gain')
         return float(np.sqrt(target / level))
 
-    wet_gain, dry_gain = gain(mapped), gain(dry)
-    mapped *= wet_gain * (1 - dry_mix)
-    mapped += dry * (dry_gain * dry_mix)
+    return gain(wet), gain(dry)
+
+
+def match_regions(old, wet, dry, ranges, dry_mix):
+    fallback = None
+    gains = []
+    for a, b in ranges:
+        local = speech_gains(old[a:b], wet[a:b], dry[a:b])
+        if local is None:
+            if fallback is None:
+                fallback = speech_gains(old, wet, dry)
+            if fallback is None:
+                raise ValueError('No loud speech windows for gain matching')
+        wet_gain, dry_gain = local or fallback
+        gains.append(dict(wet_gain=wet_gain, dry_gain=dry_gain,
+                          gain_source='region' if local else 'track'))
+    # Compute all gains before modifying the track used by the fallback.
+    for (a, b), gain in zip(ranges, gains):
+        wet[a:b] *= gain['wet_gain'] * (1 - dry_mix)
+        wet[a:b] += dry[a:b] * (gain['dry_gain'] * dry_mix)
+    return gains
+
+
+def restore(raw, old, spans, fade, dry_mix, ranges):
+    offset = baseline_delay(old, remap(raw, spans, 0))
+    wet, delay = align(raw, denoise(raw))
+    mapped = remap(wet, spans, offset)
+    dry = remap(raw, spans, offset).astype(np.float32)
+    gains = match_regions(old, mapped, dry, ranges, dry_mix)
     cursor = 0
     for index, (a, b) in enumerate(spans):
         length = b - a
@@ -194,7 +219,7 @@ def restore(raw, old, spans, fade, dry_mix):
         cursor += length
         if n and index + 1 < len(spans):
             mapped[cursor - n:cursor] *= np.linspace(1, 0, n)
-    return mapped, dict(delay_samples=delay, baseline_delay_samples=offset, wet_gain=wet_gain, dry_gain=dry_gain,
+    return mapped, dict(delay_samples=delay, baseline_delay_samples=offset, region_gains=gains,
                         dry_mix=dry_mix, join_fade_samples=fade)
 
 
@@ -214,7 +239,7 @@ def repair(args):
         ranges.append((a, b))
     if not 0 <= args.dry_mix < 1:
         raise ValueError('Dry mix must be in [0, 1)')
-    candidate, settings = restore(raw, old, spans, fade, args.dry_mix)
+    candidate, settings = restore(raw, old, spans, fade, args.dry_mix, ranges)
     result = old.copy()
     comparisons = []
     for a, b in ranges:
