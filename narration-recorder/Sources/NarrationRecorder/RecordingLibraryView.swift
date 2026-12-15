@@ -81,7 +81,13 @@ struct RecordingLibraryView: View {
                 .frame(width: 240)
                 Rectangle().fill(grid).frame(width: 1)
                 if let project = library.projects.first(where: { $0.id == selected }) {
-                    RecordedProjectDetail(project: project)
+                    RecordedProjectDetail(project: project) {
+                        do {
+                            try model.openPlayback(project)
+                            dismiss()
+                        } catch { return error.localizedDescription }
+                        return nil
+                    }
                         .id(project.id)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
@@ -137,13 +143,16 @@ struct RecordingLibraryView: View {
 
 private struct RecordedProjectDetail: View {
     let project: RecordedProject
+    let openPlayback: () -> String?
+    @State private var openFailure: String?
     @State private var takeID: String
     @State private var showOriginal = false
     @State private var playOriginal = false
     @State private var player: AVPlayer?
     @State private var reviewMap = ReviewMap([])
 
-    init(project: RecordedProject) {
+    init(project: RecordedProject, openPlayback: @escaping () -> String?) {
+        self.openPlayback = openPlayback
         self.project = project
         _takeID = State(initialValue: project.selectedTakeID ?? project.takes.last?.id ?? "")
     }
@@ -162,10 +171,15 @@ private struct RecordedProjectDetail: View {
                         .accessibilityAddTraits(.isHeader)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .textSelection(.enabled)
+                    ToolbarButton(title: "Open Project in Recorder", symbol: "arrow.up.forward.square", caption: "Open") {
+                        stopPlayback()
+                        openFailure = openPlayback()
+                    }
                     ToolbarButton(title: "Show Project in Finder", symbol: "folder", iconOnly: true) {
                         NSWorkspace.shared.activateFileViewerSelecting([project.id])
                     }
                 }
+                if let openFailure { Text(openFailure).foregroundStyle(signal) }
                 if let take {
                     media(for: take)
                     ManuscriptReadingView(

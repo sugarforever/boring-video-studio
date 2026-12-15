@@ -8,6 +8,10 @@ test -x "$cli"
 test -s "$app/Contents/Resources/Licenses/RapidFuzz.txt"
 test "$(plutil -extract LSMinimumSystemVersion raw "$app/Contents/Info.plist")" = 26.0
 codesign --verify --strict "$app"
+if [[ "$(uname -m)" == arm64 ]]; then
+    codesign --verify --strict "$app/Contents/Frameworks/librnnoise.dylib"
+    test -s "$app/Contents/Resources/Licenses/RNNoise.txt"
+fi
 otool -L "$app/Contents/MacOS/NarrationRecorder" | grep -q "/AVKit.framework/"
 
 workspace="$(mktemp -d "${TMPDIR:-/tmp}/narration-smoke.XXXXXX")"

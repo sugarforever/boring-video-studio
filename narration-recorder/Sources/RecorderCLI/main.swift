@@ -107,6 +107,7 @@ private struct Receipt: Encodable {
     let handoffId: String?
     let manifestPath: String?
     let mediaPath: String?
+    let repairReportPath: String?
     let originalMediaPath: String?
     let editTimelinePath: String?
     let timedTranscriptPath: String?
@@ -210,6 +211,7 @@ private func respond(to invocation: Invocation) throws -> Receipt {
         selectedTakeId: selection?.takeId ?? state.selectedTakeId,
         handoffId: snapshot.handoff?.handoffId, manifestPath: snapshot.url?.path,
         mediaPath: selection.map { store.directory.appendingPathComponent($0.media).path },
+        repairReportPath: selection?.repairReport.map { store.directory.appendingPathComponent($0).path },
         originalMediaPath: selection?.originalMedia.map { store.directory.appendingPathComponent($0).path },
         editTimelinePath: selection?.editTimeline.map { store.directory.appendingPathComponent($0).path },
         timedTranscriptPath: selection?.timedTranscript.map { store.directory.appendingPathComponent($0).path },

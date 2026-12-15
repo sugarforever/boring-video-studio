@@ -83,6 +83,9 @@ public struct HandoffManifest: Codable, Sendable {
         public let timedTranscript: String?
         public let timedTranscriptClock: String?
         public let playbackTranscript: String?
+        public let repairID: UUID?
+        public let repairReport: String?
+        public let repairOfEdited: Bool?
     }
 
     public let schemaVersion: Int
@@ -366,7 +369,55 @@ public struct SessionStore: Sendable {
         return edit
     }
 
-    public func submit(useEdited: Bool = false, expectedTakeID: String? = nil) throws -> URL {
+    public struct ApprovedRepair: Codable, Equatable, Sendable {
+        public let id: UUID
+        public let edited: Bool
+        public var folder: String { "repair-" + id.uuidString }
+    }
+
+    private func repairFolder(_ takeID: String, _ repair: ApprovedRepair) throws -> URL {
+        let folder = try takeDirectory(id: takeID, create: false)
+        let path = try Self.checkedDirectory(folder.appendingPathComponent(repair.folder), create: false)
+        try Self.requireNonemptyFile(at: path.appendingPathComponent("narration.edited.wav"))
+        try Self.requireNonemptyFile(at: path.appendingPathComponent("fan-report.json"))
+        return path
+    }
+
+    public func approveRepair(takeID: String, id: UUID, edited: Bool) throws -> ApprovedRepair {
+        try Self.locked(in: directory) {
+            var state = try currentState()
+            guard state.selectedTakeId == takeID, [.review, .submitted, .failed].contains(state.phase),
+                  let take = state.takes.first(where: { $0.id == takeID && $0.mode == .audio }) else {
+                throw RecorderError.invalidTake("Select a saved audio take.")
+            }
+            let repair = ApprovedRepair(id: id, edited: edited)
+            let folder = try repairFolder(takeID, repair)
+            let report = try Self.decode(FanRepair.Report.self, at: folder.appendingPathComponent("fan-report.json"))
+            let selection = try selection(for: take, useEdited: edited)
+            guard URL(fileURLWithPath: report.baseline).standardizedFileURL == directory.appendingPathComponent(selection.media).standardizedFileURL,
+                  !report.regions.isEmpty else { throw RecorderError.invalidTake("Repair belongs to another recording.") }
+            let data = try Self.encode(repair)
+            try Self.writeOnce(data, to: folder.appendingPathComponent("approved.json"))
+            try data.write(to: folder.deletingLastPathComponent().appendingPathComponent("latest-repair.json"), options: .atomic)
+            if state.phase == .submitted {
+                state.phase = .review
+                state.manifestPath = nil
+                try save(state)
+            }
+            return repair
+        }
+    }
+
+    public func latestRepair(takeID: String) throws -> ApprovedRepair {
+        let take = try takeDirectory(id: takeID, create: false)
+        let repair = try Self.decode(ApprovedRepair.self, at: take.appendingPathComponent("latest-repair.json"))
+        let path = try repairFolder(takeID, repair)
+        guard try Self.decode(ApprovedRepair.self, at: path.appendingPathComponent("approved.json")) == repair
+        else { throw RecorderError.invalidTake("Missing repair approval.") }
+        return repair
+    }
+
+    public func submit(useEdited: Bool = false, expectedTakeID: String? = nil, repairID: UUID? = nil) throws -> URL {
         try Self.locked(in: directory) {
             var state = try currentState()
             if let expectedTakeID, expectedTakeID != state.selectedTakeId {
@@ -378,7 +429,7 @@ public struct SessionStore: Sendable {
             guard state.phase == .review || state.phase == .failed,
                   let take = state.takes.first(where: { $0.id == state.selectedTakeId })
             else { throw RecorderError.noSelection }
-            let selection = try selection(for: take, useEdited: useEdited)
+            let selection = try selection(for: take, useEdited: useEdited, repairID: repairID)
             let handoff = HandoffManifest(
                 schemaVersion: 1,
                 recordingId: id,
@@ -402,7 +453,7 @@ public struct SessionStore: Sendable {
         }
     }
 
-    private func selection(for take: RecordingTake, useEdited: Bool = false) throws -> HandoffManifest.Selection {
+    private func selection(for take: RecordingTake, useEdited: Bool = false, repairID: UUID? = nil) throws -> HandoffManifest.Selection {
         let folder = try takeDirectory(id: take.id, create: false)
         guard take.durationMs > 0, take.media == mediaPath(for: take.id, mode: take.mode) else {
             throw RecorderError.invalidTake("The take record has invalid media metadata.")
@@ -418,16 +469,27 @@ public struct SessionStore: Sendable {
         let hasTranscript = edited != nil && (try? Self.requireNonemptyFile(at: transcript)) != nil
         let hasCaptions = edited?.hasPlaybackTranscript == true &&
             (try? Self.requireNonemptyFile(at: folder.appendingPathComponent("playback-transcript.jsonl"))) != nil
+        var repairPath: String?
+        if let repairID {
+            let repair = ApprovedRepair(id: repairID, edited: useEdited)
+            let path = try repairFolder(take.id, repair)
+            guard take.mode == .audio,
+                  try Self.decode(ApprovedRepair.self, at: path.appendingPathComponent("approved.json")) == repair
+            else { throw RecorderError.invalidTake("Repair has not been approved.") }
+            repairPath = "takes/\(take.id)/\(repair.folder)/"
+        }
         return HandoffManifest.Selection(
             cardId: "whole", takeId: take.id, script: "takes/\(take.id)/script.txt",
-            media: edited?.media ?? take.media, mediaType: take.mode.mediaType, tracks: take.mode.tracks,
+            media: repairPath.map { $0 + "narration.edited.wav" } ?? edited?.media ?? take.media, mediaType: take.mode.mediaType, tracks: take.mode.tracks,
             durationMs: edited?.durationMs ?? take.durationMs,
-            originalMedia: edited == nil ? nil : take.media,
+            originalMedia: edited == nil && repairID == nil ? nil : take.media,
             editTimeline: edited.map { _ in "takes/\(take.id)/\(analysis.timelineName)" },
             timedTranscript: hasTranscript
                 ? "takes/\(take.id)/\(analysis.transcriptName)" : nil,
             timedTranscriptClock: hasTranscript ? "original" : nil,
-            playbackTranscript: hasCaptions ? "takes/\(take.id)/playback-transcript.jsonl" : nil
+            playbackTranscript: hasCaptions ? "takes/\(take.id)/playback-transcript.jsonl" : nil,
+            repairID: repairID, repairReport: repairPath.map { $0 + "fan-report.json" },
+            repairOfEdited: repairID == nil ? nil : useEdited
         )
     }
 
@@ -488,7 +550,9 @@ public struct SessionStore: Sendable {
         guard manifest.schemaVersion == 1, manifest.recordingId == id,
               manifest.handoffId + ".json" == path, manifest.layout == "whole",
               let take = takes.first(where: { $0.id == manifest.selections.first?.takeId }),
-              manifest.selections == [try selection(for: take, useEdited: manifest.selections.first?.originalMedia != nil)]
+              let item = manifest.selections.first,
+              manifest.selections == [try selection(for: take, useEdited: item.repairOfEdited ?? (item.originalMedia != nil),
+                                                     repairID: item.repairID)]
         else { throw RecorderError.invalidTake("The handoff manifest does not match a finalized take.") }
         return (manifest, url)
     }

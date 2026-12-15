@@ -72,6 +72,10 @@ final class RecorderModel: ObservableObject {
     private var finalization: (PendingEdit, EditLease)?
     private static let recoveryKey = "pendingEditRequests"
 
+    @Published private(set) var repairs: [String: SessionStore.ApprovedRepair] = [:]
+    @Published private var useRepair = Set<String>()
+    var sendRepair: Bool { selected.map { useRepair.contains($0.id) && repairs[$0.id] != nil } ?? false }
+
     var sendEdited: Bool {
         guard let selected else { return false }
         return playbackChoices[selected.id] ?? (edits[selected.id] != nil)
@@ -213,6 +217,27 @@ final class RecorderModel: ObservableObject {
         } catch { report(error) }
     }
 
+    func openPlayback(_ project: RecordedProject) throws {
+        guard !busy, !previewBusy else { throw RecorderError.invalidTake("Finish the current recording first.") }
+        let target = try SessionStore.open(workspace: project.workspace, id: project.id.lastPathComponent)
+        if store?.directory != target.directory {
+            guard store == nil ? draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty : manifest != nil else {
+                throw RecorderError.invalidTake("Finish the current project or choose New before opening another one.")
+            }
+            let state = try target.state()
+            guard [.review, .submitted, .failed].contains(state.phase) else {
+                throw RecorderError.invalidTake("This project is still in use.")
+            }
+            openRequest(target.requestURL)
+        }
+        guard store?.directory == target.directory else { throw RecorderError.noSelection }
+        try refresh()
+        guard let selected else { throw RecorderError.noSelection }
+        dismissPlayback()
+        previewTake = selected
+        playVariant(edited: sendEdited, cleaned: sendRepair)
+    }
+
     func openRequest(_ url: URL) {
         do {
             let opened = try SessionStore(requestURL: url)
@@ -236,6 +261,8 @@ final class RecorderModel: ObservableObject {
             draft = opened.request.text
             editingScript = false
             playbackChoices = [:]
+            useRepair.removeAll()
+            repairs.removeAll()
             alertText = nil
             resumePendingEdits(in: opened)
             let current = try opened.state()
@@ -273,6 +300,8 @@ final class RecorderModel: ObservableObject {
         draft = ""
         editingScript = true
         playbackChoices = [:]
+        useRepair.removeAll()
+        repairs.removeAll()
         takes = []
         retakeNotice = nil
         confirmedRetakeNotice = nil
@@ -407,7 +436,7 @@ final class RecorderModel: ObservableObject {
             if !listen { dismissPlayback(); return }
             dismissPlayback()
             previewTake = take
-            playVariant(edited: sendEdited)
+            playVariant(edited: sendEdited, cleaned: sendRepair)
         } catch { report(error) }
     }
 
@@ -423,20 +452,32 @@ final class RecorderModel: ObservableObject {
         } catch { report(error) }
     }
 
-    func playVariant(edited: Bool) {
+    func approveRepair(_ id: UUID, for takeID: String, edited: Bool) throws {
+        guard let store, previewTake?.id == takeID else { throw RecorderError.noSelection }
+        repairs[takeID] = try store.approveRepair(takeID: takeID, id: id, edited: edited)
+        manifest = nil
+        phase = .review
+        playVariant(edited: edited, cleaned: true)
+    }
+
+    func playVariant(edited: Bool, cleaned: Bool = false) {
         guard let store, let take = previewTake else { return }
         let edit = edited ? edits[take.id] : nil
-        let url = store.directory.appendingPathComponent(edit?.media ?? take.media)
+        let repair = cleaned ? repairs[take.id] : nil
+        if repair != nil { useRepair.insert(take.id) } else { useRepair.remove(take.id) }
+        let media = repair.map { "takes/\(take.id)/\($0.folder)/narration.edited.wav" }
+        let url = store.directory.appendingPathComponent(media ?? edit?.media ?? take.media)
         if let available = edits[take.id] {
             let folder = store.directory.appendingPathComponent(take.media).deletingLastPathComponent()
             let path = folder.appendingPathComponent(available.selectedAnalysis.timelineName)
             let timeline = try? JSONDecoder().decode(SegmentTimeline.self, from: Data(contentsOf: path))
             reviewMap = ReviewMap(timeline?.playbackIntervals ?? [])
-            paragraphTimeline = edited && (try? String(contentsOf: folder.appendingPathComponent("script.txt"), encoding: .utf8)) == draft ? timeline : nil
+            paragraphTimeline = !cleaned && edited && (try? String(contentsOf: folder.appendingPathComponent("script.txt"), encoding: .utf8)) == draft ? timeline : nil
         }
+        let sameClock = previewEdited == (edit != nil)
         previewEdited = edit != nil
         playbackChoices[take.id] = previewEdited
-        player = reviewPlayer(url: url, replacing: player, map: reviewMap, edited: previewEdited)
+        player = reviewPlayer(url: url, replacing: player, map: sameClock ? ReviewMap([]) : reviewMap, edited: previewEdited)
     }
 
     func dismissPlayback() {
@@ -451,7 +492,8 @@ final class RecorderModel: ObservableObject {
     func submit() {
         guard !busy, !selectedIsEditing, let store, let selected else { return }
         do {
-            manifest = try store.submit(useEdited: sendEdited, expectedTakeID: selected.id)
+            manifest = try store.submit(useEdited: sendEdited, expectedTakeID: selected.id,
+                                        repairID: sendRepair ? repairs[selected.id]?.id : nil)
             phase = .submitted
             alertText = nil
         } catch { report(error) }
@@ -488,6 +530,9 @@ final class RecorderModel: ObservableObject {
         takes = state.takes
         edits = Dictionary(uniqueKeysWithValues: takes.compactMap { take in
             (try? store.editedTake(id: take.id)).map { (take.id, $0) }
+        })
+        repairs = Dictionary(uniqueKeysWithValues: takes.compactMap { take in
+            (try? store.latestRepair(takeID: take.id)).map { (take.id, $0) }
         })
         selected = takes.first { $0.id == state.selectedTakeId }
         manifest = state.manifestPath.map { store.directory.appendingPathComponent($0) }

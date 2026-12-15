@@ -17,6 +17,7 @@ install -m 755 "$binaries/NarrationRecorder" "$bundle/Contents/MacOS/NarrationRe
 install -m 755 "$binaries/narration-recorder" "$bundle/Contents/MacOS/narration-recorder"
 install -m 644 "$root/Support/Info.plist" "$bundle/Contents/Info.plist"
 codesign --force --sign - "$bundle/Contents/MacOS/narration-recorder"
+if [[ "$(uname -m)" == arm64 ]]; then bash scripts/rnnoise.sh "$bundle"; fi
 codesign --force --sign - "$bundle"
 codesign --verify --strict "$bundle"
 # Repackage only this script's own product, after its replacement is complete.

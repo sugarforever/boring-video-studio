@@ -13,6 +13,7 @@ struct RecorderScreen: View {
     @ObservedObject var model: RecorderModel
     @ObservedObject private var capture: MediaCapture
     @FocusState private var scriptFocused: Bool
+    @State private var showingRepair = false
     @State private var showingAgentGuide = false
     @AppStorage("readingSize") private var readingSize = 27.0
     @AppStorage("readingWidth") private var readingWidth = 920.0
@@ -292,21 +293,37 @@ struct RecorderScreen: View {
                 HStack {
                     sectionTitle("Playback")
                     Spacer()
+                    if take.mode == .audio && !model.sendRepair, let store = model.store {
+                        ToolbarButton(title: "Repair Fan Noise", symbol: "fanblades", iconOnly: true) {
+                            player.pause()
+                            showingRepair = true
+                        }
+                        .disabled(model.selectedIsEditing)
+                        .sheet(isPresented: $showingRepair) {
+                            let edited = model.previewEdited
+                            FanRepairView(store: store, take: take, edit: edited ? model.edits[take.id] : nil) { id in
+                                try model.approveRepair(id, for: take.id, edited: edited)
+                            }
+                        }
+                    }
                     ToolbarButton(title: "Back to Recording", symbol: "chevron.backward", iconOnly: true) { model.dismissPlayback() }
                 }
-                if let edit = model.edits[take.id] {
+                if model.edits[take.id] != nil || model.repairs[take.id] != nil {
                     Picker("Playback version", selection: Binding(
-                        get: { model.previewEdited }, set: { model.playVariant(edited: $0) }
+                        get: { model.sendRepair ? 2 : model.previewEdited ? 1 : 0 },
+                        set: { value in
+                            let edited = value == 2 ? model.repairs[take.id]?.edited == true : value == 1
+                            model.playVariant(edited: edited, cleaned: value == 2)
+                        }
                     )) {
-                        Text("Original").tag(false)
-                        Text("Edited").tag(true)
+                        Text("Original").tag(0)
+                        if model.edits[take.id] != nil { Text("Edited").tag(1) }
+                        if model.repairs[take.id] != nil { Text("Cleaned").tag(2) }
                     }
                     .labelsHidden()
                     .pickerStyle(.segmented)
-                    if model.previewEdited, edit.cutCount == 0 {
-                        Text("No automatic cuts")
-                            .font(.system(size: 12))
-                            .foregroundStyle(muted)
+                    if !model.sendRepair, model.previewEdited, model.edits[take.id]?.cutCount == 0 {
+                        Text("No automatic cuts").font(.system(size: 12)).foregroundStyle(muted)
                     }
                 }
                 if take.mode == .video {
@@ -486,7 +503,7 @@ struct RecorderScreen: View {
                 if model.selected != nil {
                     ToolbarButton(title: model.manifest == nil ? "Send to Agent" : "Show Handoff",
                                   symbol: model.manifest == nil ? "paperplane" : "doc.text",
-                                  caption: model.manifest == nil ? (model.sendEdited ? "Send Edited" : "Send Original") : "Handoff") {
+                                  caption: model.manifest == nil ? (model.sendRepair ? "Send Cleaned" : model.sendEdited ? "Send Edited" : "Send Original") : "Handoff") {
                         if model.manifest == nil { model.submit() } else { model.revealSession() }
                     }
                     .disabled(model.busy || (model.manifest == nil && model.selectedIsEditing))
