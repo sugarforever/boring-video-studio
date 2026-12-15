@@ -379,7 +379,7 @@ public struct SessionStore: Sendable {
         let folder = try takeDirectory(id: takeID, create: false)
         let path = try Self.checkedDirectory(folder.appendingPathComponent(repair.folder), create: false)
         try Self.requireNonemptyFile(at: path.appendingPathComponent("narration.edited.wav"))
-        try Self.requireNonemptyFile(at: path.appendingPathComponent("fan-report.json"))
+        try Self.requireNonemptyFile(at: NoiseReduction.reportURL(in: path))
         return path
     }
 
@@ -392,7 +392,7 @@ public struct SessionStore: Sendable {
             }
             let repair = ApprovedRepair(id: id, edited: edited)
             let folder = try repairFolder(takeID, repair)
-            let report = try Self.decode(FanRepair.Report.self, at: folder.appendingPathComponent("fan-report.json"))
+            let report = try Self.decode(NoiseReduction.Report.self, at: NoiseReduction.reportURL(in: folder))
             let selection = try selection(for: take, useEdited: edited)
             guard URL(fileURLWithPath: report.baseline).standardizedFileURL == directory.appendingPathComponent(selection.media).standardizedFileURL,
                   !report.regions.isEmpty else { throw RecorderError.invalidTake("Repair belongs to another recording.") }
@@ -470,12 +470,14 @@ public struct SessionStore: Sendable {
         let hasCaptions = edited?.hasPlaybackTranscript == true &&
             (try? Self.requireNonemptyFile(at: folder.appendingPathComponent("playback-transcript.jsonl"))) != nil
         var repairPath: String?
+        var reportName: String?
         if let repairID {
             let repair = ApprovedRepair(id: repairID, edited: useEdited)
             let path = try repairFolder(take.id, repair)
             guard take.mode == .audio,
                   try Self.decode(ApprovedRepair.self, at: path.appendingPathComponent("approved.json")) == repair
             else { throw RecorderError.invalidTake("Repair has not been approved.") }
+            reportName = NoiseReduction.reportURL(in: path).lastPathComponent
             repairPath = "takes/\(take.id)/\(repair.folder)/"
         }
         return HandoffManifest.Selection(
@@ -488,7 +490,7 @@ public struct SessionStore: Sendable {
                 ? "takes/\(take.id)/\(analysis.transcriptName)" : nil,
             timedTranscriptClock: hasTranscript ? "original" : nil,
             playbackTranscript: hasCaptions ? "takes/\(take.id)/playback-transcript.jsonl" : nil,
-            repairID: repairID, repairReport: repairPath.map { $0 + "fan-report.json" },
+            repairID: repairID, repairReport: repairPath.flatMap { prefix in reportName.map { prefix + $0 } },
             repairOfEdited: repairID == nil ? nil : useEdited
         )
     }

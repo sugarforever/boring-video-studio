@@ -294,14 +294,14 @@ struct RecorderScreen: View {
                     sectionTitle("Playback")
                     Spacer()
                     if take.mode == .audio && !model.sendRepair, let store = model.store {
-                        ToolbarButton(title: "Repair Fan Noise", symbol: "fanblades", iconOnly: true) {
+                        ToolbarButton(title: "Noise Reduction", symbol: "waveform.badge.minus", iconOnly: true) {
                             player.pause()
                             showingRepair = true
                         }
                         .disabled(model.selectedIsEditing)
                         .sheet(isPresented: $showingRepair) {
                             let edited = model.previewEdited
-                            FanRepairView(store: store, take: take, edit: edited ? model.edits[take.id] : nil) { id in
+                            NoiseReductionView(store: store, take: take, edit: edited ? model.edits[take.id] : nil) { id in
                                 try model.approveRepair(id, for: take.id, edited: edited)
                             }
                         }

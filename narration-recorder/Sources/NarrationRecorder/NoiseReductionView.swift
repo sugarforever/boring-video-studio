@@ -2,20 +2,21 @@ import AVKit
 import RecorderCore
 import SwiftUI
 
-struct FanRepairView: View {
+struct NoiseReductionView: View {
     let store: SessionStore
     let take: RecordingTake
     let edit: EditedTake?
     let approve: (UUID) throws -> Void
     @Environment(\.dismiss) private var dismiss
-    @State private var scan: [FanRepair.Block] = []
+    @State private var scan: [NoiseReduction.Block] = []
     @State private var regions: [Range<Int>] = []
     @State private var start = 0.0
     @State private var end = 0.0
-    @State private var mix = 6.0
+    @State private var strength = 94.0
+    @State private var wholeTake = true
     @State private var busy = true
     @State private var failure: String?
-    @State private var result: FanRepair.Report?
+    @State private var result: NoiseReduction.Report?
     @State private var version = UUID()
     @State private var player = AVPlayer()
     @State private var sampleKey: Int?
@@ -36,13 +37,13 @@ struct FanRepairView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 15) {
             HStack {
-                Text("Fan noise").font(.title2.bold())
+                Text("Noise Reduction").font(.title2.bold())
                 Text(edit == nil ? "Original" : "Edited").foregroundStyle(muted)
                 Spacer()
                 Button("Close") { dismiss() }.keyboardShortcut(.cancelAction)
             }
             if busy {
-                ProgressView(scan.isEmpty ? "Scanning audio…" : "Repairing on this Mac…")
+                ProgressView(scan.isEmpty ? "Scanning audio…" : "Reducing background noise on this Mac…")
                     .frame(maxWidth: .infinity, minHeight: 140)
             } else if let result {
                 review(result)
@@ -57,7 +58,7 @@ struct FanRepairView: View {
             let file = baseline
             defer { busy = false }
             do {
-                scan = try await Task.detached(priority: .utility) { try FanRepair.scan(file) }.value
+                scan = try await Task.detached(priority: .utility) { try NoiseReduction.scan(file) }.value
                 end = duration
             } catch { failure = error.localizedDescription }
         }
@@ -72,55 +73,69 @@ struct FanRepairView: View {
 
     private var controls: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Quiet level · dBFS").font(.headline)
-            Text("Higher bars can indicate noise. Listen before choosing a region.")
-                .font(.callout).foregroundStyle(muted)
-            ScrollView(.horizontal) {
-                HStack(alignment: .bottom, spacing: 3) {
-                    ForEach(scan, id: \.start) { block in
-                        Button {
-                            start = Double(block.start) / 48000
-                            end = Double(block.end) / 48000
-                            play(baseline, from: start, to: end)
-                        } label: {
-                            VStack(spacing: 4) {
-                                Text(String(format: "%.0f", block.levels.quiet))
-                                Rectangle().fill(muted).frame(width: 32, height: max(2, 75 + block.levels.quiet))
-                                Text(displayDuration(block.start / 48))
-                            }.font(.caption.monospacedDigit()).frame(minWidth: 42)
-                        }.buttonStyle(.plain).help("Select and play this interval")
-                    }
-                }
-            }.frame(height: 110)
-            marker("From", $start)
-            marker("To", $end)
-            HStack {
-                Button("Listen", systemImage: "play.fill") { play(baseline, from: start, to: end) }.disabled(start >= end)
-                Button("Stop", systemImage: "stop.fill") { player.pause() }
-                Spacer()
-                Button("Add region", systemImage: "plus") {
-                    if let selection { regions.append(selection); regions.sort { $0.lowerBound < $1.lowerBound } }
-                }.disabled(selection == nil)
-            }
-            if !regions.isEmpty {
-                ScrollView(.horizontal) {
-                    HStack {
-                        ForEach(regions, id: \.lowerBound) { range in
-                            Button(label(range), systemImage: "xmark.circle") { regions.removeAll { $0 == range } }
-                        }
-                    }
-                }.frame(height: 32)
+            Picker("Apply to", selection: $wholeTake) {
+                Text("Entire take").tag(true)
+                Text("Regions").tag(false)
+            }.pickerStyle(.segmented).labelsHidden()
+                .onChange(of: wholeTake) { _, _ in player.pause() }
+            if wholeTake {
+                Text("Reduce background noise across the recording. Compare the voice before saving.")
+                    .font(.callout).foregroundStyle(muted)
+            } else {
+                regionControls
             }
             Divider()
             HStack {
-                Text("Original mix")
-                Slider(value: $mix, in: 0...99, step: 1).labelsHidden()
-                Text("\(Int(mix))%").monospacedDigit()
-                Button("Repair") { repair() }.buttonStyle(.borderedProminent).tint(signal)
-                    .disabled(regions.isEmpty && selection == nil)
+                Text("Strength")
+                Slider(value: $strength, in: 1...100, step: 1).labelsHidden()
+                Text("\(Int(strength))%").monospacedDigit()
+                Button("Denoise") { repair() }.buttonStyle(.borderedProminent).tint(signal)
+                    .disabled(!wholeTake && regions.isEmpty && selection == nil)
             }
-            Text(regions.isEmpty ? "Repair the current selection, or add multiple regions." :
+            Text(wholeTake ? "Lower the strength if speech sounds unnatural." : regions.isEmpty ? "Denoise the selection, or add multiple regions." :
                  "Only the \(regions.count) added regions will change.").font(.caption).foregroundStyle(muted)
+        }
+    }
+
+    @ViewBuilder private var regionControls: some View {
+        Text("Quiet level · dBFS").font(.headline)
+        Text("Higher bars can indicate noise. Listen before choosing a region.")
+            .font(.callout).foregroundStyle(muted)
+        ScrollView(.horizontal) {
+            HStack(alignment: .bottom, spacing: 3) {
+                ForEach(scan, id: \.start) { block in
+                    Button {
+                        start = Double(block.start) / 48000
+                        end = Double(block.end) / 48000
+                        play(baseline, from: start, to: end)
+                    } label: {
+                        VStack(spacing: 4) {
+                            Text(String(format: "%.0f", block.levels.quiet))
+                            Rectangle().fill(muted).frame(width: 32, height: max(2, 75 + block.levels.quiet))
+                            Text(displayDuration(block.start / 48))
+                        }.font(.caption.monospacedDigit()).frame(minWidth: 42)
+                    }.buttonStyle(.plain).help("Select and play this interval")
+                }
+            }
+        }.frame(height: 110)
+        marker("From", $start)
+        marker("To", $end)
+        HStack {
+            Button("Listen", systemImage: "play.fill") { play(baseline, from: start, to: end) }.disabled(start >= end)
+            Button("Stop", systemImage: "stop.fill") { player.pause() }
+            Spacer()
+            Button("Add region", systemImage: "plus") {
+                if let selection { regions.append(selection); regions.sort { $0.lowerBound < $1.lowerBound } }
+            }.disabled(selection == nil)
+        }
+        if !regions.isEmpty {
+            ScrollView(.horizontal) {
+                HStack {
+                    ForEach(regions, id: \.lowerBound) { range in
+                        Button(label(range), systemImage: "xmark.circle") { regions.removeAll { $0 == range } }
+                    }
+                }
+            }.frame(height: 32)
         }
     }
 
@@ -140,7 +155,7 @@ struct FanRepairView: View {
         String(format: "%.2f – %.2f s", Double(span.lowerBound)/48000, Double(span.upperBound)/48000)
     }
 
-    private func review(_ report: FanRepair.Report) -> some View {
+    private func review(_ report: NoiseReduction.Report) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Compare the same passages. Check consonants, breaths and transitions.").foregroundStyle(muted)
             ScrollView {
@@ -196,12 +211,12 @@ struct FanRepairView: View {
         heard.removeAll()
         failure = nil
         busy = true
-        let spans = regions.isEmpty ? [selection].compactMap { $0 } : regions
+        let spans = wholeTake ? [0..<(scan.last?.end ?? 0)] : (regions.isEmpty ? [selection].compactMap { $0 } : regions)
         let timeline = edit.map { folder.appendingPathComponent($0.selectedAnalysis.timelineName) }
-        let job = Task.detached(priority: .utility) { [original, baseline, output, mix] in
+        let job = Task.detached(priority: .utility) { [original, baseline, output, strength] in
             let plan = try timeline.map { try JSONDecoder().decode(SegmentTimeline.self, from: Data(contentsOf: $0)) }
-            return try FanRepair.repair(original: original, baseline: baseline, plan: plan,
-                                        regions: spans, dryMix: mix / 100, output: output)
+            return try NoiseReduction.repair(original: original, baseline: baseline, plan: plan,
+                                        regions: spans, dryMix: (100 - strength) / 100, output: output)
         }
         Task {
             defer { busy = false }

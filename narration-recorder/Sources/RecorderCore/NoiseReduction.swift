@@ -3,7 +3,15 @@ import Accelerate
 import Foundation
 
 /// All ranges are half-open sample indices in the selected playback version.
-public enum FanRepair {
+public enum NoiseReduction {
+    static let reportName = "noise-report.json"
+
+    static func reportURL(in folder: URL) -> URL {
+        let current = folder.appendingPathComponent(reportName)
+        if FileManager.default.fileExists(atPath: current.path) { return current }
+        return folder.appendingPathComponent("fan-report.json")
+    }
+
     public static let rate = 48_000
     static let frame = 480
     static let window = 2400
@@ -49,7 +57,7 @@ public enum FanRepair {
         guard format.channelCount == 1, format.sampleRate == Double(rate),
               file.length > 0, let count = AVAudioFrameCount(exactly: file.length),
               let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 8192) else {
-            throw RecorderError.invalidTake("Fan repair requires a 48 kHz mono WAV.")
+            throw RecorderError.invalidTake("Noise reduction requires a 48 kHz mono WAV.")
         }
         var result = [Float]()
         result.reserveCapacity(Int(count))
@@ -262,7 +270,7 @@ public enum FanRepair {
             }
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-            try encoder.encode(report).write(to: output.appendingPathComponent("fan-report.json"), options: .atomic)
+            try encoder.encode(report).write(to: output.appendingPathComponent(reportName), options: .atomic)
             return report
         } catch {
             try? FileManager.default.removeItem(at: output)
