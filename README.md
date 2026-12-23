@@ -76,6 +76,7 @@ An article you approve as the content master can start at beats. Existing projec
 | [record-narration](skills/boring-video/record-narration/SKILL.md) *(optional)* | Record voice and optional synchronized webcam with a teleprompter; review takes and prepare audio/subtitles. |
 | [minimax-tts](skills/boring-video/minimax-tts/SKILL.md) *(optional)* | Generate MiniMax narration and subtitles; requires API credentials. |
 | [learn-writing-taste](skills/boring-video/learn-writing-taste/SKILL.md) *(optional)* | Save writing preferences from your corrections after you approve them. |
+| [learn-publishing-ui](skills/boring-video/learn-publishing-ui/SKILL.md) *(optional)* | Save each platform's upload-page knowledge as local notes for later submissions. |
 | [verysmallwoods-video](skills/verysmallwoods-video/SKILL.md) *(optional)* | Run the VerySmallWoods workflow for video, covers, platform copy, blog, and social posts. |
 
 Use an individual skill when its inputs are ready. Follow its linked instructions for dependencies and detailed commands. The Boring Video production chain uses HyperFrames, which is installed separately; paid voice services require their own credentials.

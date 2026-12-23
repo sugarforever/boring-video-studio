@@ -15,3 +15,9 @@ npx skills add sugarforever/boring-video-studio --skill learn-writing-taste
 After reviewing a draft, invoke `$learn-writing-taste` in the chat containing your corrections. It proposes reusable rules with evidence, reasons when stated, and scopes such as language, article prose, or spoken narration. Approve all candidates or selected IDs to save them in `WRITING-TASTE.md` (or an existing authoritative profile) and add an `AGENTS.md` loading pointer.
 
 The article and narration stages read the linked profile for future drafts. Source content and review files remain unchanged. Invoke `$learn-writing-taste prune` to review duplicates, conflicting scopes, and obsolete rules before approving maintenance changes.
+
+## Platform upload pages
+
+[`learn-publishing-ui`](learn-publishing-ui/SKILL.md) is optional: `npx skills add sugarforever/boring-video-studio --skill learn-publishing-ui`.
+
+After each [platform submission](boring-video/references/platform-submission.md) stops at the review page, it saves what worked as `publishing-ui/<platform>.md`, which the next submission loads. Page knowledge stays in your notes, not the skill.
