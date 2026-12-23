@@ -96,6 +96,15 @@
       "inputs": ["article", "narration"],
       "reviewPoint": null,
       "startingPoints": ["topic", "article"]
+    },
+    {
+      "id": "publishing-package",
+      "label": "Publishing package",
+      "path": "publishing/package.json",
+      "kind": "record",
+      "inputs": ["publishing", "video"],
+      "reviewPoint": null,
+      "startingPoints": ["topic", "article"]
     }
   ]
 }
