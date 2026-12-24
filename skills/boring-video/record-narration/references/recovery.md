@@ -27,11 +27,11 @@ python3.11 -m venv /absolute/path/project/.venv-narration
 
 Python 3.12 is also suitable. If installation or model download fails, report the actual failure and retain any completed audio. A local model directory can be passed with `--model` when network downloads are unavailable.
 
-**Recovered:** the selected interpreter imports `faster_whisper`, `ffmpeg_normalize` and `jieba`, and `ffmpeg` and `ffprobe` are available to the processing command.
+**Recovered:** the selected interpreter imports `faster_whisper` and `ffmpeg_normalize`, and `ffmpeg` and `ffprobe` are available to the processing command.
 
 ## Recognition saved but subtitle export failed
 
-Inspect `transcript.raw.json` and the reported error first. This file is saved before SRT export, retaining original ASR segments and word timings. Keep it unchanged. For invalid cue times, create an aligned version using the final audio and record the changed intervals and evidence. Continue correction from that version once its cues are valid. If raw cues are usable but the initial limited export failed, use `delivery` on the saved raw or aligned JSON to recover a limited subtitle draft in a new directory; record that output as the initial draft. Follow [subtitles.md](subtitles.md) for layout failures rather than starting a new recognition run.
+Inspect `transcript.raw.json` and the reported error first. This file is saved before SRT export, retaining original ASR segments and word timings. Keep it unchanged. For invalid cue times, create an aligned version using the final audio and record the changed intervals and evidence. Continue correction from that version once its cues are valid.
 
 **Recovered:** raw evidence remains available, repaired cue times have supporting evidence, and a usable SRT corresponds to the transcript used for correction. With no available alignment capability, retain the evidence and report the specific pending intervals.
 
@@ -47,4 +47,4 @@ When no saved transcript exists, resume from the final WAV rather than running n
 
 The helpers protect existing outputs. Preserve partial results and use a new output directory for another recognition attempt.
 
-**Recovered:** a nonempty original ASR transcript and corresponding raw SRT exist for the final WAV. Final delivery segmentation remains a later step.
+**Recovered:** a nonempty original ASR transcript and corresponding raw SRT exist for the final WAV. Delivery subtitles remain a later step.
