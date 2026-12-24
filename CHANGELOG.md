@@ -8,6 +8,7 @@ tag(如 `v0.1.0`)用于标记发版节点,方便对照。
 
 ## [Unreleased]
 
+- **record-narration Markdown scripts** - A `.md` script (and `--update-script`) is converted to plain reading text, with a `script-map.json` from each line to its paragraph anchor; `--script-format markdown` keeps it unchanged. ([#60](https://github.com/sugarforever/boring-video-studio/issues/60))
 - **Taste review gate** - `to-narration`, `to-scenes` and `to-video` require a rule-by-rule [taste review record](skills/boring-video/boring-video/references/taste-review.md) before their Review Request when a writing profile or `PRODUCTION-TASTE.md` rules apply. ([#59](https://github.com/sugarforever/boring-video-studio/issues/59))
 - **boring-video intake** - Intake copies `PRODUCTION-TASTE.md` parameters (and taste files named in `AGENTS.md`) into `BRIEF.md` with source and scope; taking over a project or modeling a past episode also goes through intake; setup suggests `/boring-video` as the `AGENTS.md` entry point. ([#58](https://github.com/sugarforever/boring-video-studio/issues/58))
 - **learn-production-taste** - Optional skill that saves approved production preferences to `PRODUCTION-TASTE.md` ([parameters](skills/boring-video/learn-production-taste/references/taste-files.md) for intake, rules for reviews) and publishing-copy rules to `PUBLISHING-TASTE.md`. ([#57](https://github.com/sugarforever/boring-video-studio/issues/57))
