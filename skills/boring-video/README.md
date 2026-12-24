@@ -21,3 +21,9 @@ The article and narration stages read the linked profile for future drafts. Sour
 [`learn-publishing-ui`](learn-publishing-ui/SKILL.md) is optional: `npx skills add sugarforever/boring-video-studio --skill learn-publishing-ui`.
 
 After each [platform submission](boring-video/references/platform-submission.md) stops at the review page, it saves what worked as `publishing-ui/<platform>.md`, which the next submission loads. Page knowledge stays in your notes, not the skill.
+
+## Production taste
+
+[`learn-production-taste`](learn-production-taste/SKILL.md) is optional: `npx skills add sugarforever/boring-video-studio --skill learn-production-taste`.
+
+After a production, it turns the preferences you keep repeating into approved entries: production defaults in the parameter block of `PRODUCTION-TASTE.md`, review rules for scenes and videos, and publishing-copy rules in `PUBLISHING-TASTE.md`. Invoke `$learn-production-taste prune` to tidy them.
