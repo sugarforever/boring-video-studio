@@ -8,6 +8,7 @@ tag(如 `v0.1.0`)用于标记发版节点,方便对照。
 
 ## [Unreleased]
 
+- **boring-video intake** - Intake copies `PRODUCTION-TASTE.md` parameters (and taste files named in `AGENTS.md`) into `BRIEF.md` with source and scope; taking over a project or modeling a past episode also goes through intake; setup suggests `/boring-video` as the `AGENTS.md` entry point. ([#58](https://github.com/sugarforever/boring-video-studio/issues/58))
 - **learn-production-taste** - Optional skill that saves approved production preferences to `PRODUCTION-TASTE.md` ([parameters](skills/boring-video/learn-production-taste/references/taste-files.md) for intake, rules for reviews) and publishing-copy rules to `PUBLISHING-TASTE.md`. ([#57](https://github.com/sugarforever/boring-video-studio/issues/57))
 - **learn-publishing-ui** - Optional skill that saves each platform's upload-page knowledge as local `publishing-ui/<platform>.md` notes, plus a [platform submission](skills/boring-video/boring-video/references/platform-submission.md) procedure that loads them and stops before publishing. ([#66](https://github.com/sugarforever/boring-video-studio/issues/66))
 - **Boring Video workflow contracts** - Generalized recurring production preferences into source-linked project, series, brand, or team defaults; added demonstration truth modes and code-surface disclosure to scene planning; made narration/visual coordination explicit; established a classic iTerm-like default prompt; and added an optional source-linked publication branch for requested covers and platform materials.
