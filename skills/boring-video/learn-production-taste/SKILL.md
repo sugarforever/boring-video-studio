@@ -5,32 +5,28 @@ description: Use after a video production, or to prune taste files, to save the 
 
 # Learn production taste
 
-Turn the user's production corrections into `PRODUCTION-TASTE.md` at the project root: a parameter block that intake reads, and taste rules that scene and video reviews check against. Publishing-copy preferences go to `PUBLISHING-TASTE.md` by the same flow. The flow follows [`learn-writing-taste`](../learn-writing-taste/SKILL.md).
+Turn production corrections into `PRODUCTION-TASTE.md` at the project root: parameters that intake reads, and rules that scene and video reviews check. Publishing-copy rules go to `PUBLISHING-TASTE.md`. Same flow as [`learn-writing-taste`](../learn-writing-taste/SKILL.md).
 
 ## 1. Collect
 
-From the current session, sessions the user names, the existing taste files, and sources the user points to (agent memory files, notes), record each explicit correction, repeated request, rejection, or confirmed choice: the quote or before/after, its source, and any reason given.
-
-Imported items are candidates only. Agent suggestions, silence, and approval of a whole video are not evidence.
+From this session, sessions the user names, existing taste files, and memory files the user points to, record each correction, repeated request, rejection, or confirmed choice: quote or before/after, source, and reason if given. Agent suggestions, silence, and approving a whole video are not evidence.
 
 ## 2. Classify
 
-- **Parameter:** a value that recurs across episodes and fits a key in [Taste files](references/taste-files.md).
-- **Rule:** a reusable judgment for a stage, such as "reveal a connector only when the narration reaches it".
-- **Publishing:** a rule for titles, descriptions, chapters, or platform copy.
-- **Writing:** an article or narration prose preference; hand it to `learn-writing-taste`.
+- **Parameter:** a recurring value that fits a key in [Taste files](references/taste-files.md).
+- **Rule:** a reusable judgment for a stage, e.g. "reveal a connector when the narration reaches it".
+- **Publishing:** titles, descriptions, chapters, platform copy.
+- **Writing:** article or narration prose; hand to `learn-writing-taste`.
 - **Local:** this episode only; skip.
-- **Covered / Conflict / Unresolved:** sharpen the existing entry, ask which applies, or ask.
+- **Covered / Conflict / Unresolved:** sharpen the existing entry, or ask.
 
-Scope each rule at the narrowest level the evidence supports (stage, format, series). Use the user's reason, or "Reason not stated".
+Scope rules as narrowly as the evidence allows (stage, format, series). Reason not stated? Say so.
 
 ## 3. Propose and save
 
-Show a diff of each taste file in the format of [Taste files](references/taste-files.md), with skipped items and questions, and wait for approval by ID. Then write only approved entries, preserve unrelated ones, and add one pointer to the project `AGENTS.md`:
+Show a diff per file in the format of [Taste files](references/taste-files.md), plus skipped items and questions; wait for approval by ID. Write only approved entries, keep unrelated ones, store minimal evidence and no personal data, and add one pointer to the project `AGENTS.md`:
 
-> Production defaults live in the parameter block of `PRODUCTION-TASTE.md`; check scenes and videos against its rules, and publishing copy against `PUBLISHING-TASTE.md`.
-
-Store minimal evidence excerpts and no personal data.
+> Production defaults are in the parameter block of `PRODUCTION-TASTE.md`; check scenes and videos against its rules, and publishing copy against `PUBLISHING-TASTE.md`.
 
 ## Prune
 

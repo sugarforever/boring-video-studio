@@ -26,4 +26,4 @@ After each [platform submission](boring-video/references/platform-submission.md)
 
 [`learn-production-taste`](learn-production-taste/SKILL.md) is optional: `npx skills add sugarforever/boring-video-studio --skill learn-production-taste`.
 
-After a production, it turns the preferences you keep repeating into approved entries: production defaults in the parameter block of `PRODUCTION-TASTE.md`, review rules for scenes and videos, and publishing-copy rules in `PUBLISHING-TASTE.md`. Invoke `$learn-production-taste prune` to tidy them.
+After a production, it saves the preferences you keep repeating, once approved: defaults and review rules in `PRODUCTION-TASTE.md`, publishing-copy rules in `PUBLISHING-TASTE.md`. `$learn-production-taste prune` tidies them.
