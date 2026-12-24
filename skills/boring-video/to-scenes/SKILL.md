@@ -58,6 +58,8 @@ Present `SCENES.md` and any revised `NARRATION.md` under
 
 Complete when every beat is covered, the scene audit passes, the shared
 contract's scene review gate passes, and current source digests, project
-revision, and presented Markdown agree. Then raise a Review Request for the
-Picture Review Point and stop. A visual-only checkpoint may be
+revision, and presented Markdown agree; when `PRODUCTION-TASTE.md` has rules,
+`SCENES-REVIEW.md` must cover them
+([taste review record](../boring-video/references/taste-review.md)). Then
+raise a Review Request for the Picture Review Point and stop. A visual-only checkpoint may be
 presented with outstanding audio review recorded as pending.

@@ -53,6 +53,15 @@
       "startingPoints": ["topic", "article"]
     },
     {
+      "id": "narration-review",
+      "label": "Narration taste review",
+      "path": "NARRATION-REVIEW.md",
+      "kind": "text",
+      "inputs": ["narration"],
+      "reviewPoint": null,
+      "startingPoints": ["topic", "article"]
+    },
+    {
       "id": "scene-index",
       "label": "Scene index",
       "path": "SCENES.md",
@@ -71,6 +80,15 @@
       "startingPoints": ["topic", "article"]
     },
     {
+      "id": "scenes-review",
+      "label": "Scenes taste review",
+      "path": "SCENES-REVIEW.md",
+      "kind": "text",
+      "inputs": ["scene"],
+      "reviewPoint": null,
+      "startingPoints": ["topic", "article"]
+    },
+    {
       "id": "storyboard",
       "label": "Storyboard",
       "path": "STORYBOARD.md",
@@ -86,6 +104,15 @@
       "kind": "video",
       "inputs": ["storyboard", "scene"],
       "reviewPoint": "whole-video",
+      "startingPoints": ["topic", "article"]
+    },
+    {
+      "id": "video-review",
+      "label": "Video taste review",
+      "path": "VIDEO-REVIEW.md",
+      "kind": "text",
+      "inputs": ["video"],
+      "reviewPoint": null,
       "startingPoints": ["topic", "article"]
     },
     {
