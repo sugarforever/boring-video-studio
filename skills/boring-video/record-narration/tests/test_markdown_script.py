@@ -74,7 +74,7 @@ class MarkdownScriptTests(unittest.TestCase):
             self.assertEqual(store.state()['script'], r.markdown_to_plain(NARRATION)[0])
             self.assertEqual(len(store.data['segments']), 5)
             mapping = json.loads((store.root / 'script-map.json').read_text(encoding='utf-8'))
-            self.assertEqual(mapping[1], {'line': 2, 'anchor': 'b01-p02', 'text': 'See the docs and 第二行接着说。'})
+            self.assertEqual(mapping[1], {'anchor': 'b01-p02', 'text': 'See the docs and 第二行接着说。'})
 
             source.write_text('<a id="b01-p01"></a>\n**New** draft.\n', encoding='utf-8')
             store.update_script(*r.read_script(source))

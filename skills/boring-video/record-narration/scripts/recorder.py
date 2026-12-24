@@ -31,7 +31,6 @@ def atomic(path, data):
 ANCHOR = re.compile(r'<a\s+(?:id|name)=["\']([^"\']+)["\'][^>]*>\s*(?:</a>)?', re.I)
 INLINE = [(re.compile(r'!\[[^\]]*\]\([^)]*\)'), ''),               # images
           (re.compile(r'\[([^\]]*)\]\([^)]*\)'), r'\1'),            # links
-          (re.compile(r'\[([^\]]*)\]\[[^\]]*\]'), r'\1'),          # reference links
           (re.compile(r'`([^`]*)`'), r'\1'),
           (re.compile(r'(\*\*|__|~~)(.+?)\1'), r'\2'),
           (re.compile(r'(?<![\w*])\*(?!\s)(.+?)(?<!\s)\*(?!\w)'), r'\1'),
@@ -114,13 +113,13 @@ class Store:
         self.ensure_segments()
 
     def write_map(self, anchors):
-        """script-map.json pairs each non-empty script.txt line with its Markdown paragraph anchor."""
+        """script-map.json lists script.txt paragraphs in order, each with its Markdown anchor."""
         target = self.root / 'script-map.json'
         if anchors is None:
             target.unlink(missing_ok=True)
             return
-        lines = [line.strip() for line in (self.root / 'script.txt').read_text(encoding='utf-8').splitlines() if line.strip()]
-        atomic(target, json.dumps([{'line': i + 1, 'anchor': a, 'text': t} for i, (a, t) in enumerate(zip(anchors, lines))],
+        lines = (self.root / 'script.txt').read_text(encoding='utf-8').split('\n\n')
+        atomic(target, json.dumps([{'anchor': a, 'text': t} for a, t in zip(anchors, lines)],
                                   ensure_ascii=False, indent=2).encode())
 
     def invalidate(self):

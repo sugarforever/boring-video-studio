@@ -26,7 +26,7 @@ python3 scripts/recorder.py --script /absolute/path/NARRATION.md \
   --session /absolute/path/project/narration/recording-YYYYMMDD-HHMMSS
 ```
 
-A `.md` script is shown as reading text, with `script-map.json` mapping each line to its `<beat-id>-pNN` anchor; `--script-format markdown` shows it unchanged.
+A `.md` script is shown as plain reading text; the session's `script-map.json` lists each paragraph with its `<beat-id>-pNN` anchor. `--script-format markdown` shows it unchanged.
 
 Rerunning this command for the same session reuses its running service and URL without opening another tab. When the user revises the draft, run the same command with `--update-script`; the existing page picks up the new text while idle. Finish or recover incomplete takes before updating; for unrecoverable takes, follow [recovery.md](references/recovery.md). Keep the session directory and `recorder-server.json` private; the latter contains the local access token. If the service has stopped, restart it on the same port. An occupied port is an error to resolve, rather than a reason to silently select a new port.
 
