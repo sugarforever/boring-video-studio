@@ -6,6 +6,8 @@ For preview-only requests, reuse the known session and script. If a new session 
 
 Have the user enable “摄像头” and select a device in the bottom toolbar. After camera permission is granted, a video-only preview appears without recording or microphone capture. Device selection is available while idle.
 
+Recording uses the selected camera's highest resolution by default. The resolution menu lists the smaller sizes that camera supports; the toolbar shows the size and frame rate actually delivered. The choice is saved locally, and a camera that cannot reach it records at its own maximum. Higher sizes take proportionally more disk space: about 0.7 GB for 12 minutes at 1080p, stored twice (chunks and the assembled take).
+
 The default “靠近镜头” view keeps roughly three lines near the top-center lens position. Adjust “栏宽” to reduce horizontal eye movement, or turn this view off for the full script. Font and scrolling controls apply to both views.
 
 The preview supports dragging and keyboard arrows when focused. Ratio, layering and visibility controls are in the bottom toolbar. “文字置顶” places the preview under readable, translucent text; turn that option off temporarily to drag a covered preview. The camera icon changes visibility only. Turning off “摄像头” releases the preview stream.
