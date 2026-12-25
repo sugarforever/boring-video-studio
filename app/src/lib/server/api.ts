@@ -33,6 +33,7 @@ const publicErrors: Record<string, [number, string]> = {
   ],
   AUTH_STALE: [409,"Login prompt expired; refresh status"],
   AUTH_REQUIRED: [401,"Connect this provider in Settings before sending"],
+  AUTH_UNREACHABLE: [503,"Couldn't reach the provider to check the sign-in; check your connection and try again"],
   MODEL_NOT_FOUND: [400,"Select a model from this service catalog"],
   INVALID_ID: [400, "Invalid conversation ID"],
   INVALID_INPUT: [400, "Invalid request input"],
@@ -69,6 +70,9 @@ const publicErrors: Record<string, [number, string]> = {
 };
 
 const passThrough = new Set([
+  // Composed by checkSignIn from the provider's name, never from upstream text.
+  "AUTH_REQUIRED",
+  "AUTH_UNREACHABLE",
   "CUT_INVALID",
   "PRODUCTION_INVALID",
   "PRODUCTION_STALE",
