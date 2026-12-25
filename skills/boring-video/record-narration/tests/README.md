@@ -18,9 +18,10 @@ RECORDER_ONLY=1 node skills/boring-video/record-narration/tests/browser.cjs
 CAMERA_TEST=1 RECORDER_ONLY=1 node skills/boring-video/record-narration/tests/browser.cjs
 node skills/boring-video/record-narration/tests/reading.cjs
 node skills/boring-video/record-narration/tests/segments.cjs
+node skills/boring-video/record-narration/tests/resolution.cjs
 ```
 
-The first two run in whole-script mode and cover audio-only/camera recording, pause removal, playback, save retry, recovery and handoff. The camera branch also checks permission failure, device disconnection and release, dragging, aspect ratios and streaming WebM export. The reading test also checks video-only preflight without takes/files, camera switching/off, permission failure, viewport geometry, text/camera layering, preview continuity across recording, microphone cleanup, startup/idle disconnect, saved preferences and mobile/landscape toolbar bounds. The segment test covers the default mode: per-segment takes and navigation, a draft edit after recording, and ordered handoff.
+The first two run in whole-script mode and cover audio-only/camera recording, pause removal, playback, save retry, recovery and handoff. The camera branch also checks permission failure, device disconnection and release, dragging, aspect ratios and streaming WebM export. The reading test also checks video-only preflight without takes/files, camera switching/off, permission failure, viewport geometry, text/camera layering, preview continuity across recording, microphone cleanup, startup/idle disconnect, saved preferences and mobile/landscape toolbar bounds. The segment test covers the default mode: per-segment takes and navigation, a draft edit after recording, and ordered handoff. The resolution test covers the camera maximum by default, smaller choices, persistence, the slow-camera fallback and the size of the recorded file.
 
 `RECORDER_ONLY=1` skips normalization of constant-level fake input; Python tests exercise real FFmpeg normalization separately. Synthetic devices do not validate real hardware, Safari or human lip sync. Recovered partial WebM may emit FFprobe's premature-end warning; dependency deprecation/resource warnings may also appear.
 

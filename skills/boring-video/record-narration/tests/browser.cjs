@@ -214,6 +214,7 @@ const assert = require('node:assert/strict');
     assert.equal(await page.locator('#record').isEnabled(), true);
     if (process.env.CAMERA_TEST) {
       await page.locator('#cameraEnabled').check();
+      await page.waitForFunction(() => document.querySelector('#cameraPreview').videoWidth > 0 && !document.querySelector('#record').disabled);
       await page.evaluate(() => {
         window.realGetUserMedia = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
         navigator.mediaDevices.getUserMedia = async () => { throw new DOMException('Camera permission denied', 'NotAllowedError'); };

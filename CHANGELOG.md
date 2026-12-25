@@ -8,6 +8,7 @@ tag(如 `v0.1.0`)用于标记发版节点,方便对照。
 
 ## [Unreleased]
 
+- **record-narration camera resolution** - Camera takes use the selected camera's highest resolution instead of a fixed 720p, with a menu for smaller sizes and a readout of the actual size and frame rate. The video bitrate now scales with the frame size, and Chrome records H.264 when available.
 - **record-narration Markdown scripts** - `.md` scripts are shown as plain reading text, with `script-map.json` mapping paragraphs to anchors; `--script-format markdown` keeps the original. ([#60](https://github.com/sugarforever/boring-video-studio/issues/60))
 - **Taste review gate** - `to-narration`, `to-scenes` and `to-video` require a rule-by-rule [taste review record](skills/boring-video/boring-video/references/taste-review.md) before their Review Request when a writing profile or `PRODUCTION-TASTE.md` rules apply. ([#59](https://github.com/sugarforever/boring-video-studio/issues/59))
 - **boring-video intake** - Intake copies `PRODUCTION-TASTE.md` parameters (and taste files named in `AGENTS.md`) into `BRIEF.md` with source and scope; taking over a project or modeling a past episode also goes through intake; setup suggests `/boring-video` as the `AGENTS.md` entry point. ([#58](https://github.com/sugarforever/boring-video-studio/issues/58))

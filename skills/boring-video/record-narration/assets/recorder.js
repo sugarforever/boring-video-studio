@@ -57,6 +57,7 @@ function controls() {
   $('mic').disabled = busy || active;
   $('cameraEnabled').disabled = busy || active;
   $('camera').disabled = busy || active || !$('cameraEnabled').checked;
+  $('cameraResolution').disabled = busy || active || !$('cameraEnabled').checked;
   $('cameraAspect').disabled = !$('cameraEnabled').checked;
   $('cameraBehind').disabled = !$('cameraEnabled').checked;
   waveform.setOptions({interact: !busy && !active});
@@ -189,6 +190,7 @@ function release() {
 function stopCameraPreview() {
   cameraStream?.getTracks().forEach(track => track.stop());
   cameraStream = null;
+  $('cameraActual').hidden = true;
   $('cameraPreview').srcObject = null;
   window.CameraMonitor.stop();
 }
@@ -201,6 +203,41 @@ function interruptRecording() {
   message('录制设备已断开，正在保存已录部分。请检查设备并试听后重录。');
   return true;
 }
+const resolutionKey = 'narration-camera-resolution';
+const RESOLUTIONS = {'2160': '4K', '1440': '1440p', '1080': '1080p', '720': '720p'};
+function savedResolution() {
+  try { return localStorage.getItem(resolutionKey) || 'max'; } catch (_) { return 'max'; }
+}
+async function openCamera(id, resolution) {
+  // An ideal size above any webcam selects the camera's largest mode; aspectRatio keeps
+  // square, portrait and 4:3 sensor modes from winning over an equally wide 16:9 one.
+  const height = resolution === 'max' ? 4320 : Number(resolution);
+  const open = frameRate => navigator.mediaDevices.getUserMedia({audio: false, video: {
+    width: {ideal: Math.round(height * 16 / 9)}, height: {ideal: height}, aspectRatio: {ideal: 16 / 9},
+    resizeMode: {ideal: 'none'}, frameRate, ...(id ? {deviceId: {exact: id}} : {})}});
+  // Skip large modes that only run at a few frames per second, unless the camera has nothing faster.
+  try { return await open({ideal: 30, min: 24}); }
+  catch (error) {
+    if (error.name !== 'OverconstrainedError' || error.constraint === 'deviceId') throw error;
+    return open({ideal: 30});
+  }
+}
+function showResolution(track) {
+  const settings = track.getSettings();
+  const widest = track.getCapabilities?.().width?.max || Math.max(settings.width, settings.height);
+  const select = $('cameraResolution'), saved = savedResolution();
+  select.replaceChildren(new Option('最高分辨率', 'max'));
+  Object.entries(RESOLUTIONS).sort(([a], [b]) => b - a)
+    .filter(([height]) => height * 16 / 9 < widest)
+    .forEach(([height, label]) => select.add(new Option(label, height)));
+  select.value = [...select.options].some(option => option.value === saved) ? saved : 'max';
+  $('cameraActual').textContent = `${settings.width}×${settings.height} · ${Math.round(settings.frameRate)} 帧`;
+  $('cameraActual').hidden = false;
+}
+function videoBitrate({width, height}) {
+  // About 8 Mbps at 1080p; browser defaults stay near 2.5 Mbps whatever the frame size.
+  return Math.round(Math.min(40e6, Math.max(4e6, width * height * 30 * .13)));
+}
 async function cameraPreview() {
   if (busy || (recorder && recorder.state !== 'inactive')) return;
   busy = true; controls();
@@ -208,9 +245,9 @@ async function cameraPreview() {
   try {
     if (!$('cameraEnabled').checked) return;
     const id = $('camera').value;
-    const previewStream = await navigator.mediaDevices.getUserMedia({audio: false, video: {
-      width: {ideal: 1280}, height: {ideal: 720}, frameRate: {ideal: 30}, ...(id ? {deviceId: {exact: id}} : {})}});
+    const previewStream = await openCamera(id, savedResolution());
     cameraStream = previewStream;
+    showResolution(previewStream.getVideoTracks()[0]);
     previewStream.getVideoTracks()[0].addEventListener('ended', () => {
       if (cameraStream !== previewStream) return;
       const interrupted = interruptRecording();
@@ -227,6 +264,10 @@ async function cameraPreview() {
 }
 $('cameraEnabled').addEventListener('change', cameraPreview);
 $('camera').addEventListener('change', cameraPreview);
+$('cameraResolution').addEventListener('change', () => {
+  try { localStorage.setItem(resolutionKey, $('cameraResolution').value); } catch (_) { /* Storage may be disabled. */ }
+  cameraPreview();
+});
 $('record').addEventListener('click', async () => {
   busy = true; captureWarning = null; $('player').pause(); controls();
   let startingTake = null;
@@ -240,9 +281,9 @@ $('record').addEventListener('click', async () => {
       stream = new MediaStream([...stream.getAudioTracks(), track.clone()]);
     }
     await microphones();
-    const mime = (camera ? ['video/webm;codecs=vp8,opus', 'video/webm;codecs=vp9,opus', 'video/mp4'] : ['audio/webm;codecs=opus', 'audio/mp4', 'audio/ogg;codecs=opus']).find(type => MediaRecorder.isTypeSupported(type));
+    const mime = (camera ? ['video/webm;codecs=h264,opus', 'video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/mp4'] : ['audio/webm;codecs=opus', 'audio/mp4', 'audio/ogg;codecs=opus']).find(type => MediaRecorder.isTypeSupported(type));
     if (!mime) throw new Error('此浏览器不支持可保存的录音格式，请使用 Chrome 或 Safari。');
-    recorder = new MediaRecorder(stream, {mimeType: mime});
+    recorder = new MediaRecorder(stream, {mimeType: mime, ...(camera ? {videoBitsPerSecond: videoBitrate(stream.getVideoTracks()[0].getSettings())} : {})});
     context = new AudioContext();
     await context.resume();
     analyser = context.createAnalyser(); analyser.fftSize = 256;
