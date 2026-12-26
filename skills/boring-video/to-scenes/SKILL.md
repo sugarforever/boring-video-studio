@@ -18,8 +18,7 @@ In a Boring Video Studio Production, start the first scene only after the What t
 
 1. Read both inputs, project design truth,
    [the capability envelope](references/hyperframes-capability-envelope.md),
-   and [the layout system](references/layout-system.md) for frame, grid,
-   spacing and type sizes.
+   and [the layout system](references/layout-system.md).
    Recompute beats and narration artifact digests; require narration's
    `source_digest` to match current beats and each stored artifact digest to
    match its file.
