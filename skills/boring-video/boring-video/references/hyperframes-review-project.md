@@ -38,7 +38,7 @@ Use the existing HyperFrames preview capabilities where sufficient; add the miss
 
 ## Scene review gate
 
-Present scene artifacts under the scene artifact contract. Play every scene at delivery size and normal speed, reviewing content suitability/accuracy, visual explanation, metaphor, density, legibility, cue alignment, and readable holds. Play scenes consecutively to judge repetition, continuity, and rhythm before planning final joins. This sequence review covers the scenes; final transition playback belongs to assembly.
+Present scene artifacts under the scene artifact contract. Play every scene at delivery size and normal speed, reviewing content suitability/accuracy, visual explanation, metaphor, density, legibility, layout against [the layout system](../../to-scenes/references/layout-system.md) (column alignment, type roles on screen, safe areas and subtitle band), cue alignment, and readable holds. Play scenes consecutively to judge repetition, continuity, and rhythm before planning final joins. This sequence review covers the scenes; final transition playback belongs to assembly.
 
 Record actual reviewed intervals, source revision, audio/timing basis, content/visual findings, limitations, reviewer, and `pending`, `changes_requested`, `stale`, or `passed` decisions. A pass requires finished scene internals, delivery assets/audio or declared silence, verified local timing, and resolved content/visual findings. Apply the scene artifact contract’s collaboration gate. Keep these technical/content review decisions separate from the user's Approval, which only Boring Video Studio records; a passed scene review gate does not pass the Picture Review Point.
 

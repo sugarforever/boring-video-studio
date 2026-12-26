@@ -40,7 +40,7 @@ Every scene using this preset **must** declare `mode: topology` or `mode: causal
 
 ### Layout and timing guidance
 
-- **Canvas**: 16:9 (`1920x1080`), outer padding >= 72px, reserve >= 120px bottom clearance for captions/subtitles.
+- **Canvas**: 16:9 (`1920x1080`), content box and subtitle band from [the layout system](layout-system.md).
 - **Geometry**:
   - `causal`: left-to-right or top-to-bottom reading spine with explicit directional arrowheads.
   - `topology`: balanced layered or hub-and-spoke layout with clean non-crossing connectors and clear boundary labels.
@@ -87,7 +87,7 @@ Every scene using this preset **must** declare `mode: topology` or `mode: causal
 
 ### Layout and timing guidance
 
-- **Canvas**: 16:9 (`1920x1080`), symmetric 2-column grid (`1fr 1fr`, center gutter `40px–64px`), locked row heights so matching rows share the exact same vertical band.
+- **Canvas**: 16:9 (`1920x1080`), symmetric 6+6 column split ([layout system](layout-system.md); center gutter `--bv-space-7` or `--bv-space-9`), locked row heights so matching rows share the exact same vertical band.
 - **Retention**: Keep both states visible simultaneously during inspection; never swap away the baseline before the viewer can inspect the contrast.
 - **Timing**:
   - Establish scene header and left baseline panel: `0.5s`, then hold `1.0s–1.2s` so the baseline registers.
@@ -131,7 +131,7 @@ Every scene using this preset **must** declare `mode: topology` or `mode: causal
 
 ### Layout and timing guidance
 
-- **Canvas**: 16:9 (`1920x1080`), equal-width card grid (`repeat(N, 1fr)`, gap `28px–36px`) with generous internal padding (`28px–36px`) and minimum body font size `26px` for delivery-size legibility.
+- **Canvas**: 16:9 (`1920x1080`), equal-width card grid on the 12 columns (`repeat(N, 1fr)`, gap `--bv-space-6`–`--bv-space-7`), card padding `--bv-space-6`, body text at least `--bv-fs-body-sm` (28px); see [the layout system](layout-system.md).
 - **Timing**:
   - Header settle: `0.4s`.
   - `ordered`: reveal each card on its narration cue (`0.4s` entry + `>= 1.0s` focus hold per card), keeping completed cards readable.
