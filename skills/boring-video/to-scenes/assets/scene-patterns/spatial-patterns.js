@@ -1,5 +1,19 @@
 /* Original layout studies. Pure time input; no network, randomness or timers. */
 (() => {
+  // The spatial world renders at WORLD_SCALE inside the frame. Authored SVG font sizes snap so the
+  // size on screen lands on SceneScale.fs: ties round up through 30px (legibility), down above (fit).
+  const WORLD_SCALE = 0.88;
+  const snapFontSize = (n) => {
+    const onScreen = n * WORLD_SCALE;
+    const sizes = Object.values(window.SceneScale.fs).sort((a, b) => a - b);
+    let best = sizes[0];
+    for (const size of sizes) {
+      const d = Math.abs(size - onScreen),
+        bd = Math.abs(best - onScreen);
+      if (d < bd || (d === bd && onScreen <= 30)) best = size;
+    }
+    return +(best / WORLD_SCALE).toFixed(3);
+  };
   function engine(theme) {
     const ink = theme.ink,
       muted = theme.mu,
@@ -34,7 +48,7 @@
     const prog = (t, a, b) => clamp((t - a) / (b - a));
     const ease = (x) => x * x * (3 - 2 * x);
     const text = (x, y, s, n = 34, weight = 500, color = ink) =>
-      `<text x="${x}" y="${y}" fill="${color}" font-size="${n}" font-weight="${weight}">${E(s)}</text>`;
+      `<text x="${x}" y="${y}" fill="${color}" font-size="${snapFontSize(n)}" font-weight="${weight}">${E(s)}</text>`;
     const rect = (x, y, w, h, fill = "none", r = 0, stroke = ink) =>
       `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${r}" fill="${fill}" stroke="${stroke}" stroke-width="3"/>`;
     const line = (x1, y1, x2, y2, color = ink, dash = "") =>
@@ -519,7 +533,7 @@
         throw Error("Time must be finite");
       // Reserve the existing library's bottom subtitle band without shrinking type alone.
       svg.innerHTML =
-        '<g transform="translate(115 25) scale(.88)">' +
+        `<g transform="translate(115 25) scale(${WORLD_SCALE})">` +
         implementation.frame(id, p.data, Math.max(0, Math.min(8, time))) +
         "</g>";
     };
