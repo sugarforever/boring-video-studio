@@ -5,6 +5,34 @@
   <title>Preset Sample 01 — Relationship / Causal Diagram</title>
   <style>
     :root {
+      /* layout scale: references/layout-system.md */
+      --bv-margin-x: 128px;
+      --bv-margin-top: 96px;
+      --bv-margin-bottom: 176px;
+      --bv-col: 102px;
+      --bv-gutter: 40px;
+      --bv-space-1: 4px;
+      --bv-space-2: 8px;
+      --bv-space-3: 12px;
+      --bv-space-4: 16px;
+      --bv-space-5: 24px;
+      --bv-space-6: 32px;
+      --bv-space-7: 40px;
+      --bv-space-8: 48px;
+      --bv-space-9: 64px;
+      --bv-space-10: 96px;
+      --bv-space-11: 128px;
+      --bv-fs-label: 24px;
+      --bv-fs-body-sm: 28px;
+      --bv-fs-body: 32px;
+      --bv-fs-title-sm: 40px;
+      --bv-fs-title: 48px;
+      --bv-fs-headline: 64px;
+      --bv-fs-headline-lg: 80px;
+      --bv-fs-display: 96px;
+      --bv-fs-display-lg: 128px;
+      --bv-fs-display-xl: 160px;
+      --bv-fs-mega: 240px;
       --bg: #f6f4ee;
       --surface: #ffffff;
       --ink: #16181d;
@@ -34,60 +62,56 @@
       position: relative;
       width: 100%;
       height: 100%;
-      padding: 72px 88px 136px;
+      padding: var(--bv-margin-top) var(--bv-margin-x) var(--bv-margin-bottom);
       display: flex;
       flex-direction: column;
-      gap: 28px;
+      gap: var(--bv-space-6);
     }
     .topbar {
       display: flex;
       justify-content: space-between;
       align-items: center;
       font-family: var(--font-mono);
-      font-size: 22px;
+      font-size: var(--bv-fs-label);
       font-weight: 700;
       letter-spacing: 0.06em;
       color: var(--muted);
       animation: fadeUp 0.4s ease-out 0s both;
     }
-    .badges { display: flex; gap: 14px; align-items: center; }
+    .badges { display: flex; gap: var(--bv-space-4); align-items: center; }
     .badge {
-      padding: 8px 18px;
+      padding: var(--bv-space-2) var(--bv-space-4);
       border: 2px solid var(--border);
       border-radius: 999px;
       background: var(--surface);
       color: var(--ink);
-      font-size: 20px;
+      font-size: var(--bv-fs-label);
     }
     .badge-mode { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
     h1 {
       margin: 0;
       font-family: var(--font-display);
       color: var(--ink);
-      font-size: 62px;
+      font-size: var(--bv-fs-headline);
       line-height: 1.15;
       letter-spacing: -0.02em;
       animation: fadeUp 0.45s ease-out 0.1s both;
     }
     .subtitle {
-      margin: -14px 0 0;
-      font-size: 28px;
+      margin: calc(-1 * var(--bv-space-4)) 0 0;
+      font-size: var(--bv-fs-body-sm);
       color: var(--muted);
       animation: fadeUp 0.45s ease-out 0.2s both;
     }
     .stage {
       position: relative;
       flex: 1;
-      background: var(--surface);
-      border: 3px solid var(--border);
-      border-radius: 24px;
-      box-shadow: 0 14px 36px rgba(22, 24, 29, 0.08);
-      overflow: hidden;
     }
     svg.diagram {
       width: 100%;
       height: 100%;
       display: block;
+      overflow: visible;
     }
     .node { opacity: 0; }
     .node-1 { animation: nodeReveal 0.4s ease-out 0.4s both; }
@@ -114,8 +138,8 @@
     }
     .edge-3 {
       stroke: var(--ok);
-      stroke-dasharray: 640;
-      stroke-dashoffset: 640;
+      stroke-dasharray: 900;
+      stroke-dashoffset: 900;
       animation: showNow 0.01s linear 3.6s forwards, drawEdge 0.7s ease-in-out 3.6s forwards;
     }
     .arrow-head { opacity: 0; }
@@ -124,7 +148,7 @@
     .arrow-3 { fill: var(--ok); animation: fadeIn 0.12s ease-out 4.22s both; }
     .edge-label {
       font-family: var(--font-mono);
-      font-size: 21px;
+      font-size: var(--bv-fs-label);
       font-weight: 700;
       opacity: 0;
     }
@@ -147,7 +171,7 @@
       display: flex;
       justify-content: space-between;
       align-items: center;
-      font-size: 22px;
+      font-size: var(--bv-fs-label);
       color: var(--muted);
       font-family: var(--font-mono);
     }
@@ -188,62 +212,52 @@
       </div>
 
       <div class="stage">
-        <svg class="diagram" viewBox="0 0 1744 640" xmlns="http://www.w3.org/2000/svg">
-          <defs>
-            <marker id="arrow-blue" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="10" markerHeight="10" orient="auto">
-              <path d="M 0 1 L 11 6 L 0 11 z" fill="#1d5fd1" />
-            </marker>
-            <marker id="arrow-amber" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="10" markerHeight="10" orient="auto">
-              <path d="M 0 1 L 11 6 L 0 11 z" fill="#b45309" />
-            </marker>
-            <marker id="arrow-green" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="10" markerHeight="10" orient="auto">
-              <path d="M 0 1 L 11 6 L 0 11 z" fill="#15803d" />
-            </marker>
-          </defs>
-
+        <!-- 1 SVG unit = 1 screen px: viewBox x starts at the content box (128) and is 1664 wide.
+             Nodes sit on the 12-column grid: cols 1-3 (128-514), 5-8 (696-1224), 10-12 (1406-1792). -->
+        <svg class="diagram" viewBox="128 0 1664 640" xmlns="http://www.w3.org/2000/svg">
           <!-- Node 1: Client App (0.4s - 0.8s) -->
           <g class="node node-1" id="node-client">
-            <rect x="84" y="180" width="360" height="200" rx="20" fill="#e6effd" stroke="#1d5fd1" stroke-width="4" />
-            <text x="116" y="232" font-family="ui-monospace, monospace" font-size="20" font-weight="700" fill="#1d5fd1">01 · SOURCE</text>
-            <text x="116" y="286" font-size="38" font-weight="800" fill="#16181d">Client App</text>
-            <text x="116" y="334" font-size="24" fill="#334155">GET /api/profile</text>
+            <rect x="128" y="120" width="386" height="260" rx="20" fill="#e6effd" stroke="#1d5fd1" stroke-width="4" />
+            <text x="160" y="176" font-family="ui-monospace, monospace" font-size="24" font-weight="700" fill="#1d5fd1">01 · SOURCE</text>
+            <text x="160" y="232" font-size="40" font-weight="800" fill="#16181d">Client App</text>
+            <text x="160" y="280" font-size="28" fill="#334155">GET /api/profile</text>
           </g>
 
           <!-- Edge 1: Client -> Edge Cache (0.9s - 1.5s) -->
-          <path class="edge-path edge-1" d="M 448 280 L 664 280" />
-          <polygon class="arrow-head arrow-1" points="658,266 686,280 658,294" />
-          <text class="edge-label label-1" x="488" y="254">1. Cache Lookup</text>
+          <path class="edge-path edge-1" d="M 522 250 L 666 250" />
+          <polygon class="arrow-head arrow-1" points="660,236 688,250 660,264" />
+          <text class="edge-label label-1" x="605" y="222" text-anchor="middle">1. Lookup</text>
 
           <!-- Node 2: Edge Cache (1.6s - 2.0s; established before return arrival at 4.4s) -->
           <g class="node node-2" id="node-cache">
-            <rect x="692" y="180" width="360" height="200" rx="20" fill="#fef3c7" stroke="#b45309" stroke-width="4" />
-            <rect class="arrival-ring" x="684" y="172" width="376" height="216" rx="24" />
-            <text x="724" y="232" font-family="ui-monospace, monospace" font-size="20" font-weight="700" fill="#b45309">02 · EDGE LAYER</text>
-            <text x="724" y="286" font-size="38" font-weight="800" fill="#16181d">Edge Cache</text>
-            <text x="724" y="334" font-size="24" fill="#334155">MISS · Key expired</text>
+            <rect x="696" y="120" width="528" height="260" rx="20" fill="#fef3c7" stroke="#b45309" stroke-width="4" />
+            <rect class="arrival-ring" x="688" y="112" width="544" height="276" rx="24" />
+            <text x="728" y="176" font-family="ui-monospace, monospace" font-size="24" font-weight="700" fill="#b45309">02 · EDGE LAYER</text>
+            <text x="728" y="232" font-size="40" font-weight="800" fill="#16181d">Edge Cache</text>
+            <text x="728" y="280" font-size="28" fill="#334155">MISS · Key expired</text>
             <g class="cache-updated">
-              <rect x="720" y="398" width="304" height="44" rx="10" fill="#dcfce7" stroke="#15803d" stroke-width="2" />
-              <text x="740" y="427" font-family="ui-monospace, monospace" font-size="20" font-weight="700" fill="#15803d">UPDATED · TTL 300s</text>
+              <rect x="728" y="304" width="292" height="48" rx="10" fill="#dcfce7" stroke="#15803d" stroke-width="2" />
+              <text x="748" y="337" font-family="ui-monospace, monospace" font-size="24" font-weight="700" fill="#15803d">UPDATED · TTL 300s</text>
             </g>
           </g>
 
           <!-- Edge 2: Edge Cache -> Origin DB (2.2s - 2.8s) -->
-          <path class="edge-path edge-2" d="M 1056 280 L 1272 280" />
-          <polygon class="arrow-head arrow-2" points="1266,266 1294,280 1266,294" />
-          <text class="edge-label label-2" x="1094" y="254">2. Origin Query</text>
+          <path class="edge-path edge-2" d="M 1232 250 L 1376 250" />
+          <polygon class="arrow-head arrow-2" points="1370,236 1398,250 1370,264" />
+          <text class="edge-label label-2" x="1315" y="222" text-anchor="middle">2. Query</text>
 
           <!-- Node 3: Origin DB (2.9s - 3.3s) -->
           <g class="node node-3" id="node-origin">
-            <rect x="1300" y="180" width="360" height="200" rx="20" fill="#f1f5f9" stroke="#1e293b" stroke-width="4" />
-            <text x="1332" y="232" font-family="ui-monospace, monospace" font-size="20" font-weight="700" fill="#475569">03 · DESTINATION</text>
-            <text x="1332" y="286" font-size="38" font-weight="800" fill="#16181d">Origin DB</text>
-            <text x="1332" y="334" font-size="24" fill="#334155">Row fetched · 18 ms</text>
+            <rect x="1406" y="120" width="386" height="260" rx="20" fill="#f1f5f9" stroke="#1e293b" stroke-width="4" />
+            <text x="1438" y="176" font-family="ui-monospace, monospace" font-size="24" font-weight="700" fill="#475569">03 · DESTINATION</text>
+            <text x="1438" y="232" font-size="40" font-weight="800" fill="#16181d">Origin DB</text>
+            <text x="1438" y="280" font-size="28" fill="#334155">Row fetched · 18 ms</text>
           </g>
 
           <!-- Edge 3: Origin DB -> established Edge Cache (3.6s - 4.3s) -->
-          <path class="edge-path edge-3" d="M 1480 384 L 1480 510 L 872 510 L 872 462" />
-          <polygon class="arrow-head arrow-3" points="858,468 872,442 886,468" />
-          <text class="edge-label label-3" x="1050" y="548">3. Fill cache</text>
+          <path class="edge-path edge-3" d="M 1599 388 L 1599 500 L 960 500 L 960 414" />
+          <polygon class="arrow-head arrow-3" points="946,414 960,388 974,414" />
+          <text class="edge-label label-3" x="1280" y="546" text-anchor="middle">3. Fill cache</text>
         </svg>
       </div>
     </section>

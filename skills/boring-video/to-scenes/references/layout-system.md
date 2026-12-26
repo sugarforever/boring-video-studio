@@ -6,7 +6,8 @@ radii). Project design truth (`frame.md`) may override any value.
 
 `window.SceneScale` in [themes.js](../assets/scene-patterns/themes.js) holds
 the values; `SceneScale.vars()` returns them as the `--bv-*` CSS variables
-that pattern renders set on the scene root and production scenes declare.
+that pattern renders set on the scene root and standalone compositions (the
+preset `samples/`, production scenes) declare in `:root`.
 
 ## Frame (1920x1080)
 
@@ -25,12 +26,14 @@ box.
 12 columns of 102px with 40px gutters fill the content box. A span of `n`
 columns is `142n − 40` wide (6 → 812, 4 → 528, 3 → 386); column `k` starts at
 `x = 128 + 142(k − 1)`. Take widths and x positions from these; geometry that
-cannot (chart ticks, connector endpoints) states its calculation.
+cannot (chart ticks, connector endpoints) states its calculation. Draw SVG at
+1 unit = 1 screen px (for a full-width diagram, `viewBox="128 0 1664 H"`), so
+grid lines and font sizes keep their values.
 
 ## Spacing
 
-`gap`, `padding` and `margin` use only `--bv-space-1…11`; write a negative
-step as `calc(-1 * var(--bv-space-5))`.
+`gap`, `padding` and `margin` use only `--bv-space-1…11` (grid column gaps
+`--bv-gutter`); write a negative step as `calc(-1 * var(--bv-space-5))`.
 
 | Token | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
