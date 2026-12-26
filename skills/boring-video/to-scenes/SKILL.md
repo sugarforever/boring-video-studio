@@ -16,8 +16,10 @@ compare, or hold when the spoken idea needs them.
 
 In a Boring Video Studio Production, start the first scene only after the What to Say Gate has passed (`review.mjs gates`); revising existing scenes is always allowed ([Review Points and Gates](../boring-video/references/review-points.md)).
 
-1. Read both inputs, project design truth, and
-   [the capability envelope](references/hyperframes-capability-envelope.md).
+1. Read both inputs, project design truth,
+   [the capability envelope](references/hyperframes-capability-envelope.md),
+   and [the layout system](references/layout-system.md) for frame, grid,
+   spacing and type sizes.
    Recompute beats and narration artifact digests; require narration's
    `source_digest` to match current beats and each stored artifact digest to
    match its file.
