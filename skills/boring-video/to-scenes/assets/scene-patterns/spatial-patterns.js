@@ -14,6 +14,12 @@
     }
     return +(best / WORLD_SCALE).toFixed(3);
   };
+  // World x where 12-column grid column k starts, and the world width of an n-column span
+  // (screen x = WORLD_X + world x * WORLD_SCALE; see references/layout-system.md).
+  const WORLD_X = 115;
+  const COL = (k) => +((128 + 142 * (k - 1) - WORLD_X) / WORLD_SCALE).toFixed(2);
+  const SPAN = (n) => +((142 * n - 40) / WORLD_SCALE).toFixed(2);
+  const RIGHT = COL(12) + SPAN(1);
   function engine(theme) {
     const ink = theme.ink,
       muted = theme.mu,
@@ -88,11 +94,11 @@
       "object-field": (p, t) => {
         let o = "";
         const positions = [
-          [240, 165, -16],
-          [650, 120, 12],
-          [1100, 200, -8],
-          [390, 540, 9],
-          [940, 560, -14],
+          [COL(2), 165, -16],
+          [COL(5), 120, 12],
+          [COL(8), 200, -8],
+          [COL(3), 540, 9],
+          [COL(7), 560, -14],
         ];
         p.items.forEach((s, i) => {
           const [x, y, r] = positions[i];
@@ -119,16 +125,16 @@
             `rotate(${r} ${x + 120} ${y + 150})`,
           );
         });
-        return o + G(text(1320, 885, p.caption, 40, 700), prog(t, 3, 4));
+        return o + G(text(COL(9), 885, p.caption, 40, 700), prog(t, 3, 4));
       },
       "hub-spoke": (p, t) => {
-        const cx = 940,
+        const cx = (COL(1) + RIGHT) / 2,
           cy = 510,
           ps = [
-            [310, 260],
-            [1400, 230],
-            [310, 700],
-            [1420, 730],
+            [COL(3), 260],
+            [COL(10) + SPAN(1) - 95, 230],
+            [COL(3), 700],
+            [COL(10) + SPAN(1) - 95, 730],
           ];
         let o = "";
         p.items.forEach((s, i) => {
@@ -144,7 +150,7 @@
             muted,
           );
           o +=
-            ico(p.item_icons[i], x, y, 95) + text(x - 25, y + 145, s, 30, 600);
+            ico(p.item_icons[i], x, y, 95) + text(x, y + 145, s, 30, 600);
         });
         o +=
           `<circle cx="${cx}" cy="${cy}" r="145" fill="${surface}"/>` +
@@ -163,103 +169,103 @@
           o = "";
         p.items.forEach((s, i) => {
           o += text(
-            130,
+            COL(1) + 30,
             260 + i * 150,
             `${String(i + 1).padStart(2, "0")}  ${s}`,
             36,
             i === k ? 800 : 500,
             i === k ? ink : muted,
           );
-          if (i === k) o += rect(100, 212 + i * 150, 8, 60, accent, 0, "none");
+          if (i === k) o += rect(COL(1), 212 + i * 150, 8, 60, accent, 0, "none");
         });
-        o += line(660, 180, 660, 880, theme.hair);
+        o += line(COL(5), 180, COL(5), 880, theme.hair);
         const symbol = p.icons[k];
         o +=
-          ico(symbol, 1020, 280, 250) + text(930, 660, p.outcomes[k], 48, 700);
+          ico(symbol, COL(7), 280, 250) + text(COL(7), 660, p.outcomes[k], 48, 700);
         return o;
       },
       "evidence-pair": (p, t) =>
         G(
           p.primary_src
-            ? `<image href="${E(p.primary_src)}" x="160" y="170" width="630" height="790" preserveAspectRatio="xMidYMid meet"/>`
-            : doc(160, 170, 630, p.document, theme.sf, p.lines),
+            ? `<image href="${E(p.primary_src)}" x="${COL(1)}" y="170" width="${SPAN(4)}" height="790" preserveAspectRatio="xMidYMid meet"/>`
+            : doc(COL(1), 170, SPAN(4), p.document, theme.sf, p.lines),
           prog(t, 0, 0.6),
         ) +
         G(
-          text(940, 300, "“", 150, 800, accent) +
+          text(COL(6), 300, "“", 150, 800, accent) +
             p.quote
-              .map((s, i) => text(1000, 420 + i * 85, s, 54, 700))
+              .map((s, i) => text(COL(6), 420 + i * 85, s, 54, 700))
               .join("") +
-            text(1000, 780, p.attribution, 28, 500, muted),
+            text(COL(6), 780, p.attribution, 28, 500, muted),
           prog(t, 1, 1.8),
         ),
       "inventory-detail": (p, t) => {
         const k = Math.min(p.items.length - 1, Math.floor(t / 2)),
-          x = 800;
-        let o = ico("folder-open", 135, 160, 100);
+          x = COL(6);
+        let o = ico("folder-open", COL(1), 160, 100);
         p.items.forEach((s, i) => {
           o +=
             rect(
-              120,
+              COL(1),
               300 + i * 115,
-              520,
+              SPAN(4),
               90,
               i === k ? surface : "none",
               8,
               i === k ? ink : theme.hair,
-            ) + text(150, 357 + i * 115, s, 34, i === k ? 800 : 500);
+            ) + text(COL(1) + 30, 357 + i * 115, s, 34, i === k ? 800 : 500);
         });
         const anchorY = 345 + k * 115;
-        o += arrow(640, anchorY, x, anchorY);
-        o += doc(x, 140, 680, p.items[k], theme.sf, p.details[k]);
+        o += arrow(COL(1) + SPAN(4), anchorY, x, anchorY);
+        o += doc(x, 140, SPAN(4), p.items[k], theme.sf, p.details[k]);
         return o;
       },
       "before-after-handoff": (p, t) => {
         let o =
-          text(120, 175, p.before, 36, 700) +
-          text(120, 630, p.after, 36, 700) +
-          line(100, 500, 1800, 500, theme.hair);
+          text(COL(1), 175, p.before, 36, 700) +
+          text(COL(1), 630, p.after, 36, 700) +
+          line(COL(1), 500, RIGHT, 500, theme.hair);
         for (let y of [230, 685])
           o +=
-            ico(p.left_icon, 180, y, 100) +
-            text(180, y + 150, p.left_label, 29) +
-            ico(p.right_icon, 1440, y, 120) +
-            text(1440, y + 160, p.right_label, 29) +
+            ico(p.left_icon, COL(2), y, 100) +
+            text(COL(2), y + 150, p.left_label, 29) +
+            ico(p.right_icon, COL(10), y, 120) +
+            text(COL(10), y + 160, p.right_label, 29) +
             (y === 230
-              ? line(430, y + 50, 640, y + 50) +
-                arrow(1090, y + 50, 1370, y + 50)
-              : arrow(1370, y + 50, 430, y + 50));
+              ? line(COL(3), y + 50, COL(5) - 20, y + 50) +
+                arrow(COL(5) + SPAN(3) + 20, y + 50, COL(10) - 30, y + 50)
+              : arrow(COL(10) - 30, y + 50, COL(3), y + 50));
         o += G(
-          rect(660, 215, 410, 140, accent, 12) +
-            text(705, 300, p.waiting_label, 40, 700, onAccent),
+          rect(COL(5), 215, SPAN(3), 140, accent, 12) +
+            text(COL(5) + 45, 300, p.waiting_label, 40, 700, onAccent),
           1,
         );
         let a = ease(prog(t, 2, 4));
         o +=
-          doc(1300 - a * 650, 660, 200, p.artifact_label, surface) +
-          G(text(780, 955, p.result_label, 34), prog(t, 4, 5));
+          doc(COL(9) - a * (COL(9) - COL(5)), 660, 200, p.artifact_label, surface) +
+          G(text(COL(5), 955, p.result_label, 34), prog(t, 4, 5));
         return o;
       },
       "route-comparison": (p, t) => {
         let o =
-          text(120, 185, p.routes[0], 38, 700) +
-          text(120, 625, p.routes[1], 38, 700) +
-          line(100, 510, 1800, 510, theme.hair);
+          text(COL(1), 185, p.routes[0], 38, 700) +
+          text(COL(1), 625, p.routes[1], 38, 700) +
+          line(COL(1), 510, RIGHT, 510, theme.hair);
         o +=
-          doc(130, 250, 170, p.input_label, accent, [], onAccent) +
-          arrow(370, 350, 820, 350) +
-          rect(880, 260, 800, 190, theme.sf, 12) +
-          text(930, 325, p.destination_label, 33, 700) +
-          rect(930, 370, 650, 28, accent, 0, "none");
+          doc(COL(1), 250, 170, p.input_label, accent, [], onAccent) +
+          arrow(COL(1) + 240, 350, COL(6) - 60, 350) +
+          rect(COL(6), 260, SPAN(6), 190, theme.sf, 12) +
+          text(COL(6) + 50, 325, p.destination_label, 33, 700) +
+          rect(COL(6) + 50, 370, SPAN(6) - 100, 28, accent, 0, "none");
         o +=
-          doc(130, 705, 170, p.input_label, surface) +
-          arrow(370, 805, 830, 805) +
-          ico(p.via_icon, 900, 680, 210) +
-          arrow(1160, 805, 1380, 805) +
-          ico(p.destination_icon, 1470, 715, 140) +
-          text(1430, 920, p.destination_label, 28);
+          doc(COL(1), 705, 170, p.input_label, surface) +
+          arrow(COL(1) + 240, 805, COL(6) - 60, 805) +
+          ico(p.via_icon, COL(6), 680, 210) +
+          arrow(COL(6) + 260, 805, COL(10) - 90, 805) +
+          ico(p.destination_icon, COL(10), 715, 140) +
+          text(COL(10), 920, p.destination_label, 28);
         o += G(
-          `<circle cx="${390 + ease(prog(t, 2, 5)) * 420}" cy="805" r="17" fill="${accent}"/>`,
+          `<circle cx="${COL(1) + 260 + ease(prog(t, 2, 5)) * (COL(6) - COL(1) - 340)}" cy="805" r="17" fill="${accent}"/>`,
           prog(t, 1, 1.5),
         );
         return o;
@@ -269,13 +275,13 @@
           tx = -100 * (z - 1),
           ty = -280 * (z - 1);
         let o =
-          `<defs><clipPath id="evclip"><rect x="110" y="130" width="1480" height="790" rx="15"/></clipPath></defs><g clip-path="url(#evclip)"><g transform="translate(${tx} ${ty}) scale(${z})">` +
-          rect(110, 130, 1480, 790, theme.tm, 15) +
-          text(155, 190, p.filename, 29, 600, theme.tmMu) +
+          `<defs><clipPath id="evclip"><rect x="${COL(1)}" y="130" width="${SPAN(10)}" height="790" rx="15"/></clipPath></defs><g clip-path="url(#evclip)"><g transform="translate(${tx} ${ty}) scale(${z})">` +
+          rect(COL(1), 130, SPAN(10), 790, theme.tm, 15) +
+          text(COL(1) + 45, 190, p.filename, 29, 600, theme.tmMu) +
           p.lines
             .map((s, i) =>
               text(
-                155,
+                COL(1) + 45,
                 290 + i * 78,
                 s,
                 35,
@@ -284,21 +290,22 @@
               ),
             )
             .join("") +
-          rect(135, 247 + p.focus * 78, 1400, 62, "none", 3, accent) +
+          rect(COL(1) + 25, 247 + p.focus * 78, SPAN(10) - 50, 62, "none", 3, accent) +
           "</g></g>";
         o +=
-          rect(110, 130, 1480, 85, theme.tm, 0, "none") +
-          text(155, 190, p.filename, 29, 600, theme.tmMu);
+          rect(COL(1), 130, SPAN(10), 85, theme.tm, 0, "none") +
+          text(COL(1) + 45, 190, p.filename, 29, 600, theme.tmMu);
         o +=
-          ico("user-round", 1660, 730, 110) +
-          text(1650, 900, p.presenter_label, 29);
+          ico("user-round", COL(11), 730, 110) +
+          text(COL(11), 900, p.presenter_label, 29);
         return o;
       },
       "quantity-field": (p, t) => {
         let o = "";
         for (let i = 0; i < p.total; i++) {
-          let x = 135 + (i % 8) * 115,
-            y = 230 + Math.floor(i / 8) * 115;
+          const pitch = (SPAN(6) - 78) / 7;
+          let x = COL(1) + (i % 8) * pitch,
+            y = 230 + Math.floor(i / 8) * pitch;
           o += rect(
             x,
             y,
@@ -310,30 +317,32 @@
           );
         }
         o +=
-          text(1190, 435, `${p.active} / ${p.total}`, 120, 800) +
-          text(1190, 545, p.metric, 37, 700) +
-          text(1190, 690, p.explanation, 30, 500, muted);
+          text(COL(8), 435, `${p.active} / ${p.total}`, 120, 800) +
+          text(COL(8), 545, p.metric, 37, 700) +
+          text(COL(8), 690, p.explanation, 30, 500, muted);
         return G(o, prog(t, 0, 0.8));
       },
       "capability-matrix": (p, t) => {
         let o = "";
         const k = Math.min(p.columns.length - 1, Math.floor(t / 2.7));
-        o += rect(640 + k * 365, 145, 325, 720, theme.s2, 22, "none");
+        const vx = (j) => COL(4 + 3 * j),
+          mid = (j) => vx(j) + SPAN(3) / 2;
+        o += rect(vx(k), 145, SPAN(3), 720, theme.s2, 22, "none");
         p.columns.forEach(
-          (s, j) => (o += text(670 + j * 365, 230, s, 35, 700)),
+          (s, j) => (o += text(vx(j) + 30, 230, s, 35, 700)),
         );
         p.items.forEach((s, i) => {
           o +=
-            text(120, 365 + i * 145, s, 33, 600) +
-            line(110, 420 + i * 145, 1770, 420 + i * 145, theme.hair);
+            text(COL(1), 365 + i * 145, s, 33, 600) +
+            line(COL(1), 420 + i * 145, RIGHT, 420 + i * 145, theme.hair);
           p.values[i].forEach(
             (v, j) =>
               (o += v
-                ? ico("check", 740 + j * 365, 315 + i * 145, 65)
-                : text(750 + j * 365, 365 + i * 145, "—", 40, 500, muted)),
+                ? ico("check", mid(j) - 32.5, 315 + i * 145, 65)
+                : text(mid(j) - 20, 365 + i * 145, "—", 40, 500, muted)),
           );
         });
-        return o + text(120, 960, p.legend, 29, 500, muted);
+        return o + text(COL(1), 960, p.legend, 29, 500, muted);
       },
     };
     const required = {
@@ -533,7 +542,7 @@
         throw Error("Time must be finite");
       // Reserve the existing library's bottom subtitle band without shrinking type alone.
       svg.innerHTML =
-        `<g transform="translate(115 25) scale(${WORLD_SCALE})">` +
+        `<g transform="translate(${WORLD_X} 25) scale(${WORLD_SCALE})">` +
         implementation.frame(id, p.data, Math.max(0, Math.min(8, time))) +
         "</g>";
     };
