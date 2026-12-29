@@ -150,13 +150,17 @@ async function microphones() {
     $('mic').add(new Option(device.label || `麦克风 ${index + 1}`, device.deviceId));
   });
   $('mic').value = previous;
+  if ($('mic').selectedIndex < 0) $('mic').value = '';
   const camera = $('camera').value;
   $('camera').replaceChildren(new Option('系统默认摄像头', ''));
   devices.filter(device => device.kind === 'videoinput').forEach((device, index) => {
     $('camera').add(new Option(device.label || `摄像头 ${index + 1}`, device.deviceId));
   });
   $('camera').value = camera;
+  if ($('camera').selectedIndex < 0) $('camera').value = '';
 }
+// Continuity Camera and USB devices can appear after the page loads.
+navigator.mediaDevices?.addEventListener?.('devicechange', () => { microphones().catch(() => {}); });
 async function upload(index) {
   const item = chunks[index];
   if (item.saved) return;
