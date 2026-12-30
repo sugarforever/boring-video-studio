@@ -57,3 +57,26 @@ The signed app includes RNNoise and needs no Python installation. Packaging down
 RNNoise processes the whole raw recording locally. The app compensates its measured delay and checks the full sample mapping against the selected version, including reordered retakes. The recorder applies no baseline filter or join fade. A mismatch stops the repair. Speech gain is matched per region using 10 ms frames above −28 dBFS, with whole-track fallback when needed. The default mix retains 6% original sound. Fades stay within the selection and last at most 240 ms on each edge. Long recordings require memory for multiple full-length PCM tracks.
 
 Compare Before and After for each region, then listen to the transitions in Full preview. Files opens the candidate, paired excerpts and noise-report.json. Each attempt has a separate repair folder. Use Cleaned records the choice in approved.json and makes Cleaned available in Playback. Only the most recently accepted repair is listed for that take. Selecting a repair for a previously sent take prepares a new delivery and leaves the prior manifest intact. Send Cleaned hands the agent the chosen WAV, original media path and repairReportPath. An Edited baseline keeps its playback map and existing transcript timing. The scan does not verify speech quality or replace the production audio review.
+
+## Camera framing and export
+
+Use the microphone menu before recording. Turning on the camera starts video-only preview. Expand the preview to change the camera, resolution or effects. Highest ranks the camera's even-sized formats by pixel count and checks H.264 encoder availability. A missing preferred size falls back locally. The readout measures preview delivery, including dropped frames, before effect rendering. Hover for the requested and negotiated sizes. Verify the saved track separately on your hardware.
+
+Use Framing settings to switch between Near lens and full text. Text on top may cover the preview. Switch it off to drag or click the preview and move it with arrow keys. The eye hides the image while capture continues. Turn Off Camera releases it. Preview mirroring, position, framing and reading controls never change the movie.
+
+Review Original or Edited in Playback, send the chosen version, then use the current receipt's recordingId, handoffId and selectedTakeId. Install FFmpeg with libx264 and ffprobe on PATH for MP4 export. Use a fresh path on a volume supporting hard links.
+
+~~~sh
+narration-recorder export-camera --workspace "$PWD" --id "$recordingId" \
+  --handoff-id "$handoffId" --take-id "$selectedTakeId" --output author.mp4
+
+narration-recorder export-camera --workspace "$PWD" --id "$recordingId" \
+  --handoff-id "$handoffId" --take-id "$selectedTakeId" --output composed.mp4 \
+  --background content.mp4 --aspect 1:1 --corner bottom-left --width 360 --inset 32
+~~~
+
+The submitted movie supplies both picture and sound by default. Edited includes its existing effects and cuts. Background sound is discarded. Width is an even pixel count. The default is one quarter of background width with a 24 px inset at bottom right. Use source, 1:1, 4:3, 16:9 or 9:16 for centered cropping.
+
+For an independently mastered WAV on exactly the submitted timeline, add both `--audio approved.wav` and `--review review.json`. Have the reviewer record the accepted combination in JSON with string fields handoffId, takeId, mediaSHA256, originalSHA256, audioSHA256 and, for Edited, timelineSHA256. Use lowercase SHA-256 hex of the submitted movie, original movie, approved WAV and edit timeline respectively. For Original the first two hashes match. This record identifies what was approved. Listening and sync review are still required. New recordings also check local file identity and modification time, so export before moving or replacing files. Older recordings lack these extra replacement checks.
+
+The JSON response adds cameraExportPath alongside mediaPath, originalMediaPath, scriptPath and any editTimelinePath, timedTranscriptPath (original clock) and playbackTranscriptPath (edited clock). Check lip sync at the start, every resume, both sides of each cut and the end. Check overlay placement against content and subtitles.

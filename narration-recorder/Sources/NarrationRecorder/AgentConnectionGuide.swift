@@ -13,6 +13,8 @@ struct AgentConnectionGuide: View {
 
         \(quotedPath) record --script '/path/to/narration.md'
 
+        For a submitted video, review the selected version before export. With FFmpeg on PATH, use export-camera --workspace . --id RECORDING --handoff-id HANDOFF --take-id TAKE --output author.mp4 with the returned recordingId, handoffId and selectedTakeId. Use cameraExportPath and playbackTranscriptPath when present. Edited already includes cuts.
+
         Use the returned mediaPath and scriptPath. If the command times out, run record --id with the returned recordingId from the same folder.
         """
     }
