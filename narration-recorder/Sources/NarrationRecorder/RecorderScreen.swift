@@ -45,7 +45,7 @@ struct RecorderScreen: View {
                 }
             }
             Divider().overlay(grid)
-            if let error = model.alertText {
+            if let error = model.alertText ?? capture.interruption {
                 Label(error, systemImage: "exclamationmark.circle")
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(signal)
@@ -111,6 +111,16 @@ struct RecorderScreen: View {
                     .foregroundStyle(muted)
             } else {
                 HStack(spacing: 8) {
+                    Menu {
+                        Picker("Microphone", selection: $capture.microphones.selected) {
+                            ForEach(capture.microphones.ids, id: \.self) { id in
+                                Text(AVCaptureDevice(uniqueID: id)?.localizedName ?? id).tag(id)
+                            }
+                        }
+                    } label: { Image(systemName: "mic") }
+                    .fixedSize()
+                    .accessibilityLabel("Choose microphone")
+                    .help(AVCaptureDevice(uniqueID: capture.microphones.selected)?.localizedName ?? "Choose microphone")
                     ToolbarButton(title: "Connect an Agent", symbol: "link", caption: "Agent") { showingAgentGuide = true }
                     ToolbarButton(title: "Projects", symbol: "archivebox") { model.browseProjects() }
                     ToolbarButton(title: "New Recording", symbol: "plus", iconOnly: true) { model.newDraft() }

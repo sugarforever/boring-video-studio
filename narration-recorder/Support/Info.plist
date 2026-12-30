@@ -10,6 +10,7 @@
   <key>CFBundleVersion</key><string>1</string>
   <key>LSMinimumSystemVersion</key><string>26.0</string>
   <key>NSHighResolutionCapable</key><true/>
+  <key>NSCameraUseContinuityCameraDeviceType</key><true/>
   <key>NSCameraUsageDescription</key><string>Preview your camera and capture video when you record.</string>
   <key>NSMicrophoneUsageDescription</key><string>Capture your voice when you start recording.</string>
   <key>CFBundleDocumentTypes</key>

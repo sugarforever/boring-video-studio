@@ -8,6 +8,7 @@ import Speech
 struct CapturedMedia: Sendable {
     let durationMs: Int
     let hasSourceTiming: Bool
+    let warning: String?
 }
 
 @MainActor
@@ -18,7 +19,46 @@ final class MediaCapture: NSObject, ObservableObject {
 
     private let worker = CaptureWorker()
     lazy var frames = CameraFrames(tap: worker.videoTap)
-    @Published private(set) var cameraID = ""
+    private let videoDevices = AVCaptureDevice.DiscoverySession(
+        deviceTypes: [.builtInWideAngleCamera, .external, .continuityCamera, .deskViewCamera],
+        mediaType: .video, position: .unspecified)
+    private let audioDevices = AVCaptureDevice.DiscoverySession(
+        deviceTypes: [.microphone, .external], mediaType: .audio, position: .unspecified)
+    private var observations = Set<AnyCancellable>()
+    @Published private(set) var cameras = InputChoice()
+    @Published var microphones = InputChoice()
+    @Published var interruption: String?
+    var cameraID: String { cameras.selected }
+
+    override init() {
+        super.init()
+        for discovery in [videoDevices, audioDevices] {
+            discovery.publisher(for: \.devices).sink { [weak self] _ in
+                Task { @MainActor in self?.refreshInputs() }
+            }.store(in: &observations)
+        }
+        NotificationCenter.default.publisher(for: AVCaptureDevice.wasDisconnectedNotification)
+            .sink { [weak self] event in
+                guard let id = (event.object as? AVCaptureDevice)?.uniqueID else { return }
+                Task { @MainActor in self?.refreshInputs(disconnected: id) }
+            }.store(in: &observations)
+        refreshInputs()
+    }
+
+    private func refreshInputs(disconnected: String? = nil) {
+        let video = videoDevices.devices.filter(\.isConnected).map(\.uniqueID)
+        let audio = audioDevices.devices.filter(\.isConnected).map(\.uniqueID)
+        let lostCamera = (previewing || wantsPreview) && (cameraID == disconnected || !video.contains(cameraID))
+        let lostMic = recordingID != nil && (microphones.selected == disconnected || !audio.contains(microphones.selected))
+        if lostCamera || lostMic {
+            interruption = (lostCamera ? "Camera" : "Microphone") + " disconnected."
+                + (recordingID == nil ? " Turn the camera on again to resume preview." : " Recording interrupted. Review the saved media.")
+            if lostCamera { stopPreview() }
+            stop()
+        }
+        cameras.refresh(video, defaultID: AVCaptureDevice.default(for: .video)?.uniqueID, locked: recordingID != nil)
+        microphones.refresh(audio, defaultID: AVCaptureDevice.default(for: .audio)?.uniqueID, locked: recordingID != nil)
+    }
     @Published private(set) var supportsEffects = false
     @Published var effects = CameraEffects() {
         didSet { frames.update(effects, photo: photo) }
@@ -50,7 +90,7 @@ final class MediaCapture: NSObject, ObservableObject {
     }
 
     private func updateCamera(_ status: CaptureWorker.PreviewStatus) {
-        cameraID = status.id
+        cameras.selected = status.id
         supportsEffects = status.canRender
         if !supportsEffects { effects = CameraEffects() }
         else { frames.update(effects, photo: photo, resetImage: true) }
@@ -76,7 +116,8 @@ final class MediaCapture: NSObject, ObservableObject {
         try await authorize(.video)
         try Task.checkCancellation()
         guard previewRequest == request else { throw CancellationError() }
-        let status = try await worker.enablePreview()
+        interruption = nil
+        let status = try await worker.enablePreview(id: cameraID.isEmpty ? nil : cameraID)
         guard previewRequest == request else { throw CancellationError() }
         updateCamera(status)
         wantsPreview = true
@@ -88,6 +129,7 @@ final class MediaCapture: NSObject, ObservableObject {
         let id = UUID()
         let video = mode == .video
         if video, !previewing { throw CaptureError.cameraPreviewUnavailable }
+        interruption = nil
         recordingID = id
         stopRequested = false
 
@@ -96,7 +138,7 @@ final class MediaCapture: NSObject, ObservableObject {
             try await authorize(.audio)
             try Task.checkCancellation()
             guard !stopRequested else { throw CancellationError() }
-            let started = try await worker.start(id: id, video: video, url: url) { [weak self] result, restoringPreview in
+            let started = try await worker.start(id: id, video: video, microphoneID: microphones.selected, url: url) { [weak self] result, restoringPreview in
                 Task { @MainActor in
                     self?.receivedFinish(id: id, result: result, restoringPreview: restoringPreview)
                 }
@@ -105,6 +147,7 @@ final class MediaCapture: NSObject, ObservableObject {
             if video, effects.enabled, !started.canRender { frames.failed = true }
         } catch {
             recordingID = nil
+            refreshInputs()
             if case CaptureError.cameraPreviewUnavailable = error { stopPreview() }
             throw error
         }
@@ -174,6 +217,8 @@ final class MediaCapture: NSObject, ObservableObject {
         wantsPreview = wantsPreview && restoringPreview
         previewing = wantsPreview
         if previewing { frames.update(effects, photo: photo) }
+        refreshInputs()
+        if case let .success(media) = result, let warning = media.warning { interruption = warning }
         onFinish?(result)
     }
 }
@@ -187,6 +232,7 @@ private final class CaptureWorker: @unchecked Sendable {
     private let queue = DispatchQueue(label: "NarrationRecorder.capture", qos: .userInitiated)
     let videoTap = CameraTap()
     private var videoOutput: AVCaptureVideoDataOutput?
+    private var preferredMicrophoneID: String?
     private var preferredCameraID: String?
     private var camera: AVCaptureDeviceInput?
     private var microphone: AVCaptureDeviceInput?
@@ -233,7 +279,7 @@ private final class CaptureWorker: @unchecked Sendable {
             guard worker.recording == nil else { throw CaptureError.busy }
             if let id, AVCaptureDevice(uniqueID: id)?.isConnected != true { throw CaptureError.unavailable("Camera") }
             let previous = worker.preferredCameraID
-            worker.preferredCameraID = id ?? previous
+            worker.preferredCameraID = id ?? AVCaptureDevice.default(for: .video)?.uniqueID
             do {
                 try worker.configure(video: true, audio: false, output: nil)
                 try worker.startSession()
@@ -258,6 +304,7 @@ private final class CaptureWorker: @unchecked Sendable {
     func start(
         id: UUID,
         video: Bool,
+        microphoneID: String,
         url: URL,
         complete: @escaping @Sendable (Result<CapturedMedia, Error>, Bool) -> Void
     ) async throws -> (audio: AsyncStream<AnalyzerInput>?, canRender: Bool) {
@@ -270,6 +317,7 @@ private final class CaptureWorker: @unchecked Sendable {
                 throw CaptureError.invalidDestination
             }
 
+            worker.preferredMicrophoneID = microphoneID.isEmpty ? AVCaptureDevice.default(for: .audio)?.uniqueID : microphoneID
             let fileOutput: AVCaptureFileOutput
             if video {
                 fileOutput = AVCaptureMovieFileOutput()
@@ -445,8 +493,8 @@ private final class CaptureWorker: @unchecked Sendable {
     }
 
     private func addInput(_ type: AVMediaType, name: String) throws -> AVCaptureDeviceInput {
-        let selected = type == .video ? preferredCameraID.flatMap { AVCaptureDevice(uniqueID: $0) } : nil
-        guard let device = selected ?? AVCaptureDevice.default(for: type), device.hasMediaType(type) else {
+        let id = type == .video ? preferredCameraID : preferredMicrophoneID
+        guard let id, let device = AVCaptureDevice(uniqueID: id), device.isConnected, device.hasMediaType(type) else {
             throw CaptureError.unavailable(name)
         }
         let input = try AVCaptureDeviceInput(device: device)
@@ -483,16 +531,19 @@ private final class CaptureWorker: @unchecked Sendable {
             Task {
                 let result: Result<CapturedMedia, Error>
                 do {
+                    var warning: String?
                     if let error = error as NSError?,
                        error.userInfo[AVErrorRecordingSuccessfullyFinishedKey] as? Bool != true {
                         let failure = CaptureError.outputFailed(error, video: recording.video)
                         Self.logger.error("\(failure.diagnosticCode, privacy: .public)")
-                        throw failure
+                        // Some unplugged devices still finalize a readable prefix.
+                        warning = failure.localizedDescription + " Recovered partial media. Review the ending."
                     }
                     let duration = try await Self.recordedDuration(url: url, video: recording.video)
                     result = .success(CapturedMedia(
                         durationMs: duration,
-                        hasSourceTiming: recording.startPTS != nil && !recording.usedUntimedAudio && !recording.wasPaused
+                        hasSourceTiming: recording.startPTS != nil && !recording.usedUntimedAudio && !recording.wasPaused && warning == nil,
+                        warning: warning
                     ))
                 } catch {
                     result = .failure(error)

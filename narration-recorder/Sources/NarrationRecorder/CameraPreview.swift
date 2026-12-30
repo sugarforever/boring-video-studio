@@ -102,7 +102,6 @@ struct CameraPreviewSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var error: String?
     @State private var switching = false
-    @State private var cameras: [AVCaptureDevice] = []
     @State private var loading = false
 
     var body: some View {
@@ -118,8 +117,8 @@ struct CameraPreviewSheet: View {
                 CameraPreview(capture: capture).aspectRatio(16.0 / 9.0, contentMode: .fit)
                 VStack(alignment: .leading, spacing: 12) {
                     Picker("Camera", selection: Binding(get: { capture.cameraID }, set: { selectCamera($0) })) {
-                        ForEach(cameras, id: \.uniqueID) { device in
-                            Text(device.localizedName).tag(device.uniqueID)
+                        ForEach(capture.cameras.ids, id: \.self) { id in
+                            Text(AVCaptureDevice(uniqueID: id)?.localizedName ?? id).tag(id)
                         }
                     }
                     .labelsHidden()
@@ -159,12 +158,7 @@ struct CameraPreviewSheet: View {
         .frame(minWidth: 740, idealWidth: 990, maxWidth: 1200)
         .background(paper)
         .interactiveDismissDisabled(switching || loading)
-        .onAppear {
-            cameras = AVCaptureDevice.DiscoverySession(
-                deviceTypes: [.builtInWideAngleCamera, .external, .continuityCamera, .deskViewCamera],
-                mediaType: .video, position: .unspecified
-            ).devices
-        }
+
     }
 
     private func level(_ name: String, _ amount: Binding<Double>) -> some View {
