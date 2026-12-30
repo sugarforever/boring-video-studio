@@ -28,22 +28,99 @@ def atomic(path, data):
     tmp.replace(path)
 
 
+ANCHOR = re.compile(r'<a\s+(?:id|name)=["\']([^"\']+)["\'][^>]*>\s*(?:</a>)?', re.I)
+INLINE = [(re.compile(r'!\[[^\]]*\]\([^)]*\)'), ''),               # images
+          (re.compile(r'\[([^\]]*)\]\([^)]*\)'), r'\1'),            # links
+          (re.compile(r'`([^`]*)`'), r'\1'),
+          (re.compile(r'(\*\*|__|~~)(.+?)\1'), r'\2'),
+          (re.compile(r'(?<![\w*])\*(?!\s)(.+?)(?<!\s)\*(?!\w)'), r'\1'),
+          (re.compile(r'(?<!\w)_(?!\s)(.+?)(?<!\s)_(?!\w)'), r'\1'),
+          (re.compile(r'</?[A-Za-z][^>]*>'), '')]
+
+
+def markdown_to_plain(markdown):
+    """Return reading text (one paragraph per line) and each line's paragraph anchor."""
+    text = re.sub(r'<!--.*?-->', '', markdown, flags=re.S)
+    text = re.sub(r'\A---\n.*?\n---[ \t]*(\n|\Z)', '', text, flags=re.S)
+    paragraphs, anchors, current, anchor, fence, skip = [], [], [], None, False, False
+
+    def flush():
+        nonlocal current, anchor
+        if current:
+            line = current[0]
+            for part in current[1:]:
+                line += ('' if ord(line[-1]) > 127 and ord(part[0]) > 127 else ' ') + part
+            paragraphs.append(line)
+            anchors.append(anchor)
+            anchor = None
+        current = []
+
+    for raw in text.splitlines():
+        line = raw.strip()
+        if line.startswith(('```', '~~~')):
+            flush()
+            fence = not fence
+            continue
+        heading = re.match(r'#{1,6}\s+(.*)', line)
+        if fence or heading or not line or line.startswith('|') or re.fullmatch(r'([-*_]\s*){3,}', line):
+            flush()
+            if heading:  # headings are structure; to-narration's Open checks are not speech
+                skip = heading[1].strip().lower() == 'open checks'
+            continue
+        if skip:
+            continue
+        found = ANCHOR.search(line)
+        if found:
+            flush()
+            anchor = found[1]
+            line = ANCHOR.sub('', line).strip()
+        if re.match(r'([-*+]|\d+[.)])\s', line):
+            flush()  # one list item per line
+        line = re.sub(r'^(>\s*)+|^([-*+]|\d+[.)])\s+', '', line)
+        for pattern, repl in INLINE:
+            line = pattern.sub(repl, line)
+        line = re.sub(r'\s+', ' ', line).strip()
+        if line:
+            current.append(line)
+    flush()
+    return '\n\n'.join(paragraphs), anchors
+
+
+def read_script(path, fmt='text'):
+    """Read a script; .md files become reading text unless fmt is 'markdown'."""
+    text = Path(path).read_text(encoding='utf-8-sig')
+    if fmt == 'markdown' or Path(path).suffix.lower() not in ('.md', '.markdown'):
+        return text, None
+    return markdown_to_plain(text)
+
+
 class Store:
-    def __init__(self, root, script):
+    def __init__(self, root, script, fmt='text'):
         self.root = Path(root).resolve()
         self.root.mkdir(parents=True, exist_ok=True)
         self.lock = threading.RLock()
         self.manifest = self.root / 'session.json'
         if not self.manifest.exists():
-            text = Path(script).read_text(encoding='utf-8-sig')
+            text, anchors = read_script(script, fmt)
             if not text.strip():
                 raise ValueError('口播稿为空')
             atomic(self.root / 'script.txt', text.encode('utf-8'))
+            self.write_map(anchors)
             self.data = {'version': 1, 'status': 'idle', 'takes': [], 'selected': None}
             self.save()
         else:
             self.data = json.loads(self.manifest.read_text(encoding='utf-8'))
         self.ensure_segments()
+
+    def write_map(self, anchors):
+        """script-map.json lists script.txt paragraphs in order, each with its Markdown anchor."""
+        target = self.root / 'script-map.json'
+        if anchors is None:
+            target.unlink(missing_ok=True)
+            return
+        lines = (self.root / 'script.txt').read_text(encoding='utf-8').split('\n\n')
+        atomic(target, json.dumps([{'anchor': a, 'text': t} for a, t in zip(anchors, lines)],
+                                  ensure_ascii=False, indent=2).encode())
 
     def invalidate(self):
         self.data['status'] = 'idle'
@@ -130,12 +207,13 @@ class Store:
             self.save()
             return {'status': 'ready'}
 
-    def update_script(self, text):
+    def update_script(self, text, anchors=None):
         if not isinstance(text, str) or not text.strip():
             raise ValueError('口播稿为空')
         with self.lock:
             old = (self.root / 'script.txt').read_text(encoding='utf-8')
             if text == old:
+                self.write_map(anchors)
                 return {'changed': False}
             if any(not take['complete'] and not take.get('abandoned') for take in self.data['takes']):
                 raise ValueError('请先完成或恢复未完成的录音，再更新口播稿')
@@ -149,6 +227,7 @@ class Store:
                 {**s, 'archived': True} for s in self.data['segments']]
             self.data['revision'] += 1
             atomic(self.root / 'script.txt', text.encode('utf-8'))
+            self.write_map(anchors)
             self.data.update(status='idle', selected=None)
             self.data.pop('audio', None)
             (self.root / 'handoff.json').unlink(missing_ok=True)
@@ -341,7 +420,7 @@ def make_server(store, port=8765):
                     return self.respond(store.chunk(match[1], int(match[2]), raw))
                 body = json.loads(raw)
                 if path == '/api/script':
-                    return self.respond(store.update_script(body['text']))
+                    return self.respond(store.update_script(body['text'], body.get('anchors')))
                 if path == '/api/segments':
                     return self.respond(store.edit_segments(body['revision'], body['segments']))
                 if path == '/api/segments/select':
@@ -372,7 +451,7 @@ def make_server(store, port=8765):
     return server
 
 
-def reuse_server(session, script=None):
+def reuse_server(session, script=None, fmt='text'):
     """Validate the saved endpoint before reusing it; never replace a live service."""
     endpoint = Path(session) / 'recorder-server.json'
     if not endpoint.exists():
@@ -393,8 +472,9 @@ def reuse_server(session, script=None):
     if state.get('session') != str(Path(session).resolve()):
         raise ValueError('录音服务与会话目录不匹配')
     if script is not None:
+        text, anchors = read_script(script, fmt)
         request = urllib.request.Request(base + '/api/script',
-            data=json.dumps({'text': Path(script).read_text(encoding='utf-8-sig')}).encode(),
+            data=json.dumps({'text': text, 'anchors': anchors}).encode(),
             headers={**headers, 'Content-Type': 'application/json'})
         try:
             with urllib.request.urlopen(request, timeout=2) as response:
@@ -410,16 +490,18 @@ def main():
     parser.add_argument('--script', type=Path, required=True)
     parser.add_argument('--session', type=Path, required=True)
     parser.add_argument('--port', type=int, default=None, help='Reuse saved port, otherwise 8765; 0 chooses an available port')
+    parser.add_argument('--script-format', choices=('text', 'markdown'), default='text',
+                        help='text (default) converts a .md script to reading text; markdown shows it unchanged')
     parser.add_argument('--no-open', action='store_true')
     parser.add_argument('--update-script', action='store_true', help='Update the current draft while preserving each take’s script snapshot')
     args = parser.parse_args()
-    url = reuse_server(args.session, args.script if args.update_script else None)
+    url = reuse_server(args.session, args.script if args.update_script else None, args.script_format)
     if url:
         print(f'Recorder (reused): {url}\nSession: {args.session.resolve()}', flush=True)
         return
-    store = Store(args.session, args.script)
+    store = Store(args.session, args.script, args.script_format)
     if args.update_script:
-        store.update_script(args.script.read_text(encoding='utf-8-sig'))
+        store.update_script(*read_script(args.script, args.script_format))
     port = args.port
     if port is None:
         endpoint = store.root / 'recorder-server.json'

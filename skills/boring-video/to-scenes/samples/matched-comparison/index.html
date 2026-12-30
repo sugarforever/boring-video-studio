@@ -5,6 +5,34 @@
   <title>Preset Sample 02 — Matched Comparison</title>
   <style>
     :root {
+      /* layout scale: references/layout-system.md */
+      --bv-margin-x: 128px;
+      --bv-margin-top: 96px;
+      --bv-margin-bottom: 176px;
+      --bv-col: 102px;
+      --bv-gutter: 40px;
+      --bv-space-1: 4px;
+      --bv-space-2: 8px;
+      --bv-space-3: 12px;
+      --bv-space-4: 16px;
+      --bv-space-5: 24px;
+      --bv-space-6: 32px;
+      --bv-space-7: 40px;
+      --bv-space-8: 48px;
+      --bv-space-9: 64px;
+      --bv-space-10: 96px;
+      --bv-space-11: 128px;
+      --bv-fs-label: 24px;
+      --bv-fs-body-sm: 28px;
+      --bv-fs-body: 32px;
+      --bv-fs-title-sm: 40px;
+      --bv-fs-title: 48px;
+      --bv-fs-headline: 64px;
+      --bv-fs-headline-lg: 80px;
+      --bv-fs-display: 96px;
+      --bv-fs-display-lg: 128px;
+      --bv-fs-display-xl: 160px;
+      --bv-fs-mega: 240px;
       --bg: #f4f6f9;
       --panel-a: #ffffff;
       --panel-b: #f0fdf4;
@@ -31,37 +59,37 @@
     .page {
       width: 100%;
       height: 100%;
-      padding: 72px 88px 132px;
+      padding: var(--bv-margin-top) var(--bv-margin-x) var(--bv-margin-bottom);
       display: flex;
       flex-direction: column;
-      gap: 26px;
+      gap: var(--bv-space-5);
     }
     .topbar {
       display: flex;
       justify-content: space-between;
       align-items: center;
       font-family: var(--font-mono);
-      font-size: 22px;
+      font-size: var(--bv-fs-label);
       font-weight: 700;
       letter-spacing: 0.06em;
       color: var(--muted);
       animation: fadeUp 0.4s ease-out 0s both;
     }
-    .badges { display: flex; gap: 14px; }
+    .badges { display: flex; gap: var(--bv-space-4); }
     .badge {
-      padding: 8px 18px;
+      padding: var(--bv-space-2) var(--bv-space-4);
       border: 2px solid var(--border);
       border-radius: 999px;
       background: #fff;
       color: var(--ink);
-      font-size: 20px;
+      font-size: var(--bv-fs-label);
     }
     .badge-mode { background: #dbeafe; border-color: var(--delta-accent); color: var(--delta-accent); }
     h1 {
       margin: 0;
       font-family: var(--font-display);
       color: var(--ink);
-      font-size: 56px;
+      font-size: var(--bv-fs-title);
       line-height: 1.15;
       letter-spacing: -0.02em;
       animation: fadeUp 0.45s ease-out 0.1s both;
@@ -70,7 +98,7 @@
       flex: 1;
       display: grid;
       grid-template-columns: 1fr 1fr;
-      gap: 48px;
+      gap: var(--bv-gutter);
       align-items: stretch;
     }
     .panel {
@@ -78,8 +106,8 @@
       flex-direction: column;
       border: 3px solid var(--border);
       border-radius: 22px;
-      padding: 32px 36px;
-      gap: 20px;
+      padding: var(--bv-space-6) var(--bv-space-6);
+      gap: var(--bv-space-5);
       box-shadow: 0 12px 30px rgba(17, 24, 39, 0.07);
     }
     .panel-before {
@@ -96,14 +124,14 @@
       justify-content: space-between;
       align-items: center;
       border-bottom: 2px solid #e5e7eb;
-      padding-bottom: 18px;
+      padding-bottom: var(--bv-space-4);
     }
-    .panel-title { font-size: 36px; font-weight: 800; margin: 0; }
+    .panel-title { font-size: var(--bv-fs-body); font-weight: 800; margin: 0; }
     .pill {
-      padding: 6px 16px;
+      padding: var(--bv-space-2) var(--bv-space-4);
       border-radius: 999px;
       font-family: var(--font-mono);
-      font-size: 20px;
+      font-size: var(--bv-fs-label);
       font-weight: 700;
     }
     .pill-before { background: var(--before-soft); color: var(--before-accent); }
@@ -111,29 +139,29 @@
     .rows {
       display: flex;
       flex-direction: column;
-      gap: 18px;
+      gap: var(--bv-space-4);
       flex: 1;
     }
     .row {
       height: 126px;
-      padding: 20px 24px;
+      padding: var(--bv-space-5) var(--bv-space-5);
       border-radius: 16px;
       border: 2px solid #e5e7eb;
       background: rgba(255, 255, 255, 0.85);
       display: flex;
       flex-direction: column;
       justify-content: center;
-      gap: 8px;
+      gap: var(--bv-space-2);
     }
     .row-label {
       font-family: var(--font-mono);
-      font-size: 20px;
+      font-size: var(--bv-fs-label);
       font-weight: 700;
       color: var(--muted);
       text-transform: uppercase;
     }
     .row-value {
-      font-size: 32px;
+      font-size: var(--bv-fs-body);
       font-weight: 700;
       color: var(--ink);
     }
@@ -144,11 +172,11 @@
       animation: emphasizeAfter 0.4s ease-out 3.2s forwards;
     }
     .summary-bar {
-      padding: 20px 28px;
+      padding: var(--bv-space-5) var(--bv-space-6);
       border-radius: 16px;
       background: #111827;
       color: #ffffff;
-      font-size: 28px;
+      font-size: var(--bv-fs-body-sm);
       font-weight: 700;
       display: flex;
       justify-content: space-between;
@@ -157,8 +185,8 @@
     }
     .summary-tag {
       font-family: var(--font-mono);
-      font-size: 20px;
-      padding: 6px 14px;
+      font-size: var(--bv-fs-label);
+      padding: var(--bv-space-2) var(--bv-space-4);
       border-radius: 8px;
       background: #1d4ed8;
       color: #fff;

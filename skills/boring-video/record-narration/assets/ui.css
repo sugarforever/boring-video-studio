@@ -193,6 +193,8 @@ body[data-camera-behind="true"][data-reading-focus="false"] .para { background: 
 .device-pair { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .device-select { width: clamp(140px, 15vw, 210px); }
 .capture-aspect { width: 78px; }
+.capture-resolution { width: 122px; }
+.camera-actual { font-variant-numeric: tabular-nums; white-space: nowrap; }
 .camera-enable, .camera-layer { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; cursor: pointer; }
 .capture-tools input[type="checkbox"] { accent-color: var(--ink); }
 .capture-tools .icon-btn { width: 36px; height: 36px; border-radius: 8px; }

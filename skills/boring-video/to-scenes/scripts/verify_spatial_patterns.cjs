@@ -196,10 +196,12 @@ const { chromium } = require(process.argv[2] || "playwright");
         const active = [...host.querySelectorAll("rect")].find(
           (n) => n.getAttribute("fill") !== "none",
         );
-        const arrow = [...host.querySelectorAll("path")].find((n) =>
-          /^M640 /.test(n.getAttribute("d")),
+        // The connector starts at the active row's right edge.
+        const rowEnd = +active.getAttribute("x") + +active.getAttribute("width");
+        const arrow = [...host.querySelectorAll("path")].find(
+          (n) => +n.getAttribute("d").match(/^M([\d.]+) /)?.[1] === rowEnd,
         );
-        const anchor = +arrow.getAttribute("d").match(/^M640 ([\d.]+)/)[1];
+        const anchor = +arrow.getAttribute("d").match(/^M[\d.]+ ([\d.]+)/)[1];
         if (
           anchor !==
           +active.getAttribute("y") + +active.getAttribute("height") / 2

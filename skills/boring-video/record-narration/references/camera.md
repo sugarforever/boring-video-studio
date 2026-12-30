@@ -4,7 +4,9 @@
 
 For preview-only requests, reuse the known session and script. If a new session has no supplied script, create a short UTF-8 framing placeholder rather than requesting narration content; replace it with the intended draft before recording.
 
-Have the user enable “摄像头” and select a device in the bottom toolbar. After camera permission is granted, a video-only preview appears without recording or microphone capture. Device selection is available while idle.
+Have the user enable “摄像头” and select a device in the bottom toolbar. After camera permission is granted, a video-only preview appears without recording or microphone capture. Device selection is available while idle. The device lists refresh when devices connect or disconnect, so an iPhone used as a Continuity Camera (and its microphone) appears without reloading; Desk View is a separate entry.
+
+Recording uses the selected camera's highest resolution by default. The resolution menu lists the smaller sizes that camera supports; the toolbar shows the size and frame rate actually delivered. The choice is saved locally, and a camera that cannot reach it records at its own maximum. Higher sizes take proportionally more disk space: about 0.7 GB for 12 minutes at 1080p, stored twice (chunks and the assembled take).
 
 The default “靠近镜头” view keeps roughly three lines near the top-center lens position. Adjust “栏宽” to reduce horizontal eye movement, or turn this view off for the full script. Font and scrolling controls apply to both views.
 

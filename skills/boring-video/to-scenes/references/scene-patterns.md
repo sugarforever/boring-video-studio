@@ -81,8 +81,13 @@ For terminal, code, JSON, XML, or editor layouts, read
 ## Maintain
 
 Edit selection rules, example inputs and display budgets in `catalog.json`,
-theme tokens in `themes.js`, and heading-led geometry in `layouts/*.html`.
-Spatial geometry and structural validation live in `spatial-patterns.js`.
+theme tokens and `SceneScale` in `themes.js`, and heading-led geometry in
+`layouts/*.html`, whose sizes come only from the
+[layout system](layout-system.md)'s `--bv-*` variables. Spatial geometry and
+structural validation live in `spatial-patterns.js`; it draws at `WORLD_SCALE`,
+so its type snaps to the scale on screen and its x positions come from
+`COL(k)` and `SPAN(n)`. `node scripts/verify_layout_scale.cjs` checks layouts
+and the preset `samples/`.
 Update the relevant checks to cover changed behavior. Run
 `python3 scripts/build_scene_catalog.py` from `to-scenes`; `--check` detects
 stale generated catalog and layout bundles.

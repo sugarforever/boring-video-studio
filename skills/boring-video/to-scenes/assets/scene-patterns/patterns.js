@@ -129,14 +129,14 @@
     const theme=options.theme||'blockframe',mode=options.mode||'light';
     const p={...record.example,...props,data:{...record.example.data,...props.data}};
     const t=SceneThemes.resolve(SceneThemes.keys[theme],mode);
-    host.className='scene theme-'+theme;host.dataset.pattern=id;host.dataset.mode=mode;
+    host.className='scene theme-'+theme;for(const[k,v]of Object.entries(SceneScale.vars()))host.style.setProperty(k,v);host.dataset.pattern=id;host.dataset.mode=mode;
     Object.assign(host.style,{backgroundColor:t.bg,color:t.ink,fontFamily:t.fb});
     let revealed,copySlots={};
     const draw=show=>{
       host.replaceChildren();
       const bg=document.createElement('div');bg.className='scene-backdrop';bg.style.backgroundImage=t.deco;host.append(bg);
       const dots=document.createElement('div');dots.className='scene-dots';Object.assign(dots.style,{backgroundImage:t.dots,backgroundSize:'28px 28px'});host.append(dots);
-      const grid=document.createElement('div');grid.className='scene-grid';grid.style.backgroundImage=`repeating-linear-gradient(90deg, ${t.grid} 0 1px, transparent 1px 138.666px)`;host.append(grid);
+      const grid=document.createElement('div');grid.className='scene-grid';grid.style.backgroundImage=`repeating-linear-gradient(90deg, ${t.grid} 0 1px, transparent 1px 142px)`;host.append(grid);
       host.append(expand(SCENE_LAYOUTS[id],{t,d:dataFor(id,p,t,show)}));
       const root=host.querySelector('[data-scene]');
       for(const slot of root.querySelectorAll('[data-media]')){
