@@ -43,6 +43,14 @@ final class MediaCapture: NSObject, ObservableObject {
     @Published var interruption: String?
     var cameraID: String { cameras.selected }
 
+    func deviceName(_ id: String, among inputs: InputChoice) -> String {
+        guard let device = AVCaptureDevice(uniqueID: id) else { return "Unavailable" }
+        let name = device.localizedName
+        let duplicates = inputs.ids.contains { $0 != id && AVCaptureDevice(uniqueID: $0)?.localizedName == name }
+        if device.deviceType == .deskViewCamera { return "\(name) · Desk View" }
+        return duplicates ? "\(name) · \(id.suffix(6))" : name
+    }
+
     override init() {
         super.init()
         for discovery in [videoDevices, audioDevices] {
@@ -62,7 +70,7 @@ final class MediaCapture: NSObject, ObservableObject {
         let video = videoDevices.devices.filter(\.isConnected).map(\.uniqueID)
         let audio = audioDevices.devices.filter(\.isConnected).map(\.uniqueID)
         let lostCamera = (previewing || wantsPreview) && (cameraID == disconnected || !video.contains(cameraID))
-        let lostMic = recordingID != nil && (microphones.selected == disconnected || !audio.contains(microphones.selected))
+        let lostMic = recordingID != nil && !microphones.selected.isEmpty && (microphones.selected == disconnected || !audio.contains(microphones.selected))
         if lostCamera || lostMic {
             interruption = (lostCamera ? "Camera" : "Microphone") + " disconnected."
                 + (recordingID == nil ? " Turn the camera on again to resume preview." : " Recording interrupted. Review the saved media.")
@@ -158,13 +166,17 @@ final class MediaCapture: NSObject, ObservableObject {
             try await authorize(.audio)
             try Task.checkCancellation()
             guard !stopRequested else { throw CancellationError() }
+            if microphones.selected.isEmpty {
+                refreshInputs()
+                guard !microphones.selected.isEmpty else { throw CaptureError.unavailable("Microphone") }
+            }
             let started = try await worker.start(id: id, video: video, microphoneID: microphones.selected, url: url) { [weak self] result, restoringPreview in
                 Task { @MainActor in
                     self?.receivedFinish(id: id, result: result, restoringPreview: restoringPreview)
                 }
             }
             audio = started.audio
-            if video { negotiated = started.active }
+            if video { stats.label = ""; negotiated = started.active }
             if video, effects.enabled, !started.canRender { frames.failed = true }
         } catch {
             recordingID = nil
@@ -237,7 +249,13 @@ final class MediaCapture: NSObject, ObservableObject {
         capturingVideo = false
         wantsPreview = wantsPreview && restoringPreview
         previewing = wantsPreview
-        if previewing { frames.update(effects, photo: photo) }
+        if previewing {
+            frames.update(effects, photo: photo)
+            Task {
+                let active = try? await worker.previewSize()
+                if previewing, recordingID == nil, let active { negotiated = active }
+            }
+        }
         refreshInputs()
         if case let .success(media) = result, let warning = media.warning { interruption = warning }
         onFinish?(result)
@@ -315,6 +333,10 @@ private final class CaptureWorker: @unchecked Sendable {
         let active: String
     }
 
+    func previewSize() async throws -> String {
+        try await onQueue { $0.activeSize }
+    }
+
     func enablePreview(id: String?, preference: String) async throws -> PreviewStatus {
         try await onQueue { worker in
             guard worker.recording == nil else { throw CaptureError.busy }
@@ -324,8 +346,7 @@ private final class CaptureWorker: @unchecked Sendable {
             let previous = worker.preferredCameraID
             worker.preferredCameraID = id ?? AVCaptureDevice.default(for: .video)?.uniqueID
             do {
-                try worker.configure(video: true, audio: false, output: nil)
-                try worker.startSession()
+                try worker.connect(video: true, output: nil)
                 worker.wantsPreview = true
                 return PreviewStatus(id: worker.camera?.device.uniqueID ?? "",
                                      canRender: worker.videoOutput?.connection(with: .video)?.isActive == true,
@@ -362,7 +383,7 @@ private final class CaptureWorker: @unchecked Sendable {
                 throw CaptureError.invalidDestination
             }
 
-            worker.preferredMicrophoneID = microphoneID.isEmpty ? AVCaptureDevice.default(for: .audio)?.uniqueID : microphoneID
+            worker.preferredMicrophoneID = microphoneID
             let fileOutput: AVCaptureFileOutput
             if video {
                 fileOutput = AVCaptureMovieFileOutput()
@@ -391,17 +412,15 @@ private final class CaptureWorker: @unchecked Sendable {
                 return time.isNumeric && time >= .zero ? time : nil
             }
             do {
-                try worker.configure(video: video, audio: true, output: fileOutput, speech: tap)
                 // Audio delivery for follow-along is optional. Keep the primary file output
                 // usable even on devices that cannot run both outputs together.
                 do {
-                    try worker.startSession()
+                    try worker.connect(video: video, output: fileOutput, speech: tap)
                     guard fileOutput.connection(with: .audio)?.isActive == true else {
                         throw CaptureError.unavailable("Microphone connection")
                     }
                 } catch where worker.promptOutput != nil {
-                    try worker.configure(video: video, audio: true, output: fileOutput)
-                    try worker.startSession()
+                    try worker.connect(video: video, output: fileOutput)
                 }
                 guard fileOutput.connection(with: .audio)?.isActive == true else {
                     throw CaptureError.unavailable("Microphone connection")
@@ -461,8 +480,33 @@ private final class CaptureWorker: @unchecked Sendable {
         }
     }
 
+    // Some combinations only fail after committing the graph. Retry before
+    // opening the file, never switch the camera or change a running take.
+    private func connect(video: Bool, output: AVCaptureFileOutput?, speech: PromptAudioTap? = nil) throws {
+        var index = 0
+        while true {
+            do {
+                try configure(video: video, audio: output != nil, output: output, speech: speech, sizeIndex: index)
+                try startSession()
+                if video, let output, output.connection(with: .video)?.isActive != true {
+                    throw CaptureError.unavailable("Camera connection")
+                }
+                return
+            } catch {
+                guard video, camera?.device.isConnected == true,
+                      index + 1 < VideoSize.ranked(sizes, preference: preference).count else { throw error }
+                switch error {
+                case CaptureError.sessionFailed, CaptureError.unavailable("Camera connection"),
+                     CaptureError.unavailable("Recording output"):
+                    index += 1
+                default: throw error
+                }
+            }
+        }
+    }
+
     private func configure(
-        video: Bool, audio: Bool, output newOutput: AVCaptureFileOutput?, speech: PromptAudioTap? = nil
+        video: Bool, audio: Bool, output newOutput: AVCaptureFileOutput?, speech: PromptAudioTap? = nil, sizeIndex: Int = 0
     ) throws {
         session.beginConfiguration()
         defer { session.commitConfiguration() }
@@ -480,7 +524,7 @@ private final class CaptureWorker: @unchecked Sendable {
             promptOutput.setSampleBufferDelegate(nil, queue: nil)
             session.removeOutput(promptOutput)
             self.promptOutput = nil
-            promptTap?.finish()
+            if promptTap !== speech { promptTap?.finish() }
             promptTap = nil
         }
         if !audio, let microphone {
@@ -497,6 +541,17 @@ private final class CaptureWorker: @unchecked Sendable {
             preferredCameraID = camera?.device.uniqueID
         }
         if audio, microphone == nil { microphone = try addInput(.audio, name: "Microphone") }
+        if video, let device = camera?.device {
+            let formats = device.formats.filter { !$0.videoSupportedFrameRateRanges.isEmpty }
+            sizes = VideoSize.ranked(formats.map(\.videoSize)).filter(supportsH264)
+            guard let size = VideoSize.ranked(sizes, preference: preference).dropFirst(sizeIndex).first,
+                  let format = formats.first(where: { $0.videoSize == size }) else {
+                throw CaptureError.unavailable("Compatible video format")
+            }
+            try device.lockForConfiguration()
+            defer { device.unlockForConfiguration() }
+            device.activeFormat = format
+        }
         if let newOutput {
             guard session.canAddOutput(newOutput) else { throw CaptureError.unavailable("Recording output") }
             session.addOutput(newOutput)
@@ -512,16 +567,7 @@ private final class CaptureWorker: @unchecked Sendable {
                 promptTap = speech
             }
         }
-        if video, let device = camera?.device {
-            let formats = device.formats.filter { !$0.videoSupportedFrameRateRanges.isEmpty }
-            sizes = VideoSize.ranked(formats.map(\.videoSize)).filter(supportsH264)
-            try device.lockForConfiguration()
-            defer { device.unlockForConfiguration() }
-            guard let size = VideoSize.ranked(sizes, preference: preference).first,
-                  let format = formats.first(where: { $0.videoSize == size }) else {
-                throw CaptureError.unavailable("Compatible video format")
-            }
-            device.activeFormat = format
+        if video {
             // Install preview last so file recording and the microphone have priority.
             let frames = AVCaptureVideoDataOutput()
             frames.alwaysDiscardsLateVideoFrames = true
@@ -560,8 +606,7 @@ private final class CaptureWorker: @unchecked Sendable {
     private func restorePreview() -> Bool {
         if wantsPreview {
             do {
-                try configure(video: true, audio: false, output: nil)
-                try startSession()
+                try connect(video: true, output: nil)
                 return true
             } catch {
                 wantsPreview = false

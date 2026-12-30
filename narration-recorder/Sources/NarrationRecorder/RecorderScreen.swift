@@ -52,7 +52,8 @@ struct RecorderScreen: View {
                 }
             }
             Divider().overlay(grid)
-            if let error = model.alertText ?? capture.interruption {
+            let error = [capture.interruption, model.alertText].compactMap { $0 }.joined(separator: " ")
+            if !error.isEmpty {
                 Label(error, systemImage: "exclamationmark.circle")
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(signal)
@@ -70,6 +71,9 @@ struct RecorderScreen: View {
         .task(id: model.draft) {
             try? await Task.sleep(for: .milliseconds(350))
             if !Task.isCancelled { model.prewarmSpeech() }
+        }
+        .onChange(of: capture.previewing) { _, enabled in
+            if !enabled { model.showLargePreview = false }
         }
         .onChange(of: model.takes.count) { old, new in
             if new > old { hideTakes = false }
@@ -122,7 +126,7 @@ struct RecorderScreen: View {
                     Menu {
                         Picker("Microphone", selection: $capture.microphones.selected) {
                             ForEach(capture.microphones.ids, id: \.self) { id in
-                                Text(AVCaptureDevice(uniqueID: id)?.localizedName ?? id).tag(id)
+                                Text(capture.deviceName(id, among: capture.microphones)).tag(id)
                             }
                         }
                     } label: { Image(systemName: "mic") }

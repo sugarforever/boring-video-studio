@@ -52,6 +52,8 @@ final class CameraTap: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, @
             self.renderer = nil
             self.deliver = deliver
             self.nextFrame = 0
+            self.sampleStart = nil
+            self.count = 0
             guard effects.enabled else { return }
             do { self.renderer = try CameraRenderer(effects, photo: photo) }
             catch { Task { @MainActor in deliver(nil) } }
@@ -150,7 +152,7 @@ struct CameraPreviewSheet: View {
                 VStack(alignment: .leading, spacing: 12) {
                     Picker("Camera", selection: Binding(get: { capture.cameraID }, set: { selectCamera($0) })) {
                         ForEach(capture.cameras.ids, id: \.self) { id in
-                            Text(AVCaptureDevice(uniqueID: id)?.localizedName ?? id).tag(id)
+                            Text(capture.deviceName(id, among: capture.cameras)).tag(id)
                         }
                     }
                     .labelsHidden()
@@ -200,7 +202,6 @@ struct CameraPreviewSheet: View {
         .frame(minWidth: 740, idealWidth: 990, maxWidth: 1200)
         .background(paper)
         .interactiveDismissDisabled(switching || loading)
-
     }
 
     private func level(_ name: String, _ amount: Binding<Double>) -> some View {
