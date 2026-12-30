@@ -241,7 +241,13 @@ final class RecorderModel: ObservableObject {
     func openRequest(_ url: URL) {
         do {
             let opened = try SessionStore(requestURL: url)
-            if store?.id == opened.id, store?.directory == opened.directory { return }
+            if store?.id == opened.id, store?.directory == opened.directory {
+                let current = try opened.state()
+                if current.phase == .opening {
+                    try opened.setPhase(current.takes.isEmpty ? .readyToRecord : .review)
+                }
+                return
+            }
             if busy || previewBusy {
                 try opened.setPhase(.busy)
                 return
@@ -630,15 +636,20 @@ final class RecorderModel: ObservableObject {
     private func resumePendingEdits(in pending: SessionStore, retry: String? = nil) {
         do {
             for id in try pending.pendingEditIDs() where retry == nil || id == retry {
-                guard !editingTakeIDs.contains(id), let (job, lease) = try pending.resumeEdit(id: id) else { continue }
-                let original = try pending.finalizeOriginal(job)
-                let journal = SegmentJournal(directory: original.deletingLastPathComponent(),
-                                             cues: PromptProgress(script: job.script).cues)
-                let take = ActiveTake(id: id, store: pending, mode: job.mode, script: job.script,
-                                      temporary: original, final: original, journal: journal)
-                failedEditIDs.remove(id)
-                editingTakeIDs.insert(id)
-                prepareEdit(for: take, job: job, lease: lease, recovering: true)
+                do {
+                    guard !editingTakeIDs.contains(id), let (job, lease) = try pending.resumeEdit(id: id) else { continue }
+                    let original = try pending.finalizeOriginal(job)
+                    let journal = SegmentJournal(directory: original.deletingLastPathComponent(),
+                                                 cues: PromptProgress(script: job.script).cues)
+                    let take = ActiveTake(id: id, store: pending, mode: job.mode, script: job.script,
+                                          temporary: original, final: original, journal: journal)
+                    failedEditIDs.remove(id)
+                    editingTakeIDs.insert(id)
+                    prepareEdit(for: take, job: job, lease: lease, recovering: true)
+                } catch {
+                    failedEditIDs.insert(id)
+                    report(error)
+                }
             }
             forgetCompletedRequest(pending)
         } catch { report(error) }

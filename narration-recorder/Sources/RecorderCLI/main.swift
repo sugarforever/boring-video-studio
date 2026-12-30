@@ -179,8 +179,8 @@ private func respond(to invocation: Invocation) throws -> Receipt {
         throw UsageError("Missing recording ID.")
     }
     if (invocation.command == .open || invocation.command == .record) && !invocation.prepareOnly {
-        let state = try store.state()
-        if state.phase != .submitted && state.phase != .cancelled {
+        let phase = try store.prepareForLaunch()
+        if phase != .submitted && phase != .cancelled {
             do {
                 try launch(store, app: invocation.app)
             } catch {

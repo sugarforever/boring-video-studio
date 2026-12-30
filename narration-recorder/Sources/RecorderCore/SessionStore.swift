@@ -80,9 +80,9 @@ public struct HandoffManifest: Codable, Sendable {
         public let durationMs: Int
         public let originalMedia: String?
         public let editTimeline: String?
-        public let timedTranscript: String?
-        public let timedTranscriptClock: String?
-        public let playbackTranscript: String?
+        public fileprivate(set) var timedTranscript: String?
+        public fileprivate(set) var timedTranscriptClock: String?
+        public fileprivate(set) var playbackTranscript: String?
         public let repairID: UUID?
         public let repairReport: String?
         public let repairOfEdited: Bool?
@@ -94,7 +94,7 @@ public struct HandoffManifest: Codable, Sendable {
     public let sourceRevision: Int
     public let layout: String
     public let submittedAt: String
-    public let selections: [Selection]
+    public fileprivate(set) var selections: [Selection]
 }
 
 public struct SessionStore: Sendable {
@@ -161,6 +161,20 @@ public struct SessionStore: Sendable {
 
     public func state() throws -> SessionState {
         try Self.locked(in: directory) { try currentState() }
+    }
+
+    /// Clear only the previous launch's terminal state, under the session lock.
+    public func prepareForLaunch() throws -> SessionPhase {
+        try Self.locked(in: directory) {
+            var state = try currentState()
+            if state.phase == .busy || state.phase == .failed {
+                state.phase = .opening
+                state.failure = nil
+                state.manifestPath = nil
+                try save(state)
+            }
+            return state.phase
+        }
     }
 
     public func setPhase(_ phase: SessionPhase, failure: String? = nil) throws {
@@ -466,7 +480,8 @@ public struct SessionStore: Sendable {
         }
         let analysis = edited?.selectedAnalysis ?? .live
         let transcript = folder.appendingPathComponent(analysis.transcriptName)
-        let hasTranscript = edited != nil && (try? Self.requireNonemptyFile(at: transcript)) != nil
+        let hasTranscript = edited != nil && (try? Self.requireNonemptyFile(at: transcript)) != nil &&
+            (try? Self.decode(SegmentTimeline.self, at: folder.appendingPathComponent(analysis.timelineName)))?.timingVerified == true
         let hasCaptions = edited?.hasPlaybackTranscript == true &&
             (try? Self.requireNonemptyFile(at: folder.appendingPathComponent("playback-transcript.jsonl"))) != nil
         var repairPath: String?
@@ -548,14 +563,31 @@ public struct SessionStore: Sendable {
 
     private func readHandoff(path: String, takes: [RecordingTake]) throws -> (manifest: HandoffManifest, url: URL) {
         let url = try manifestURL(path: path)
-        let manifest = try Self.decode(HandoffManifest.self, at: url)
+        var manifest = try Self.decode(HandoffManifest.self, at: url)
+        let mismatch = RecorderError.invalidTake("The handoff manifest does not match a finalized take.")
         guard manifest.schemaVersion == 1, manifest.recordingId == id,
               manifest.handoffId + ".json" == path, manifest.layout == "whole",
-              let take = takes.first(where: { $0.id == manifest.selections.first?.takeId }),
-              let item = manifest.selections.first,
-              manifest.selections == [try selection(for: take, useEdited: item.repairOfEdited ?? (item.originalMedia != nil),
-                                                     repairID: item.repairID)]
-        else { throw RecorderError.invalidTake("The handoff manifest does not match a finalized take.") }
+              manifest.selections.count == 1, var item = manifest.selections.first,
+              let take = takes.first(where: { $0.id == item.takeId }) else { throw mismatch }
+        let edited = item.repairOfEdited ?? (item.originalMedia != nil)
+        let expected = try selection(for: take, useEdited: edited, repairID: item.repairID)
+        // Keep the published manifest immutable. Omit unavailable optional files from
+        // the receipt only after validating their paths against the selected edit.
+        if edited, let edit = try loadEditedTake(id: take.id) {
+            let prefix = "takes/\(take.id)/"
+            if expected.timedTranscript == nil,
+               item.timedTranscript == prefix + edit.selectedAnalysis.transcriptName,
+               item.timedTranscriptClock == "original" {
+                item.timedTranscript = nil
+                item.timedTranscriptClock = nil
+            }
+            if expected.playbackTranscript == nil, edit.hasPlaybackTranscript == true,
+               item.playbackTranscript == prefix + "playback-transcript.jsonl" {
+                item.playbackTranscript = nil
+            }
+        }
+        guard item == expected else { throw mismatch }
+        manifest.selections = [item]
         return (manifest, url)
     }
 

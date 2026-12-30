@@ -122,9 +122,9 @@ struct ParagraphReview: View {
                     let duration = try await EditedMedia.export(original: original, output: output, mode: mode,
                         timeline: revision, camera: mode == .video ? try CameraEffects.load(in: source) : nil)
                     try JSONEncoder().encode(revision).write(to: destination.appendingPathComponent("timeline.json"))
-                    if let data = try? Data(contentsOf: source.appendingPathComponent(analysis.transcriptName)),
+                    if revision.timingVerified, let data = try? Data(contentsOf: source.appendingPathComponent(analysis.transcriptName)),
                        let captions = try? revision.playbackTranscript(from: data, durationMs: duration), !captions.isEmpty {
-                        try captions.write(to: destination.appendingPathComponent("captions.jsonl"))
+                        try? captions.write(to: destination.appendingPathComponent("captions.jsonl"), options: .atomic)
                     }
                     return output
                 }.value
