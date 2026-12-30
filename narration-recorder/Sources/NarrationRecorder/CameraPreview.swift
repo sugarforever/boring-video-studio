@@ -97,10 +97,13 @@ struct VideoReadout: View {
 }
 
 struct CameraPreview: View {
+    @AppStorage("mirrorPreview") private var mirror = true
+    var fill = false
     @ObservedObject var capture: MediaCapture
     @ObservedObject private var frames: CameraFrames
 
-    init(capture: MediaCapture) {
+    init(capture: MediaCapture, fill: Bool = false) {
+        self.fill = fill
         self.capture = capture
         frames = capture.frames
     }
@@ -112,12 +115,14 @@ struct CameraPreview: View {
                 if frames.failed || !capture.supportsEffects {
                     Text("Effects preview unavailable").foregroundStyle(.white)
                 } else if let image = frames.image {
-                    Image(decorative: image, scale: 1).resizable().scaledToFit()
+                    Image(decorative: image, scale: 1).resizable().aspectRatio(contentMode: fill ? .fill : .fit)
+                        .scaleEffect(x: mirror ? -1 : 1, y: 1)
                 } else {
                     ProgressView().controlSize(.small)
                 }
             } else {
-                PreviewLayer(session: capture.session)
+                PreviewLayer(session: capture.session, fill: fill)
+                    .scaleEffect(x: mirror ? -1 : 1, y: 1)
             }
         }
         .accessibilityLabel("Live camera preview")
@@ -236,5 +241,53 @@ struct CameraPreviewSheet: View {
                 capture.setPhoto(photo)
             } catch { self.error = error.localizedDescription }
         }
+    }
+}
+
+struct FloatingPreview: View {
+    @ObservedObject var capture: MediaCapture
+    let ratio: Double
+    @AppStorage("previewX") private var x = 1.0
+    @AppStorage("previewY") private var y = 1.0
+    @GestureState private var translation = CGSize.zero
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        GeometryReader { proxy in
+            let layout = PreviewPlacement(in: proxy.size, ratio: ratio)
+            let travel = layout.travel
+            Color.black
+                .frame(width: layout.size.width, height: layout.size.height)
+                .overlay { CameraPreview(capture: capture, fill: true) }
+                .clipShape(RoundedRectangle(cornerRadius: 10))
+                .contentShape(Rectangle())
+                .focusable()
+                .focused($focused)
+                .onTapGesture { focused = true }
+                .gesture(DragGesture(coordinateSpace: .global)
+                    .updating($translation) { value, state, _ in state = value.translation }
+                    .onEnded { value in
+                        focused = true
+                        move(value.translation, travel)
+                    })
+                .onMoveCommand { direction in
+                    switch direction {
+                    case .left: move(CGSize(width: -4, height: 0), travel)
+                    case .right: move(CGSize(width: 4, height: 0), travel)
+                    case .up: move(CGSize(width: 0, height: -4), travel)
+                    case .down: move(CGSize(width: 0, height: 4), travel)
+                    default: break
+                    }
+                }
+                .offset(x: PreviewPlacement.moved(x, by: translation.width, within: travel.width) * travel.width,
+                        y: PreviewPlacement.moved(y, by: translation.height, within: travel.height) * travel.height)
+                .accessibilityLabel("Move camera preview")
+                .help("Drag or focus and use the arrow keys")
+        }
+    }
+
+    private func move(_ delta: CGSize, _ travel: CGSize) {
+        x = PreviewPlacement.moved(x, by: delta.width, within: travel.width)
+        y = PreviewPlacement.moved(y, by: delta.height, within: travel.height)
     }
 }

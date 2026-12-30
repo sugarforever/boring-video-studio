@@ -326,6 +326,7 @@ final class RecorderModel: ObservableObject {
         defer { previewBusy = false }
         do {
             try await capture.preparePreview()
+            if !draft.isEmpty { editingScript = false }
             alertText = nil
         } catch { report(error) }
     }
