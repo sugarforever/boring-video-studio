@@ -39,9 +39,12 @@ final class CameraFrames: ObservableObject {
 /// All mutable renderer state lives on a late-frame-dropping queue. Never wait for
 /// segmentation from the audio, file recorder or user interface queues.
 final class CameraTap: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, @unchecked Sendable {
+    let stats = CameraStats()
     let queue = DispatchQueue(label: "NarrationRecorder.cameraPreview", qos: .userInitiated)
     private var renderer: CameraRenderer?
     private var deliver: (@MainActor @Sendable (CGImage?) -> Void)?
+    private var sampleStart: Double?
+    private var count = 0
     private var nextFrame = 0.0
 
     func update(_ effects: CameraEffects, photo: Data?, deliver: @escaping @MainActor @Sendable (CGImage?) -> Void) {
@@ -56,6 +59,17 @@ final class CameraTap: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, @
     }
 
     func captureOutput(_ output: AVCaptureOutput, didOutput sample: CMSampleBuffer, from connection: AVCaptureConnection) {
+        let pts = sample.presentationTimeStamp.seconds
+        if let first = sampleStart, pts > first {
+            count += 1
+            if pts - first >= 1, let dimensions = sample.formatDescription?.dimensions {
+                let fps = Double(count) / (pts - first)
+                let label = String(format: "%d×%d · %.1f fps", dimensions.width, dimensions.height, fps)
+                Task { @MainActor in self.stats.label = label }
+                sampleStart = pts
+                count = 0
+            }
+        } else { sampleStart = pts; count = 0 }
         let start = CACurrentMediaTime()
         guard let renderer, let deliver, start >= nextFrame, let buffer = sample.imageBuffer else { return }
         let result = autoreleasepool { () -> CGImage? in
@@ -66,6 +80,19 @@ final class CameraTap: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, @
         nextFrame = start + max(1.0 / 24, (CACurrentMediaTime() - start) * 1.35)
         if result == nil { self.renderer = nil }
         Task { @MainActor in deliver(result) }
+    }
+}
+
+@MainActor final class CameraStats: ObservableObject {
+    @Published var label = ""
+    nonisolated init() {}
+}
+
+struct VideoReadout: View {
+    @ObservedObject var stats: CameraStats
+    let fallback: String
+    var body: some View {
+        Text(stats.label.isEmpty ? fallback : stats.label).font(.caption.monospacedDigit())
     }
 }
 
@@ -123,6 +150,16 @@ struct CameraPreviewSheet: View {
                     }
                     .labelsHidden()
                     .frame(maxWidth: .infinity)
+                    Picker("Resolution", selection: Binding(get: { capture.resolution }, set: {
+                        selectCamera(capture.cameraID, size: $0)
+                    })) {
+                        Text("Highest").tag("")
+                        if !capture.resolution.isEmpty && !capture.sizes.contains(where: { $0.label == capture.resolution }) {
+                            Text("\(capture.resolution) (unavailable)").tag(capture.resolution)
+                        }
+                        ForEach(capture.sizes, id: \.self) { Text($0.label).tag($0.label) }
+                    }
+                    Text(capture.formatNote).font(.caption).fixedSize(horizontal: false, vertical: true)
                     Divider()
                     HStack {
                         Text("Appearance").fontWeight(.semibold)
@@ -170,12 +207,12 @@ struct CameraPreviewSheet: View {
         }
     }
 
-    private func selectCamera(_ id: String) {
+    private func selectCamera(_ id: String, size: String? = nil) {
         switching = true
         error = nil
         Task {
             defer { switching = false }
-            do { try await capture.selectCamera(id) }
+            do { try await capture.selectCamera(id, size: size) }
             catch { self.error = error.localizedDescription }
         }
     }

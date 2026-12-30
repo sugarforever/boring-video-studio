@@ -4,6 +4,7 @@ import Foundation
 import OSLog
 import RecorderCore
 import Speech
+import VideoToolbox
 
 struct CapturedMedia: Sendable {
     let durationMs: Int
@@ -18,7 +19,19 @@ final class MediaCapture: NSObject, ObservableObject {
     var onFinish: ((Result<CapturedMedia, Error>) -> Void)?
 
     private let worker = CaptureWorker()
+    var stats: CameraStats { worker.videoTap.stats }
     lazy var frames = CameraFrames(tap: worker.videoTap)
+    @Published private(set) var resolution = UserDefaults.standard.string(forKey: "cameraResolution") ?? ""
+    @Published private(set) var sizes: [VideoSize] = []
+    @Published private(set) var negotiated = ""
+    var formatNote: String {
+        let requested = resolution.isEmpty ? "Highest" : resolution
+        let expected = VideoSize.ranked(sizes, preference: resolution).first?.label
+        let reason = expected != negotiated ? " · Capture pipeline limit" :
+            (!resolution.isEmpty && resolution != negotiated ? " · Requested size unavailable" : "")
+        return "Requested: \(requested) · Active: \(negotiated)\(reason)"
+    }
+
     private let videoDevices = AVCaptureDevice.DiscoverySession(
         deviceTypes: [.builtInWideAngleCamera, .external, .continuityCamera, .deskViewCamera],
         mediaType: .video, position: .unspecified)
@@ -79,17 +92,24 @@ final class MediaCapture: NSObject, ObservableObject {
         try effects.save(in: directory, photo: photo)
     }
 
-    func selectCamera(_ id: String) async throws {
+    func selectCamera(_ id: String, size: String? = nil) async throws {
         guard previewing, recordingID == nil, previewRequest == nil else { throw CaptureError.busy }
         let request = UUID()
         previewRequest = request
         defer { if previewRequest == request { previewRequest = nil } }
-        let status = try await worker.enablePreview(id: id)
+        let status = try await worker.enablePreview(id: id, preference: size ?? resolution)
         guard previewRequest == request else { throw CancellationError() }
+        if let size {
+            resolution = size
+            UserDefaults.standard.set(size, forKey: "cameraResolution")
+        }
         updateCamera(status)
     }
 
     private func updateCamera(_ status: CaptureWorker.PreviewStatus) {
+        stats.label = ""
+        sizes = status.sizes
+        negotiated = status.active
         cameras.selected = status.id
         supportsEffects = status.canRender
         if !supportsEffects { effects = CameraEffects() }
@@ -117,7 +137,7 @@ final class MediaCapture: NSObject, ObservableObject {
         try Task.checkCancellation()
         guard previewRequest == request else { throw CancellationError() }
         interruption = nil
-        let status = try await worker.enablePreview(id: cameraID.isEmpty ? nil : cameraID)
+        let status = try await worker.enablePreview(id: cameraID.isEmpty ? nil : cameraID, preference: resolution)
         guard previewRequest == request else { throw CancellationError() }
         updateCamera(status)
         wantsPreview = true
@@ -144,6 +164,7 @@ final class MediaCapture: NSObject, ObservableObject {
                 }
             }
             audio = started.audio
+            if video { negotiated = started.active }
             if video, effects.enabled, !started.canRender { frames.failed = true }
         } catch {
             recordingID = nil
@@ -233,6 +254,24 @@ private final class CaptureWorker: @unchecked Sendable {
     let videoTap = CameraTap()
     private var videoOutput: AVCaptureVideoDataOutput?
     private var preferredMicrophoneID: String?
+    private var encoderSupport: [VideoSize: Bool] = [:]
+
+    private func supportsH264(_ size: VideoSize) -> Bool {
+        if let supported = encoderSupport[size] { return supported }
+        var encoder: VTCompressionSession?
+        let status = VTCompressionSessionCreate(
+            allocator: nil, width: Int32(size.width), height: Int32(size.height),
+            codecType: kCMVideoCodecType_H264, encoderSpecification: nil,
+            imageBufferAttributes: nil, compressedDataAllocator: nil,
+            outputCallback: nil, refcon: nil, compressionSessionOut: &encoder)
+        if let encoder { VTCompressionSessionInvalidate(encoder) }
+        encoderSupport[size] = status == noErr
+        return status == noErr
+    }
+
+    private var preference = ""
+    private var sizes: [VideoSize] = []
+    private var activeSize: String { camera.map { $0.device.activeFormat.videoSize.label } ?? "" }
     private var preferredCameraID: String?
     private var camera: AVCaptureDeviceInput?
     private var microphone: AVCaptureDeviceInput?
@@ -272,12 +311,16 @@ private final class CaptureWorker: @unchecked Sendable {
     struct PreviewStatus: Sendable {
         let id: String
         let canRender: Bool
+        let sizes: [VideoSize]
+        let active: String
     }
 
-    func enablePreview(id: String? = nil) async throws -> PreviewStatus {
+    func enablePreview(id: String?, preference: String) async throws -> PreviewStatus {
         try await onQueue { worker in
             guard worker.recording == nil else { throw CaptureError.busy }
             if let id, AVCaptureDevice(uniqueID: id)?.isConnected != true { throw CaptureError.unavailable("Camera") }
+            let oldSize = worker.preference
+            worker.preference = preference
             let previous = worker.preferredCameraID
             worker.preferredCameraID = id ?? AVCaptureDevice.default(for: .video)?.uniqueID
             do {
@@ -285,8 +328,10 @@ private final class CaptureWorker: @unchecked Sendable {
                 try worker.startSession()
                 worker.wantsPreview = true
                 return PreviewStatus(id: worker.camera?.device.uniqueID ?? "",
-                                     canRender: worker.videoOutput?.connection(with: .video)?.isActive == true)
+                                     canRender: worker.videoOutput?.connection(with: .video)?.isActive == true,
+                                     sizes: worker.sizes, active: worker.activeSize)
             } catch {
+                worker.preference = oldSize
                 worker.preferredCameraID = previous
                 worker.restorePreview()
                 throw error
@@ -307,7 +352,7 @@ private final class CaptureWorker: @unchecked Sendable {
         microphoneID: String,
         url: URL,
         complete: @escaping @Sendable (Result<CapturedMedia, Error>, Bool) -> Void
-    ) async throws -> (audio: AsyncStream<AnalyzerInput>?, canRender: Bool) {
+    ) async throws -> (audio: AsyncStream<AnalyzerInput>?, canRender: Bool, active: String) {
         try await onQueue { worker in
             guard worker.recording == nil else { throw CaptureError.busy }
             if video, !worker.wantsPreview || !worker.session.isRunning || worker.camera?.device.isConnected != true {
@@ -388,9 +433,9 @@ private final class CaptureWorker: @unchecked Sendable {
                 fileOutput.startRecording(to: url, recordingDelegate: delegate)
             }
             let canRender = worker.videoOutput?.connection(with: .video)?.isActive == true
-            if worker.promptOutput?.connection(with: .audio)?.isActive == true { return (tap.stream, canRender) }
+            if worker.promptOutput?.connection(with: .audio)?.isActive == true { return (tap.stream, canRender, worker.activeSize) }
             tap.finish()
-            return (nil, canRender)
+            return (nil, canRender, worker.activeSize)
         }
     }
 
@@ -457,13 +502,7 @@ private final class CaptureWorker: @unchecked Sendable {
             session.addOutput(newOutput)
             output = newOutput
         }
-        // Prefer a standard 720p capture format over the device's highest-quality preset.
-        let preset: AVCaptureSession.Preset = video ? .hd1280x720 : .high
-        if session.canSetSessionPreset(preset) {
-            session.sessionPreset = preset
-        } else if preset == .hd1280x720, session.canSetSessionPreset(.high) {
-            session.sessionPreset = .high
-        }
+        if !video, session.canSetSessionPreset(.high) { session.sessionPreset = .high }
         if let speech {
             let output = AVCaptureAudioDataOutput()
             if session.canAddOutput(output) {
@@ -473,7 +512,16 @@ private final class CaptureWorker: @unchecked Sendable {
                 promptTap = speech
             }
         }
-        if video {
+        if video, let device = camera?.device {
+            let formats = device.formats.filter { !$0.videoSupportedFrameRateRanges.isEmpty }
+            sizes = VideoSize.ranked(formats.map(\.videoSize)).filter(supportsH264)
+            try device.lockForConfiguration()
+            defer { device.unlockForConfiguration() }
+            guard let size = VideoSize.ranked(sizes, preference: preference).first,
+                  let format = formats.first(where: { $0.videoSize == size }) else {
+                throw CaptureError.unavailable("Compatible video format")
+            }
+            device.activeFormat = format
             // Install preview last so file recording and the microphone have priority.
             let frames = AVCaptureVideoDataOutput()
             frames.alwaysDiscardsLateVideoFrames = true
@@ -577,6 +625,13 @@ private final class CaptureWorker: @unchecked Sendable {
                 continuation.resume(with: Result { try action(self) })
             }
         }
+    }
+}
+
+private extension AVCaptureDevice.Format {
+    var videoSize: VideoSize {
+        let dimensions = formatDescription.dimensions
+        return VideoSize(Int(dimensions.width), Int(dimensions.height))
     }
 }
 

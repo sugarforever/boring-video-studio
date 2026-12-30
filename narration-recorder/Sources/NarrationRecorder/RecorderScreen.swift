@@ -350,7 +350,7 @@ struct RecorderScreen: View {
                     .id(take.id)
             } else if capture.previewing {
                 HStack {
-                    sectionTitle("Camera")
+                    VideoReadout(stats: capture.stats, fallback: capture.negotiated).help(capture.formatNote)
                     Spacer()
                     ToolbarButton(title: "Enlarge Preview", symbol: "arrow.up.left.and.arrow.down.right", iconOnly: true) {
                         model.showLargePreview = true
