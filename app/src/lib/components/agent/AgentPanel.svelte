@@ -38,8 +38,11 @@
   );
   const noSources = new Set<string>();
 
+  // Pages pass a fresh agent object on every refresh; only a different id may
+  // reconnect, or each reconnect reads as activity and refreshes the page again.
+  const id = $derived(conversationId);
   $effect(() => {
-    const stream = new ConversationStream(conversationId, { onsnapshot: (next) => onactivity?.(next) });
+    const stream = new ConversationStream(id, { onsnapshot: (next) => onactivity?.(next) });
     conversation = stream;
     error = "";
     void Promise.all([stream.connect(), api<{ providers: PublicProvider[]; catalog: typeof catalog }>("/api/settings")])
@@ -63,17 +66,23 @@
       queueMicrotask(() => element.scrollTo({ top: element.scrollHeight }));
   });
 
+  /** The server refused the last send because the provider cannot sign in. */
+  const SIGN_IN_REFUSALS = new Set(["AUTH_REQUIRED", "AUTH_UNREACHABLE"]);
+  let signInRefused = $state(false);
+
   async function send(event: SubmitEvent) {
     event.preventDefault();
     const content = draft.trim();
     if (!content || sending || !conversation) return;
     sending = true;
     error = "";
+    signInRefused = false;
     try {
       await conversation.send(content);
       if (draft.trim() === content) draft = "";
     } catch (e) {
       error = (e as Error).message;
+      signInRefused = SIGN_IN_REFUSALS.has((e as { code?: string }).code ?? "");
     } finally {
       sending = false;
     }
@@ -87,8 +96,21 @@
     }
   }
 
+  /** The model picked since the last run failed; the next message runs on it. */
+  let switchedAfterFailure = $state<string>();
+  $effect(() => {
+    if (snapshot?.status !== "failed") switchedAfterFailure = undefined;
+  });
+
   async function selectModel(selection: ProviderSelection) {
+    const failed = snapshot?.status === "failed";
     await conversation?.selectModel(selection);
+    if (failed) switchedAfterFailure = selection.modelId;
+    // A sign-in refusal was about the model just replaced.
+    if (signInRefused) {
+      signInRefused = false;
+      error = "";
+    }
   }
 </script>
 
@@ -105,8 +127,13 @@
     {/if}
   </header>
   {#if snapshot && !connected}<p class="line muted" role="status">Reconnecting — saved messages are kept</p>{/if}
-  {#if snapshot?.status === "failed"}
-    <p class="error" role="status">The last run failed. Check the model and its sign-in in <a href="/settings/providers">Settings</a>, then send a message.</p>
+  <!-- After a sign-in refusal, the refusal below says what to do; a retry would only be refused again. -->
+  {#if snapshot?.status === "failed" && !signInRefused}
+    {#if switchedAfterFailure}
+      <p class="error" role="status">The last run failed. Switched to {switchedAfterFailure}. Send a message to try again.</p>
+    {:else}
+      <p class="error" role="status">The last run failed. Send a message to try again; if the model was the cause, pick another in the menu above first. This conversation keeps its own model: the default in <a href="/settings/providers">Settings</a> applies to new ones.</p>
+    {/if}
   {:else if snapshot?.status === "interrupted"}
     <p class="notice" role="status">The last run was interrupted. Send a message to continue.</p>
   {/if}

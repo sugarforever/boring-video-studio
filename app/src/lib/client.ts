@@ -1,6 +1,6 @@
 /**
  * Call the app's own API: JSON in and out, or FormData in. Throws the
- * server's error message when the response is not ok. Name the response type
+ * server's error message, with its `code`, when the response is not ok. Name the response type
  * at the call site (`api<Thread[]>(…)`); it defaults to `any` for older code.
  */
 export async function api<T = any>(path: string, data?: unknown, method?: string): Promise<T> {
@@ -17,7 +17,7 @@ export async function api<T = any>(path: string, data?: unknown, method?: string
   });
   if (!response.ok) {
     const value = await response.json().catch(() => ({}));
-    throw Error(value.error?.message ?? "Request failed");
+    throw Object.assign(Error(value.error?.message ?? "Request failed"), { code: value.error?.code as string | undefined });
   }
   return (response.status === 204 ? undefined : response.json()) as Promise<T>;
 }
