@@ -9,6 +9,9 @@ Usage:
   narration-recorder record --id recording-id [--workspace path] [--timeout seconds] [--app path]
   narration-recorder open --request request.json --workspace path [--app path] [--prepare-only] [--json]
   narration-recorder status --workspace path --id recording-id [--handoff-id handoff-id] [--json]
+  narration-recorder export-camera --workspace path --id recording-id --handoff-id handoff-id --take-id take-id --output new.mp4
+    [--audio reviewed.wav --review review.json] [--aspect source|1:1|4:3|16:9|9:16]
+    [--background content.mp4 [--corner top-left|top-right|bottom-left|bottom-right] [--width pixels] [--inset pixels]]
   narration-recorder wait --workspace path --id recording-id [--timeout seconds] [--json]
 """
 
@@ -23,8 +26,10 @@ private struct UsageError: LocalizedError {
 private struct Invocation {
     enum Command: String {
         case record, open, status, wait
+        case camera = "export-camera"
     }
 
+    let values: [String: String]
     let command: Command
     let workspace: URL
     let request: URL?
@@ -39,13 +44,16 @@ private struct Invocation {
 
     init(_ arguments: [String]) throws {
         guard let first = arguments.first, let command = Command(rawValue: first) else {
-            throw UsageError("Specify record, open, status, or wait.")
+            throw UsageError("Specify record, open, status, export-camera, or wait.")
         }
         let valueOptions: Set<String>
         switch command {
         case .record: valueOptions = ["--workspace", "--script", "--title", "--locale", "--timeout", "--app", "--id"]
         case .open: valueOptions = ["--workspace", "--request", "--app"]
         case .status: valueOptions = ["--workspace", "--id", "--handoff-id"]
+        case .camera:
+            valueOptions = ["--workspace", "--id", "--handoff-id", "--take-id", "--output", "--audio",
+                            "--review", "--aspect", "--background", "--corner", "--width", "--inset"]
         case .wait: valueOptions = ["--workspace", "--id", "--timeout"]
         }
         var values: [String: String] = [:]
@@ -82,6 +90,7 @@ private struct Invocation {
         guard let timeoutSeconds = Double(seconds), timeoutSeconds.isFinite, (0...86_400).contains(timeoutSeconds) else {
             throw UsageError("Specify a timeout between 0 and 86400 seconds.")
         }
+        self.values = values
         self.command = command
         self.workspace = URL(fileURLWithPath: workspace, isDirectory: true)
         self.request = values["--request"].map { URL(fileURLWithPath: $0) }
@@ -106,6 +115,7 @@ private struct Receipt: Encodable {
     let selectedTakeId: String?
     let handoffId: String?
     let manifestPath: String?
+    let cameraExportPath: String?
     let mediaPath: String?
     let repairReportPath: String?
     let originalMediaPath: String?
@@ -202,6 +212,7 @@ private func respond(to invocation: Invocation) throws -> Receipt {
         state = try store.state()
     }
 
+    let exported = invocation.command == .camera ? try CameraExport(options: invocation.values).export(from: store) : nil
     let snapshot = try store.snapshot(handoffId: invocation.handoffID)
     state = snapshot.state
     let selection = snapshot.handoff?.selections.first
@@ -210,9 +221,12 @@ private func respond(to invocation: Invocation) throws -> Receipt {
         sessionRoot: store.directory.path, requestPath: store.requestURL.path, takes: state.takes,
         selectedTakeId: selection?.takeId ?? state.selectedTakeId,
         handoffId: snapshot.handoff?.handoffId, manifestPath: snapshot.url?.path,
+        cameraExportPath: exported,
         mediaPath: selection.map { store.directory.appendingPathComponent($0.media).path },
         repairReportPath: selection?.repairReport.map { store.directory.appendingPathComponent($0).path },
-        originalMediaPath: selection?.originalMedia.map { store.directory.appendingPathComponent($0).path },
+        originalMediaPath: selection.flatMap { item in
+            (item.originalMedia ?? (exported == nil ? nil : item.media)).map { store.directory.appendingPathComponent($0).path }
+        },
         editTimelinePath: selection?.editTimeline.map { store.directory.appendingPathComponent($0).path },
         timedTranscriptPath: selection?.timedTranscript.map { store.directory.appendingPathComponent($0).path },
         timedTranscriptClock: selection?.timedTranscriptClock,

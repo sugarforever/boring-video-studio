@@ -39,9 +39,12 @@ final class CameraFrames: ObservableObject {
 /// All mutable renderer state lives on a late-frame-dropping queue. Never wait for
 /// segmentation from the audio, file recorder or user interface queues.
 final class CameraTap: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, @unchecked Sendable {
+    let stats = CameraStats()
     let queue = DispatchQueue(label: "NarrationRecorder.cameraPreview", qos: .userInitiated)
     private var renderer: CameraRenderer?
     private var deliver: (@MainActor @Sendable (CGImage?) -> Void)?
+    private var sampleStart: Double?
+    private var count = 0
     private var nextFrame = 0.0
 
     func update(_ effects: CameraEffects, photo: Data?, deliver: @escaping @MainActor @Sendable (CGImage?) -> Void) {
@@ -49,6 +52,8 @@ final class CameraTap: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, @
             self.renderer = nil
             self.deliver = deliver
             self.nextFrame = 0
+            self.sampleStart = nil
+            self.count = 0
             guard effects.enabled else { return }
             do { self.renderer = try CameraRenderer(effects, photo: photo) }
             catch { Task { @MainActor in deliver(nil) } }
@@ -56,6 +61,17 @@ final class CameraTap: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, @
     }
 
     func captureOutput(_ output: AVCaptureOutput, didOutput sample: CMSampleBuffer, from connection: AVCaptureConnection) {
+        let pts = sample.presentationTimeStamp.seconds
+        if let first = sampleStart, pts > first {
+            count += 1
+            if pts - first >= 1, let dimensions = sample.formatDescription?.dimensions {
+                let fps = Double(count) / (pts - first)
+                let label = String(format: "%d×%d · %.1f fps", dimensions.width, dimensions.height, fps)
+                Task { @MainActor in self.stats.label = label }
+                sampleStart = pts
+                count = 0
+            }
+        } else { sampleStart = pts; count = 0 }
         let start = CACurrentMediaTime()
         guard let renderer, let deliver, start >= nextFrame, let buffer = sample.imageBuffer else { return }
         let result = autoreleasepool { () -> CGImage? in
@@ -69,11 +85,27 @@ final class CameraTap: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, @
     }
 }
 
+@MainActor final class CameraStats: ObservableObject {
+    @Published var label = ""
+    nonisolated init() {}
+}
+
+struct VideoReadout: View {
+    @ObservedObject var stats: CameraStats
+    let fallback: String
+    var body: some View {
+        Text(stats.label.isEmpty ? fallback : stats.label).font(.caption.monospacedDigit())
+    }
+}
+
 struct CameraPreview: View {
+    @AppStorage("mirrorPreview") private var mirror = true
+    var fill = false
     @ObservedObject var capture: MediaCapture
     @ObservedObject private var frames: CameraFrames
 
-    init(capture: MediaCapture) {
+    init(capture: MediaCapture, fill: Bool = false) {
+        self.fill = fill
         self.capture = capture
         frames = capture.frames
     }
@@ -85,12 +117,14 @@ struct CameraPreview: View {
                 if frames.failed || !capture.supportsEffects {
                     Text("Effects preview unavailable").foregroundStyle(.white)
                 } else if let image = frames.image {
-                    Image(decorative: image, scale: 1).resizable().scaledToFit()
+                    Image(decorative: image, scale: 1).resizable().aspectRatio(contentMode: fill ? .fill : .fit)
+                        .scaleEffect(x: mirror ? -1 : 1, y: 1)
                 } else {
                     ProgressView().controlSize(.small)
                 }
             } else {
-                PreviewLayer(session: capture.session)
+                PreviewLayer(session: capture.session, fill: fill)
+                    .scaleEffect(x: mirror ? -1 : 1, y: 1)
             }
         }
         .accessibilityLabel("Live camera preview")
@@ -102,7 +136,6 @@ struct CameraPreviewSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var error: String?
     @State private var switching = false
-    @State private var cameras: [AVCaptureDevice] = []
     @State private var loading = false
 
     var body: some View {
@@ -118,12 +151,22 @@ struct CameraPreviewSheet: View {
                 CameraPreview(capture: capture).aspectRatio(16.0 / 9.0, contentMode: .fit)
                 VStack(alignment: .leading, spacing: 12) {
                     Picker("Camera", selection: Binding(get: { capture.cameraID }, set: { selectCamera($0) })) {
-                        ForEach(cameras, id: \.uniqueID) { device in
-                            Text(device.localizedName).tag(device.uniqueID)
+                        ForEach(capture.cameras.ids, id: \.self) { id in
+                            Text(capture.deviceName(id, among: capture.cameras)).tag(id)
                         }
                     }
                     .labelsHidden()
                     .frame(maxWidth: .infinity)
+                    Picker("Resolution", selection: Binding(get: { capture.resolution }, set: {
+                        selectCamera(capture.cameraID, size: $0)
+                    })) {
+                        Text("Highest").tag("")
+                        if !capture.resolution.isEmpty && !capture.sizes.contains(where: { $0.label == capture.resolution }) {
+                            Text("\(capture.resolution) (unavailable)").tag(capture.resolution)
+                        }
+                        ForEach(capture.sizes, id: \.self) { Text($0.label).tag($0.label) }
+                    }
+                    Text(capture.formatNote).font(.caption).fixedSize(horizontal: false, vertical: true)
                     Divider()
                     HStack {
                         Text("Appearance").fontWeight(.semibold)
@@ -159,12 +202,6 @@ struct CameraPreviewSheet: View {
         .frame(minWidth: 740, idealWidth: 990, maxWidth: 1200)
         .background(paper)
         .interactiveDismissDisabled(switching || loading)
-        .onAppear {
-            cameras = AVCaptureDevice.DiscoverySession(
-                deviceTypes: [.builtInWideAngleCamera, .external, .continuityCamera, .deskViewCamera],
-                mediaType: .video, position: .unspecified
-            ).devices
-        }
     }
 
     private func level(_ name: String, _ amount: Binding<Double>) -> some View {
@@ -176,12 +213,12 @@ struct CameraPreviewSheet: View {
         }
     }
 
-    private func selectCamera(_ id: String) {
+    private func selectCamera(_ id: String, size: String? = nil) {
         switching = true
         error = nil
         Task {
             defer { switching = false }
-            do { try await capture.selectCamera(id) }
+            do { try await capture.selectCamera(id, size: size) }
             catch { self.error = error.localizedDescription }
         }
     }
@@ -205,5 +242,53 @@ struct CameraPreviewSheet: View {
                 capture.setPhoto(photo)
             } catch { self.error = error.localizedDescription }
         }
+    }
+}
+
+struct FloatingPreview: View {
+    @ObservedObject var capture: MediaCapture
+    let ratio: Double
+    @AppStorage("previewX") private var x = 1.0
+    @AppStorage("previewY") private var y = 1.0
+    @GestureState private var translation = CGSize.zero
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        GeometryReader { proxy in
+            let layout = PreviewPlacement(in: proxy.size, ratio: ratio)
+            let travel = layout.travel
+            Color.black
+                .frame(width: layout.size.width, height: layout.size.height)
+                .overlay { CameraPreview(capture: capture, fill: true) }
+                .clipShape(RoundedRectangle(cornerRadius: 10))
+                .contentShape(Rectangle())
+                .focusable()
+                .focused($focused)
+                .onTapGesture { focused = true }
+                .gesture(DragGesture(coordinateSpace: .global)
+                    .updating($translation) { value, state, _ in state = value.translation }
+                    .onEnded { value in
+                        focused = true
+                        move(value.translation, travel)
+                    })
+                .onMoveCommand { direction in
+                    switch direction {
+                    case .left: move(CGSize(width: -4, height: 0), travel)
+                    case .right: move(CGSize(width: 4, height: 0), travel)
+                    case .up: move(CGSize(width: 0, height: -4), travel)
+                    case .down: move(CGSize(width: 0, height: 4), travel)
+                    default: break
+                    }
+                }
+                .offset(x: PreviewPlacement.moved(x, by: translation.width, within: travel.width) * travel.width,
+                        y: PreviewPlacement.moved(y, by: translation.height, within: travel.height) * travel.height)
+                .accessibilityLabel("Move camera preview")
+                .help("Drag or focus and use the arrow keys")
+        }
+    }
+
+    private func move(_ delta: CGSize, _ travel: CGSize) {
+        x = PreviewPlacement.moved(x, by: delta.width, within: travel.width)
+        y = PreviewPlacement.moved(y, by: delta.height, within: travel.height)
     }
 }

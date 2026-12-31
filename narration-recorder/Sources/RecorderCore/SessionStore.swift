@@ -21,6 +21,7 @@ public struct RecordingTake: Codable, Equatable, Sendable {
     public let mode: RecordingMode
     public let recordedAt: Date?
     public fileprivate(set) var number: Int? = nil
+    var originalStamp: MediaStamp? = nil
 }
 
 public struct SessionState: Codable, Sendable {
@@ -58,6 +59,8 @@ public struct EditedTake: Codable, Equatable, Sendable {
     public let cutCount: Int
     private let analysis: EditAnalysis?
     fileprivate var hasPlaybackTranscript: Bool?
+    var editedStamp: MediaStamp?
+    var timelineDigest: Data?
 
     public var selectedAnalysis: EditAnalysis { analysis ?? .live }
 
@@ -213,10 +216,13 @@ public struct SessionStore: Sendable {
             let existing = state.takes.first { $0.id == id }
             let date = existing == nil ? recordedAt ?? Self.fileDate(media) ?? .now : existing?.recordedAt
             let number = (state.lastTakeNumber ?? state.takes.count) + 1
-            let take = RecordingTake(
+            var take = RecordingTake(
                 id: id, media: mediaPath(for: id, mode: mode), durationMs: durationMs, mode: mode,
                 recordedAt: date, number: existing == nil ? number : existing?.number
             )
+            if mode == .video && (existing == nil || existing?.originalStamp != nil) {
+                take.originalStamp = try MediaStamp(media)
+            }
             if let existing {
                 guard existing == take, try Data(contentsOf: Self.regularFile(scriptURL)) == Data(text.utf8) else {
                     throw RecorderError.alreadyExists(folder.path)
@@ -335,6 +341,10 @@ public struct SessionStore: Sendable {
                 throw RecorderError.invalidTake("This edit has already been published.")
             }
             var edit = EditedTake(media: "takes/\(id)/\(name)", durationMs: durationMs, cutCount: cutCount, analysis: analysis)
+            if take.mode == .video {
+                edit.editedStamp = try MediaStamp(file)
+                edit.timelineDigest = Data(SHA256.hash(data: try Data(contentsOf: folder.appendingPathComponent(analysis.timelineName))))
+            }
             if (try? publishCaptions(in: folder, analysis: analysis, durationMs: durationMs)) == true {
                 edit.hasPlaybackTranscript = true
             }

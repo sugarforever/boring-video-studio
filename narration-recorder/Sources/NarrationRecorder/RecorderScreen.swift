@@ -17,6 +17,13 @@ struct RecorderScreen: View {
     @State private var showingAgentGuide = false
     @AppStorage("readingSize") private var readingSize = 27.0
     @AppStorage("readingWidth") private var readingWidth = 920.0
+    @AppStorage("nearLens") private var nearLens = true
+    @AppStorage("textAbove") private var textAbove = false
+    @AppStorage("previewHidden") private var previewHidden = false
+    @AppStorage("previewAspect") private var previewAspect = 16.0 / 9
+    @AppStorage("mirrorPreview") private var mirror = true
+    private var live: Bool { capture.previewing && model.previewTake == nil }
+    private var compact: Bool { live && nearLens && !model.editingScript && !model.draft.isEmpty }
     @State private var manualScroll = false
     @State private var hideTakes = false
     @State private var transientNotice: String?
@@ -45,7 +52,8 @@ struct RecorderScreen: View {
                 }
             }
             Divider().overlay(grid)
-            if let error = model.alertText {
+            let error = [capture.interruption, model.alertText].compactMap { $0 }.joined(separator: " ")
+            if !error.isEmpty {
                 Label(error, systemImage: "exclamationmark.circle")
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(signal)
@@ -63,6 +71,9 @@ struct RecorderScreen: View {
         .task(id: model.draft) {
             try? await Task.sleep(for: .milliseconds(350))
             if !Task.isCancelled { model.prewarmSpeech() }
+        }
+        .onChange(of: capture.previewing) { _, enabled in
+            if !enabled { model.showLargePreview = false }
         }
         .onChange(of: model.takes.count) { old, new in
             if new > old { hideTakes = false }
@@ -105,12 +116,23 @@ struct RecorderScreen: View {
                 .lineLimit(1)
                 .accessibilityAddTraits(.isHeader)
             Spacer(minLength: 10)
+            if live { previewControls }
             if model.busy {
                 Label(capture.previewing ? "Camera" : "Audio only", systemImage: capture.previewing ? "video" : "mic")
                     .font(.system(size: 13, weight: .medium))
                     .foregroundStyle(muted)
             } else {
                 HStack(spacing: 8) {
+                    Menu {
+                        Picker("Microphone", selection: $capture.microphones.selected) {
+                            ForEach(capture.microphones.ids, id: \.self) { id in
+                                Text(capture.deviceName(id, among: capture.microphones)).tag(id)
+                            }
+                        }
+                    } label: { Image(systemName: "mic") }
+                    .fixedSize()
+                    .accessibilityLabel("Choose microphone")
+                    .help(AVCaptureDevice(uniqueID: capture.microphones.selected)?.localizedName ?? "Choose microphone")
                     ToolbarButton(title: "Connect an Agent", symbol: "link", caption: "Agent") { showingAgentGuide = true }
                     ToolbarButton(title: "Projects", symbol: "archivebox") { model.browseProjects() }
                     ToolbarButton(title: "New Recording", symbol: "plus", iconOnly: true) { model.newDraft() }
@@ -121,6 +143,34 @@ struct RecorderScreen: View {
         .frame(height: 34)
         .padding(.horizontal, 28)
         .padding(.vertical, 16)
+    }
+
+    private var previewControls: some View {
+        HStack(spacing: 8) {
+            VideoReadout(stats: capture.stats, fallback: capture.negotiated).help(capture.formatNote)
+            Menu {
+                Toggle("Near lens", isOn: $nearLens)
+                Toggle("Text on top", isOn: $textAbove)
+                Toggle("Mirror preview", isOn: $mirror)
+                Picker("Preview ratio", selection: $previewAspect) {
+                    Text("16:9").tag(16.0 / 9)
+                    Text("1:1").tag(1.0)
+                    Text("3:4").tag(0.75)
+                }
+            } label: { Image(systemName: "aspectratio") }
+            .fixedSize().accessibilityLabel("Framing settings")
+            ToolbarButton(title: previewHidden ? "Show Preview" : "Hide Preview",
+                          symbol: previewHidden ? "eye.slash" : "eye", iconOnly: true) { previewHidden.toggle() }
+            ToolbarButton(title: "Enlarge Preview and Configure Camera",
+                          symbol: "arrow.up.left.and.arrow.down.right", iconOnly: true) {
+                model.showLargePreview = true
+            }
+            if !model.busy {
+                ToolbarButton(title: "Turn Off Camera", symbol: "video.slash", iconOnly: true) {
+                    Task { await model.togglePreview() }
+                }
+            }
+        }
     }
 
     private var scriptPane: some View {
@@ -172,7 +222,7 @@ struct RecorderScreen: View {
                             .help("Preparing on-device follow-along. You can record now.")
                             .accessibilityLabel("Preparing follow-along")
                     }
-                    if !sidebarVisible {
+                    if !sidebarVisible && !live {
                         if model.previewBusy {
                             ProgressView().controlSize(.small).accessibilityLabel("Starting camera")
                         } else {
@@ -186,7 +236,6 @@ struct RecorderScreen: View {
                             hideTakes.toggle()
                         }
                     }
-                    readingSettings
                     if !model.draft.isEmpty {
                         ToolbarButton(title: model.editingScript ? "Finish Editing" : "Edit Script",
                                       symbol: model.editingScript ? "checkmark" : "pencil",
@@ -198,63 +247,76 @@ struct RecorderScreen: View {
                         model.importScript()
                     }
                 }
+                readingSettings
             }
             .font(.system(size: 13, weight: .medium))
             .lineLimit(1)
             .frame(height: 34)
 
-            ZStack(alignment: .topLeading) {
-                if !model.busy && (model.editingScript || model.draft.isEmpty) {
-                    TextEditor(text: $model.draft)
-                        .font(.system(size: readingSize))
-                        .lineSpacing(10)
-                        .scrollContentBackground(.hidden)
-                        .padding(19)
-                        .focused($scriptFocused)
-                        .accessibilityLabel("Edit script")
-                        .onAppear { scriptFocused = true }
-                    if model.draft.isEmpty {
-                        Text("Paste or type your script")
-                            .font(.system(size: 23))
-                            .foregroundStyle(muted)
-                            .padding(24)
-                            .allowsHitTesting(false)
-                            .accessibilityHidden(true)
-                    }
-                } else {
-                    let snapshot = model.readingSnapshot ?? ReadingSnapshot(model.readingDraft)
-                    let progress = snapshot.alignment
-                    if progress.cues.isEmpty {
-                        ScrollView {
-                            Text(model.draft)
-                                .font(.system(size: readingSize))
-                                .lineSpacing(10)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .padding(24)
-                                .textSelection(.enabled)
-                        }
-                    } else {
-                        PromptReadingView(
-                            snapshot: snapshot, highlighting: model.busy && model.promptState != .unavailable,
-                            fontSize: readingSize, manual: $manualScroll,
-                            states: model.paragraphStates, review: model.paragraphTimeline
-                        ) { index in
-                            model.player?.pause()
-                            paragraph = SelectedParagraph(id: index)
-                        }
-                        .sheet(item: $paragraph) { selection in
-                            model.paragraphReview(selection.id)
-                        }
-                    }
+            ZStack(alignment: .top) {
+                if live && !previewHidden {
+                    FloatingPreview(capture: capture, ratio: previewAspect)
+                        .zIndex(textAbove ? -1 : 1)
                 }
+                manuscript
             }
-            .frame(maxWidth: readingWidth, maxHeight: .infinity, alignment: .topLeading)
-            .background(scriptFocused ? .white.opacity(0.6) : .clear)
-            .overlay(Rectangle().strokeBorder(scriptFocused ? ink : .clear).allowsHitTesting(false))
-            .frame(maxWidth: .infinity)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         }
         .padding(.horizontal, 28)
         .padding(.vertical, 16)
+    }
+
+    private var manuscript: some View {
+        ZStack(alignment: .topLeading) {
+            if !model.busy && (model.editingScript || model.draft.isEmpty) {
+                TextEditor(text: $model.draft)
+                    .font(.system(size: readingSize))
+                    .lineSpacing(10)
+                    .scrollContentBackground(.hidden)
+                    .padding(19)
+                    .focused($scriptFocused)
+                    .accessibilityLabel("Edit script")
+                    .onAppear { scriptFocused = true }
+                if model.draft.isEmpty {
+                    Text("Paste or type your script")
+                        .font(.system(size: 23))
+                        .foregroundStyle(muted)
+                        .padding(24)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+            } else {
+                let snapshot = model.readingSnapshot ?? ReadingSnapshot(model.readingDraft)
+                let progress = snapshot.alignment
+                if progress.cues.isEmpty {
+                    ScrollView {
+                        Text(model.draft)
+                            .font(.system(size: readingSize))
+                            .lineSpacing(10)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(24)
+                            .textSelection(.enabled)
+                    }
+                } else {
+                    PromptReadingView(
+                        snapshot: snapshot, highlighting: model.busy && model.promptState != .unavailable,
+                        fontSize: readingSize, manual: $manualScroll,
+                        states: model.paragraphStates, review: model.paragraphTimeline
+                    ) { index in
+                        model.player?.pause()
+                        paragraph = SelectedParagraph(id: index)
+                    }
+                    .sheet(item: $paragraph) { selection in
+                        model.paragraphReview(selection.id)
+                    }
+                }
+            }
+        }
+        .frame(maxWidth: readingWidth, maxHeight: compact ? 3 * (readingSize * 1.2 + 10) + 18 : .infinity, alignment: .topLeading)
+        .background(live && textAbove && !previewHidden ? paper.opacity(0.78) : .clear)
+        .background(scriptFocused ? .white.opacity(0.6) : .clear)
+        .overlay(Rectangle().strokeBorder(scriptFocused ? ink : .clear).allowsHitTesting(false))
+        .frame(maxWidth: .infinity)
     }
 
     private var sidebarVisible: Bool {
@@ -284,7 +346,7 @@ struct RecorderScreen: View {
     }
 
     private var showsVideoPreview: Bool {
-        model.previewTake.map { $0.mode == .video } ?? capture.previewing
+        model.previewTake?.mode == .video
     }
 
     private var mediaPane: some View {
@@ -338,22 +400,7 @@ struct RecorderScreen: View {
                 }
                 JoinReview(player: player, map: model.reviewMap, edited: model.previewEdited)
                     .id(take.id)
-            } else if capture.previewing {
-                HStack {
-                    sectionTitle("Camera")
-                    Spacer()
-                    ToolbarButton(title: "Enlarge Preview", symbol: "arrow.up.left.and.arrow.down.right", iconOnly: true) {
-                        model.showLargePreview = true
-                    }
-                    if !model.busy {
-                        ToolbarButton(title: "Turn Off Camera", symbol: "video.slash", iconOnly: true) {
-                            Task { await model.togglePreview() }
-                        }
-                    }
-                }
-                livePreview
-                    .frame(minHeight: 125, maxHeight: .infinity)
-            } else {
+            } else if !capture.previewing {
                 compactCameraControls
                 Divider().overlay(grid)
             }
@@ -402,12 +449,6 @@ struct RecorderScreen: View {
             }
         }
         .frame(minHeight: 35)
-    }
-
-    private var livePreview: some View {
-        CameraPreview(capture: capture)
-            .background(ink)
-            .accessibilityLabel("Live camera preview")
     }
 
     private func takeRow(_ take: RecordingTake, number: Int) -> some View {
@@ -589,12 +630,13 @@ struct RecordedVideoView: NSViewRepresentable {
 
 struct PreviewLayer: NSViewRepresentable {
     let session: AVCaptureSession
+    let fill: Bool
 
     func makeNSView(context: Context) -> NSView {
         let view = NSView()
         view.wantsLayer = true
         let layer = AVCaptureVideoPreviewLayer(session: session)
-        layer.videoGravity = .resizeAspect
+        layer.videoGravity = fill ? .resizeAspectFill : .resizeAspect
         if let connection = layer.connection, connection.isVideoRotationAngleSupported(0) {
             connection.videoRotationAngle = 0
         }
